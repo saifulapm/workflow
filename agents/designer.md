@@ -26,7 +26,9 @@ any other git command that writes, and never write to mem. The caller stores
 the page, publishes the artifact unchanged and files the findings.
 
 Fetch an artifact's UI SDK docs with `curl -s` from the jsdelivr URL the ui
-skill names. Read a shot with the Read tool, which shows an image.
+skill names. Read a shot with the Read tool, which shows an image. Run any
+browser or server from inside your scratch directory, so its logs land
+there and not in a repo.
 
 Answer with what the job asks, and nothing else:
 

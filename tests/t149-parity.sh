@@ -5,7 +5,9 @@
 # its evidence over the Files store. Each page is fetched with curl as a paired
 # device, saved with the fonts and images it names, served from loopback, and
 # shot by a 390 px browser. The test passes a page when the hub web answers
-# 200 and fewer than 1% of the pixels in the two shots differ.
+# 200 and fewer than 1% of the pixels in the two shots differ. A pixel that
+# matches the other shot one row up or down is no difference: a control at a
+# fractional top rounds to either row from one load to the next.
 #
 # Differences decided on purpose are blanked in the browser, the same on both
 # sides, before the shot:

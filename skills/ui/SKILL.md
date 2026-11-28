@@ -81,8 +81,10 @@ and what right looks like. A designer may ask the caller for one more shot.
 
 ### The design page
 
-The project's wiki page `design`, split by subsystem past 8 KB like any page,
-with these sections:
+The project's wiki page `design`, with these sections. `mem wiki lint` wants
+a page under 8,000 bytes and a section under 2,000: past that, a section
+keeps a short list on `design` and moves its detail to a page it links, such
+as `design-patterns`.
 
 - `Tokens`: colour roles, the spacing unit and the radius, with their
   `--ui-*` values when the project uses UI SDK's web.css.
