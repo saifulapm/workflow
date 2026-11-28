@@ -1721,6 +1721,76 @@ fn a_tests_only_line_naming_the_walked_sha_lands_the_change() {
     assert!(w.ticked());
 }
 
+impl World {
+    /// A commit of `file` authored a minute from now, so a line logged now
+    /// is older than it.
+    fn commit_later(&self, file: &str, message: &str) {
+        self.work
+            .put(&format!("thread/{file}"), &format!("{message}\n"));
+        let clone = self.clone_dir();
+        self.git(&clone, &["add", "-A"]);
+        let out = Command::new("git")
+            .args(["commit", "-q", "-m", message])
+            .env("GIT_CONFIG_GLOBAL", self.work.at("gitconfig"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_DATE", format!("@{} +0000", unix_now() + 60))
+            .current_dir(&clone)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+#[test]
+fn a_tests_only_line_clears_no_commit_made_after_it() {
+    let w = World::new("land-walk-tests-only-later");
+    w.forget_walks();
+    let a = w.walk();
+    w.commit(&["src/a.rs"], "Label the page");
+    w.log(&format!("tests-only after {a}: only a label"));
+    w.commit_later("src/b.rs", "Fix the page");
+    let main = w.origin_main();
+    let out = w.land();
+    refused(
+        &w,
+        &out,
+        &format!(
+            "src/b.rs changed after the walk at {a}; re-walk the steps it touches, or log 'tests-only after {a}: <why>'"
+        ),
+        &main,
+    );
+}
+
+#[test]
+fn a_tests_only_line_clears_no_commit_made_after_it_for_the_look_too() {
+    let w = World::new("land-look-tests-only-later");
+    w.forget_walks();
+    w.plan(UI_PLAN);
+    w.walk();
+    let a = w.look();
+    w.commit(&["src/a.rs"], "Label the page");
+    w.log(&format!("tests-only after {a}: only a label"));
+    w.commit_later("src/b.rs", "Fix the page");
+    w.walk();
+    let main = w.origin_main();
+    let out = w.land();
+    refused(
+        &w,
+        &out,
+        &format!(
+            "src/b.rs changed after the look review at {a}; have the pair look again at the screens it touches, or log 'tests-only after {a}: <why>'"
+        ),
+        &main,
+    );
+}
+
 #[test]
 fn a_tests_only_line_for_another_sha_does_not() {
     let w = World::new("land-walk-tests-only-other");

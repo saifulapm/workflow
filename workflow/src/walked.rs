@@ -89,16 +89,32 @@ pub fn check_look(git: &Git, project: &str, slug: &str, trunk: &str) -> Option<R
 }
 
 /// The files changed after `reviewed` that count: not tests, not the outbox,
-/// and none at all when a `tests-only after` line names `reviewed`.
+/// and none that a `tests-only after` line naming `reviewed` cleared. Such a
+/// line clears only commits authored at or before its own time, to the
+/// second, so a later commit makes its files stale again.
 fn unreviewed(git: &Git, lines: &[LogLine], reviewed: &str, trunk: &str) -> Vec<String> {
-    let files: Vec<String> = changed_after(git, reviewed, trunk)
+    let cleared_until = lines
+        .iter()
+        .filter_map(|line| {
+            let (sha, _) = line
+                .title
+                .strip_prefix("tests-only after ")?
+                .split_once(':')?;
+            if commit(git, sha.trim()).as_deref() != Some(reviewed) {
+                return None;
+            }
+            memcli::ulid_time(&line.id).map(|at| at.as_second())
+        })
+        .max();
+    changed_after(git, reviewed, trunk)
         .into_iter()
-        .filter(|file| file != memcli::OUTBOX_FILE && !is_test_file(file))
-        .collect();
-    let cleared = tests_only(lines)
-        .into_iter()
-        .any(|named| commit(git, named).as_deref() == Some(reviewed));
-    if cleared { Vec::new() } else { files }
+        .filter(|(file, at)| {
+            file != memcli::OUTBOX_FILE
+                && !is_test_file(file)
+                && cleared_until.is_none_or(|until| *at > until)
+        })
+        .map(|(file, _)| file)
+        .collect()
 }
 
 fn touches(files: &[String]) -> &'static str {
@@ -136,12 +152,13 @@ fn commit(git: &Git, sha: &str) -> Option<String> {
 }
 
 /// The files HEAD's own commits, those not on `trunk`, change after
-/// `walked`, sorted: the commits of walked..HEAD. On a second call of land,
+/// `walked`, sorted, each with the author time of the newest commit that
+/// changed it: the commits of walked..HEAD. On a second call of land,
 /// after its first rebased and pushed the branch, `walked` is on the branch
 /// no more, and its commits are found again by patch: HEAD's commits whose
 /// patch is not one of `walked`'s own. Merges bring no file in, and a rename
 /// names the path it left too.
-fn changed_after(git: &Git, walked: &str, trunk: &str) -> Vec<String> {
+fn changed_after(git: &Git, walked: &str, trunk: &str) -> Vec<(String, i64)> {
     let after: Vec<String> = if git.quiet(&["merge-base", "--is-ancestor", walked, "HEAD"]) {
         git.out(&[
             "log",
@@ -169,18 +186,23 @@ fn changed_after(git: &Git, walked: &str, trunk: &str) -> Vec<String> {
     if after.is_empty() {
         return Vec::new();
     }
-    let mut args = vec!["show", "--no-renames", "--name-only", "--format="];
+    // Each commit prints a \x01 line with its author time, then its files.
+    let mut args = vec!["show", "--no-renames", "--name-only", "--format=%x01%at"];
     args.extend(after.iter().map(String::as_str));
-    let mut files: Vec<String> = git
-        .out(&args)
-        .unwrap_or_default()
-        .lines()
-        .filter(|line| !line.is_empty())
-        .map(String::from)
-        .collect();
-    files.sort();
-    files.dedup();
-    files
+    let shown = git.out(&args).unwrap_or_default();
+    let mut newest: Vec<(String, i64)> = Vec::new();
+    let mut at = 0;
+    for line in shown.lines().filter(|line| !line.is_empty()) {
+        if let Some(time) = line.strip_prefix('\x01') {
+            at = time.parse().unwrap_or(0);
+        } else if let Some(entry) = newest.iter_mut().find(|(file, _)| file == line) {
+            entry.1 = entry.1.max(at);
+        } else {
+            newest.push((line.to_string(), at));
+        }
+    }
+    newest.sort();
+    newest
 }
 
 /// Each commit of `tip` not on `trunk`, merges left out, as its patch id and
