@@ -855,6 +855,7 @@ fn a_mem_text_that_bash_would_expand_is_refused() {
         "mem wiki design --stdin --note x <<EOF\nrun `cf deploy` first\nEOF",
         "mem wiki design --stdin --note x <<EOF\nran on $(date)\nEOF",
         "mem log ran $(date)",
+        "mem log ran `date`",
     ] {
         let out = guard(w.path(), command);
         assert!(
