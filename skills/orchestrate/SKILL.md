@@ -88,7 +88,9 @@ config key or binary that one task changes and the other reads. Run such a
 pair in order, or pin the shared names in both briefs. Groundwork a slice
 needs (a rename, a moved module, a new seam) is its own first task, and a
 change that breaks many callers lands as expand, migrate in batches, then
-contract. When the plan is wrong (a
+contract. A UI milestone's first task is groundwork, as the ui skill's §2
+says (the pin, the design page's tokens, the test setup), unless the project
+has it already. When the plan is wrong (a
 behaviour is already there, a decision contradicts the code), correct it
 and record the correction: `mem decide "<what and why>" --by agent`.
 
@@ -132,7 +134,9 @@ dispatch it, since the implementer may not run pnpm, or you build it solo.
 A guard over a command family is briefed as an allowlist: it starts from
 every command of that family and names the exceptions ("every `mem`
 subcommand but these reads"), never a list of commands to refuse, and its
-test runs one command of each kind.
+test runs one command of each kind. A task that builds a screen names the ui
+skill in its CONTEXT, with the screen's artifact link and the design page
+sections the plan's `Design:` line names.
 
 Give pointers, not pasted files. Log each launch before it starts, `mem log
 "dispatching <task> from <sha>"`, and its branch once the launch returns, so
@@ -223,8 +227,9 @@ Saiful's, asked without waiting, and only his to answer:
 These are pushing, deploying or publishing anything; real money or a real
 payment; deleting data; a message to a person; a security call (auth,
 permissions, secrets); and a taste call the plan and spec leave open, with
-no default to take. Ask, then keep working on everything that does not
-depend on the answer. Check `mem questions` between tasks.
+no default to take. The look is never his: the design pair judges it (§6).
+Ask, then keep working on everything that does not depend on the answer.
+Check `mem questions` between tasks.
 
 A message with no tool call ends your turn, and an unattended run stops
 there. None of these is a reason to stop: a summary that announces your
@@ -277,11 +282,25 @@ fresh walker that starts from the last step the file shows.
 Fix each finding (`mem finding list --open`) with the diagnose skill. Its
 tight loop starts from the finding's evidence, and the fix closes it with
 `mem finding close <id> --by <commit>`. A finding no tight loop reproduces
-closes with `--by "not reproduced: <what you ran>"`. A taste call goes to
-Saiful with `mem ask --for saiful`, an undriveable surface with `mem ask
---for human`. Then spawn the dogfooder once more on
+closes with `--by "not reproduced: <what you ran>"`. An undriveable
+surface goes to `mem ask --for human`. Then spawn the dogfooder once more on
 the failed steps and the steps your fixes touched, since a fix can break a
 step that passed. Two failed walks of the same step go to Saiful.
+
+**The look review.** A plan with a `Screens:` line gets its look review
+once the walk passed, on the code the walk saw, by the ui skill's §1
+Judging. Capture one shot set with its `shots.js` (§3 there). Before you
+start the design pair, say what the two run on, and write the run line from
+their own `model:` answers. When either model does not start, or answers
+that it runs on the other, park (§8): one model never judges alone. The
+walker's taste notes go to the design pair with the shot set, never to
+Saiful. File the pair's joint findings with `mem finding add`, fix each
+test-first where a test can hold it, capture the touched screens again, and
+have the pair look again. A look finding still open after two fix rounds is
+diagnosed with the diagnose skill, then parks the milestone. A pass ends
+with `mem log "look reviewed <milestone> at <sha>"`, at the HEAD the shots
+were taken from. A commit after it makes that line stale, and `workflow
+land` refuses it as it refuses a stale walk line.
 
 ## 7. Land and hand over
 

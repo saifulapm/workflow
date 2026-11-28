@@ -295,3 +295,23 @@ like "$(skill orchestrate | sed -n '/^## 0\./,/^## 1\./p' | tr '\n' ' ')" 'the b
 # after the pair's, its text also starting with the screen's name.
 like "$four" "\[Orders list\]\(<url>\), \[Orders list, Saiful's\]\(<his url>\)" \
 	"plan: Saiful's link follows the pair's, named after the screen"
+# u3-look-gate: the look review is a step of every UI milestone, after the
+# walk, on the code the walk saw; the pair judges it, never Saiful.
+six=$(skill orchestrate | sed -n '/^## 6\./,/^## 7\./p' | tr '\n' ' ' | tr -s ' ')
+like "$six" 'look review.* once the walk passed' "orchestrate: the look review runs after the walk"
+like "$six" 'mem log "look reviewed <milestone> at <sha>"' "orchestrate: a look review ends with its look line"
+like "$six" 'say what the two run on' "orchestrate: it says what the pair runs on before starting it"
+like "$six" 'either model does not start.* park' "orchestrate: it parks when both models cannot start"
+like "$six" 'still open after two fix rounds is diagnosed.* then parks' \
+	"orchestrate: a look finding open after two fix rounds is diagnosed, then parks"
+like "$six" "walker's taste notes go to the design pair" "orchestrate: a walk's taste goes to the pair"
+like "$(skill orchestrate | sed -n '/^These are pushing/,/^$/p' | tr '\n' ' ')" 'The look is never his' \
+	"orchestrate: the look is no taste call asked of Saiful"
+unlike "$six" 'taste call goes to Saiful' "orchestrate: no walk taste goes to Saiful"
+like "$(skill orchestrate | sed -n '/^## 1\./,/^## 2\./p' | tr '\n' ' ')" "UI milestone's first task is groundwork" \
+	"orchestrate: a UI milestone starts with its groundwork task"
+like "$(skill orchestrate | sed -n '/^\*\*Delegate/,/^\*\*Stalls/p' | tr '\n' ' ')" 'builds a screen names the ui skill' \
+	"orchestrate: a screen's brief names the ui skill"
+dogsix=$(skill dogfood | sed -n '/^## 6\./,$p' | tr '\n' ' ' | tr -s ' ')
+like "$dogsix" 'taste.* for the design pair' "dogfood: its taste notes go to the pair"
+unlike "$dogsix" 'for Saiful to judge' "dogfood: no taste goes to Saiful"
