@@ -184,8 +184,9 @@ design pair writes it and its board before you plan the milestone, as the
 grill skill's §8 says. Then, in the same sitting, the pair makes each
 screen's artifact in the states its `Screens:` line names (§1 of the ui
 skill). An artifact Saiful made for a screen (`mem search artifact`) is the
-starting point: the pair builds on it, and the plan links his beside the
-pair's. A Shopify screen's artifact is plain markup and the project's CSS,
+starting point: the pair builds on it, and the plan links his right after
+the pair's, its text also starting with the screen's name: `[Orders
+list](<url>), [Orders list, Saiful's](<his url>)`. A Shopify screen's artifact is plain markup and the project's CSS,
 with no `@ui-sdk`. Save each link with `mem save --title "artifact:
 <screen>" "<what it shows>: <url>"`. A plan missing a screen's artifact link is not stored: mem
 refuses it. claude.ai publishes 200 artifacts a day, so a sitting that

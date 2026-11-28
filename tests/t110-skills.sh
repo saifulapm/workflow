@@ -291,3 +291,7 @@ like "$reviewer" 'Ignore style' "reviewer: still ignores style"
 like "$four" "each link's text starting with the screen's name" "plan: a screen's link is named after it"
 like "$(skill orchestrate | sed -n '/^## 0\./,/^## 1\./p' | tr '\n' ' ')" 'the build follows it' \
 	"orchestrate: the build follows a screen's artifact"
+# The u2 walk found no word on how Saiful's own artifact is linked: it goes
+# after the pair's, its text also starting with the screen's name.
+like "$four" "\[Orders list\]\(<url>\), \[Orders list, Saiful's\]\(<his url>\)" \
+	"plan: Saiful's link follows the pair's, named after the screen"
