@@ -450,6 +450,14 @@ fn a_ui_plan_links_an_artifact_for_each_screen() {
     let out = mem(&w, &repo, &["plan", "s2-orders", "--set-file", &path]);
     assert_eq!(code(&out), 0, "{}", stderr(&out));
 
+    // A link with no address, or the shape's own placeholder, is no artifact.
+    for blank in ["[Order detail]()", "[Order detail](<url>)"] {
+        let line = format!("Artifacts: [Orders list](https://claude.ai/artifact/AAA), {blank}\n");
+        let path = file(&w, "s2-orders.md", &plan(&line));
+        let out = mem(&w, &repo, &["plan", "s2-orders", "--set-file", &path]);
+        assert_eq!(code(&out), 2, "{blank}: {}", stdout(&out));
+    }
+
     let quoted = "# plan: s3-quote\n\nShow: in a scratch repo with a plan that has a \
                   `Screens:` line, store it.\n";
     let path = file(&w, "s3-quote.md", quoted);

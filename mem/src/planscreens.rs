@@ -47,9 +47,12 @@ fn screen_names(list: &str) -> Vec<String> {
     names
 }
 
-/// The text of each markdown link, `[text](url)`, on one line.
+/// The text of each markdown link, `[text](url)`, on one line whose address
+/// is a claude.ai page. An empty address or the plan shape's `<url>`
+/// placeholder links no artifact.
 fn link_texts(line: &str) -> Vec<&str> {
     line.match_indices("](")
+        .filter(|(end, _)| line[end + 2..].starts_with("https://claude.ai/"))
         .filter_map(|(end, _)| {
             line[..end]
                 .rfind('[')
