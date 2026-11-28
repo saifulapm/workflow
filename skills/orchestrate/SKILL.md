@@ -129,6 +129,10 @@ the worktree root, or as `cd <subfolder> && <command>`. The implementer runs
 each as a call of its own, and Claude Code refuses most chained ones. A task
 that adds a dependency gets it installed in the main checkout before you
 dispatch it, since the implementer may not run pnpm, or you build it solo.
+A guard over a command family is briefed as an allowlist: it starts from
+every command of that family and names the exceptions ("every `mem`
+subcommand but these reads"), never a list of commands to refuse, and its
+test runs one command of each kind.
 
 Give pointers, not pasted files. Log each launch before it starts, `mem log
 "dispatching <task> from <sha>"`, and its branch once the launch returns, so

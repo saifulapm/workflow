@@ -244,3 +244,8 @@ like "$(skill ui | sed -n '/^## 3\./,$p')" 'playwright-cli -s=<session> run-code
 # the dialog's runtime reset, and the confirm drew see-through.
 like "$(skill ui | sed -n '/^\*\*Groundwork first/,/^$/p' | tr '\n' ' ')" '@import "@ui-sdk/core/web.css";' \
 	"ui: web.css is imported as it is"
+# u1-skeleton's guard brief named seven mem subcommands to refuse, and the
+# review found four more passing: a guard's brief starts from every command.
+like "$(skill orchestrate | sed -n '/^\*\*Delegate/,/^\*\*Stalls/p' | tr '\n' ' ' | tr -s ' ')" \
+	'starts from every command of that family and names the exceptions' \
+	"orchestrate: a guard's brief is an allowlist"
