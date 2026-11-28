@@ -316,3 +316,12 @@ dogsix=$(skill dogfood | sed -n '/^## 6\./,$p' | tr '\n' ' ' | tr -s ' ')
 like "$dogsix" 'taste.* for the design pair' "dogfood: its taste notes go to the pair"
 unlike "$dogsix" 'for Saiful to judge' "dogfood: no taste goes to Saiful"
 unlike "$(tr '\n' ' ' < "$WF_ROOT/agents/dogfooder.md")" 'taste notes for Saiful' "dogfooder: no taste notes for Saiful"
+# u3-look-gate: one capture makes the whole set, a state a click opens and a
+# move between two screens included, and says whether the move kept the
+# header; a page visit that redraws everything is what reads as reloading.
+uithree=$(skill ui | sed -n '/^## 3\./,$p' | tr '\n' ' ' | tr -s ' ')
+like "$uithree" '"states": \[\{"screen", "state", "path", "click"\?\}\]' "ui: a shot set's job lists each state, a click opening one"
+like "$uithree" 'move-<name>-<width>-100ms.png' "ui: the move is shot 100 ms after its click"
+like "$uithree" '`kept`' "ui: the move says whether the header was kept"
+like "$uithree" 'metrics.json' "ui: the measurements are kept as metrics.json"
+like "$(skill ui | tr '\n' ' ')" 'A designer may ask the caller for one more shot' "ui: a designer may ask for one more shot"

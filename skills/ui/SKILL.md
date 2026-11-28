@@ -190,16 +190,28 @@ A milestone with two or more screens adds one move between two of them, shot
 100 ms after the click and settled: a page visit that redraws everything is
 what reads as reloading.
 
-Capture it with `shots.js` in this skill's folder, on an isolated
-playwright-cli browser, never Saiful's. Copy it to a scratch directory
-outside the repo, replace `JOB` with `{"url", "screen", "state", "out"}`,
-then:
+Capture it once, with `shots.js` in this skill's folder, on an isolated
+playwright-cli browser, never Saiful's: two browsers at once are too many for
+this machine, and both designers read the same files. Copy it to a scratch
+directory outside the repo and replace `const job = JOB;` with the job:
+
+    {"base": "<origin>", "out": "<folder>",
+     "states": [{"screen", "state", "path", "click"?}],
+     "move": {"name", "from", "click", "keep"}}
+
+A state is the page at `path`, or the page once `click` (a Playwright
+selector) is made on it settled, such as a row menu open. The move opens
+`from`, marks the `keep` element (the header), makes the click and checks
+the element after it. Then:
 
     playwright-cli -s=<session> open about:blank
-    playwright-cli -s=<session> run-code "$(cat <scratch>/shots.js)"
+    playwright-cli -s=<session> run-code --filename <scratch>/shots.js | sed -n '/^### Result/{n;p;}' > <out>/metrics.json
 
-It saves `<screen>-<state>-<width>-first.png` as soon as the page has
-painted and `-settled.png` once the load, the network and the fonts are
-done, at both widths, and prints each width's layout shift and timings: keep
-them as `metrics.json` beside the shots. Give the designers the folder,
-the artifact and the design page.
+For each state at 390 and 1280 px it saves
+`<screen>-<state>-<width>-first.png`, the first frame painted (a state's
+click: the next frame), and `-settled.png` once the load, the network and
+the fonts are done. The move saves `move-<name>-<width>-100ms.png` and
+`-settled.png`. `metrics.json` holds each shot's layout shift and timings,
+and for the move `kept`: false means the click loaded a new document or
+redrew the header, which reads as reloading. Give the designers the folder,
+each screen's artifact and the design page.
