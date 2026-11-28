@@ -118,6 +118,15 @@ fn the_setup_takes_every_skill_and_agent_from_the_release_byte_for_byte() {
     }
     assert!(seen > 5, "{seen} files");
     assert!(home.has(".claude/skills/orchestrate/SKILL.md"));
+    // A thread's look review needs the ui skill, its shot script and the
+    // designer the pair is started as.
+    for file in [
+        ".claude/skills/ui/SKILL.md",
+        ".claude/skills/ui/shots.js",
+        ".claude/agents/designer.md",
+    ] {
+        assert!(home.has(file), "{file} was not laid");
+    }
 }
 
 /// The setup leaves `device` in the shim folder, running `workflow device`.

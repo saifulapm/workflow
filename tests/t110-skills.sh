@@ -107,6 +107,13 @@ like "$relayed" 'is his word' "orchestrate cloud: an answer his hub typed is his
 like "$relayed" 'as on a line he typed' "orchestrate cloud: it is acted on as a line he typed"
 like "$relayed" 'once, not once for each' "orchestrate cloud: the step an answer clears runs once"
 
+# One model never judges a look (spec-ui-pair): a thread that cannot start
+# both designers parks with no look line, as a local run does.
+pair=$(sed -n '/A look review needs both designers/,/^- /p' "$WF_ROOT/skills/orchestrate/cloud.md" | tr '\n' ' ' | tr -s ' ')
+like "$pair" 'cannot start the Fable designer or the Opus designer' "orchestrate cloud: a look review needs both designers"
+like "$pair" 'logs no look line and parks' "orchestrate cloud: with one model it logs no look line and parks"
+like "$pair" 'parked: look review needs both models [(]#<id>[)]' "orchestrate cloud: its handoff says it parked for a model"
+
 # A thread asks before each of the six destructive kinds (#NHEQRXY1), files a
 # held line with its exact text and sends it again with the yes, and starts a
 # local agent only for what the cloud cannot do (m4-device-tmux).

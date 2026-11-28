@@ -259,6 +259,14 @@ the skill holds, with these changes:
     his hub typed his answer for him. Act on it as on a line he typed. It
     is the answer `workflow wait-answer` prints too, already recorded, so
     do the step it answers once, not once for each.
+- A look review needs both designers (the ui skill's §1). When the thread
+  cannot start the Fable designer or the Opus designer, or either answers
+  that it runs on the other model, it logs no look line and parks: ask
+  with `mem ask --for saiful` which designer would not start and on what,
+  write a handoff starting `parked: look review needs both models (#<id>)`
+  that names the branch and the first open task, export, commit and push
+  the branch, and end the report with that line. One model never judges
+  alone.
 - Land as §7 says, with these changes. Write the handoff first, starting
   `Next: <the next milestone, or none>. <milestone> landed on main.`, then export
   and commit the outbox, then run `workflow land`. It rebases the branch
