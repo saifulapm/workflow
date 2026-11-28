@@ -276,3 +276,13 @@ like "$four" 'An artifact Saiful made .* starting point.* the plan links his' \
 	"plan: Saiful's artifact is the starting point and the plan links it"
 like "$four" 'no `@ui-sdk`' "plan: a Shopify screen's artifact uses no UI SDK"
 like "$four" 'missing a screen.s artifact link is not stored' "plan: a plan missing a link is not stored"
+# The tdd skill reads the installed UI SDK docs and checks colour and layout
+# in a real browser; the reviewer reports four UI SDK slips and ignores style.
+tdd=$(skill tdd | tr '\n' ' ' | tr -s ' ')
+like "$tdd" 'node_modules/@ui-sdk' "tdd: the installed docs are UI SDK's current docs"
+like "$tdd" 'Colour and layout .* real browser, never in jsdom' "tdd: colour and layout go to a real browser"
+like "$reviewer" 'a hand-rolled `role=`' "reviewer: reports a hand-rolled role"
+like "$reviewer" 'a bare `<button>`, `<input>`, `<select>` or `<textarea>`' "reviewer: reports a bare control"
+like "$reviewer" 'a control with no name' "reviewer: reports a control with no name"
+like "$reviewer" 'a destructive control with no `data-agent-confirm`' "reviewer: reports an unconfirmed destructive control"
+like "$reviewer" 'Ignore style' "reviewer: still ignores style"
