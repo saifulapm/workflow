@@ -1,5 +1,6 @@
 // parity-diff.mjs <a.png> <b.png> -- prints "<differing> <total>": how many
 // pixels of two screenshots differ, and the pixels of the larger image. A
+// pixel matching the other image one row up or down is no difference. A
 // pixel one image has and the other lacks counts as different. Reads 8-bit
 // RGB and RGBA PNGs without interlace, which is what the browser writes.
 import { readFileSync } from "node:fs";
@@ -58,6 +59,19 @@ function decode(path) {
 }
 
 const [a, b] = process.argv.slice(2).map(decode);
+
+// Whether a's pixel at (x, y) is b's on the same row or one row up or down.
+// A control at a fractional top rounds to either pixel row from one load to
+// the next, and every pixel below it moved: /p/gamma/new's select sits at
+// 567.328 px and came out 1 px apart, either side, in 2% of its pixels.
+function near(x, y) {
+  const i = y * a.width * a.channels + x * a.channels;
+  return [y, y - 1, y + 1].some((row) => {
+    if (row < 0 || row >= b.height) return false;
+    const j = row * b.width * b.channels + x * b.channels;
+    return [0, 1, 2].every((c) => a.px[i + c] === b.px[j + c]);
+  });
+}
 const w = Math.max(a.width, b.width);
 const h = Math.max(a.height, b.height);
 let differing = 0;
@@ -67,14 +81,7 @@ for (let y = 0; y < h; y++) {
       differing++;
       continue;
     }
-    const i = y * a.width * a.channels + x * a.channels;
-    const j = y * b.width * b.channels + x * b.channels;
-    for (let c = 0; c < 3; c++) {
-      if (a.px[i + c] !== b.px[j + c]) {
-        differing++;
-        break;
-      }
-    }
+    if (!near(x, y)) differing++;
   }
 }
 console.log(differing, w * h);
