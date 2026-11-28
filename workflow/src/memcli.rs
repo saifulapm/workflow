@@ -319,6 +319,43 @@ pub fn handoff(project: &str) -> Option<String> {
     ok.then_some(out)
 }
 
+#[derive(Debug, Deserialize)]
+struct FindingRows {
+    items: Vec<FindingRow>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FindingRow {
+    short_id: String,
+}
+
+/// The ids, each with its `#`, of the findings of `project` filed against
+/// milestone `slug` that nothing has fixed. `Err` when mem cannot say, which
+/// is never an answer of none.
+pub fn open_findings(project: &str, slug: &str) -> Result<Vec<String>, String> {
+    let args = [
+        "finding",
+        "list",
+        "--open",
+        "--milestone",
+        slug,
+        "--project",
+        project,
+        "--json",
+    ];
+    let failed = || format!("cannot read the open findings of {slug} in {project}");
+    let (ok, out) = capture(&args).ok_or_else(failed)?;
+    if !ok {
+        return Err(failed());
+    }
+    let rows = serde_json::from_str::<FindingRows>(&out).map_err(|_| failed())?;
+    Ok(rows
+        .items
+        .into_iter()
+        .map(|row| format!("#{}", row.short_id))
+        .collect())
+}
+
 /// `mem project set paused <who>`: mem stamps the time.
 pub fn set_paused(project: &str, who: &str) -> bool {
     silent(&["project", "set", "paused", who, "--project", project])

@@ -127,6 +127,25 @@ pub fn next_milestone(roadmap: &str) -> Option<String> {
     })
 }
 
+/// The last ticked milestone that comes before the first unticked one: the one
+/// whose own walk fixes may still be open when its successor starts. Older
+/// ticked milestones are not it, since they may keep a finding open on purpose.
+fn last_ticked(roadmap: &str) -> Option<String> {
+    let mut last = None;
+    for line in roadmap.lines() {
+        if line.starts_with("- [ ] ") {
+            break;
+        }
+        let ticked = line
+            .strip_prefix("- [x] ")
+            .or_else(|| line.strip_prefix("- [X] "));
+        if let Some(slug) = ticked.and_then(|rest| rest.split_whitespace().next()) {
+            last = Some(slug.to_string());
+        }
+    }
+    last
+}
+
 /// The goal the orchestrator is started on.
 pub fn task(project: &str, slug: &str) -> String {
     format!(
@@ -272,14 +291,17 @@ pub fn parse_amx(text: &str) -> Result<Vec<AmxRow>, String> {
 }
 
 /// Settle what to do. `current` is what mem says of the working directory,
-/// `roadmap` reads a project's roadmap, `handoff` its handoff and `agents`
-/// lists amx's agents; the last three run only if the answer needs them.
+/// `roadmap` reads a project's roadmap, `handoff` its handoff, `findings`
+/// reads the open findings of one milestone and `agents` lists amx's agents;
+/// the last four run only if the answer needs them.
+#[allow(clippy::too_many_arguments)]
 pub fn decide(
     opts: &Options,
     projects: &[ProjectRow],
     current: Option<Project>,
     roadmap: impl FnOnce(&str) -> Option<String>,
     handoff: impl FnOnce(&str) -> Option<String>,
+    findings: impl FnOnce(&str, &str) -> Result<Vec<String>, String>,
     agents: impl FnOnce() -> Result<Vec<AmxRow>, String>,
     me: Option<&str>,
 ) -> Decision {
@@ -349,6 +371,8 @@ pub fn decide(
         return Decision::Paused(project);
     }
 
+    // The milestone the roadmap picks leaves its predecessor to check.
+    let mut last = None;
     let slug = match opts.milestone {
         Some(slug) => slug.to_string(),
         None => {
@@ -365,10 +389,11 @@ pub fn decide(
             let Some(text) = roadmap(&project) else {
                 return Decision::Fail(format!("cannot read the roadmap of {project}"));
             };
-            match next_milestone(&text) {
-                Some(slug) => slug,
-                None => return Decision::Done(project),
-            }
+            let Some(next) = next_milestone(&text) else {
+                return Decision::Done(project);
+            };
+            last = last_ticked(&text);
+            next
         }
     };
 
@@ -378,6 +403,22 @@ pub fn decide(
 (`git worktree add -b <branch> <folder> main`, then `mem project worktree .` there), \
 and never switch this folder's branch to get past this"
         ));
+    }
+
+    // The last milestone's walk fixes land before its successor starts, or
+    // they land on the trunk under the successor's feet.
+    if let Some(last) = last {
+        match findings(&project, &last) {
+            Err(why) => return Decision::Fail(why),
+            Ok(open) if !open.is_empty() => {
+                return Decision::Refuse(format!(
+                    "{project}: {last} still has open findings ({}); fix each and close \
+it with mem finding close <id> --by <commit>, then run workflow go again",
+                    open.join(", ")
+                ));
+            }
+            Ok(_) => {}
+        }
     }
 
     match agents() {
@@ -588,6 +629,7 @@ pub fn cmd_go(opts: &Options, dry_run: bool) -> i32 {
         current,
         memcli::roadmap,
         memcli::handoff,
+        memcli::open_findings,
         amx_agents,
         me.as_deref(),
     ) {
@@ -827,6 +869,7 @@ The first stretch of a shop.
             None,
             |_| Some(ROADMAP.to_string()),
             |_| panic!("the handoff is not read"),
+            |_, _| Ok(Vec::new()),
             || Ok(Vec::new()),
             None,
         )
@@ -1022,6 +1065,7 @@ write a handoff starting `parked: 6-hour stop, <where you stopped>` and end the 
                 None,
                 |_| panic!("the roadmap is not read"),
                 |_| panic!("the handoff is not read"),
+                |_, _| Ok(Vec::new()),
                 || panic!("amx is not asked"),
                 None,
             );
@@ -1043,6 +1087,7 @@ write a handoff starting `parked: 6-hour stop, <where you stopped>` and end the 
             None,
             |_| panic!("the roadmap is not read"),
             |_| panic!("the handoff is not read"),
+            |_, _| Ok(Vec::new()),
             || Ok(Vec::new()),
             None,
         );
@@ -1062,10 +1107,122 @@ write a handoff starting `parked: 6-hour stop, <where you stopped>` and end the 
             None,
             |_| Some("- [x] skeleton One\n- [x] winners Two\n".to_string()),
             |_| panic!("the handoff is not read"),
+            |_, _| Ok(Vec::new()),
             || panic!("nothing is started, so amx is not asked"),
             None,
         );
         assert_eq!(decision, Decision::Done("alpha".to_string()));
+    }
+
+    /// `decide` on `roadmap` for project alpha, with `findings` answering for
+    /// the open findings of a milestone and `milestone` named or not.
+    fn decide_with_findings(
+        roadmap: &str,
+        milestone: Option<&str>,
+        findings: impl FnOnce(&str, &str) -> Result<Vec<String>, String>,
+    ) -> Decision {
+        let work = Scratch::new("go-findings");
+        let projects = [row("alpha", Some("approved"), &[&work.mkdir("c")])];
+        decide(
+            &opts(Some("alpha"), milestone),
+            &projects,
+            None,
+            |_| Some(roadmap.to_string()),
+            |_| panic!("the handoff is not read"),
+            findings,
+            || panic!("amx is not asked"),
+            None,
+        )
+    }
+
+    #[test]
+    fn an_open_finding_of_the_last_ticked_milestone_refuses_the_next() {
+        let decision = decide_with_findings("- [x] a1 one\n- [ ] a2 two\n", None, |_, slug| {
+            assert_eq!(slug, "a1");
+            Ok(vec!["#ABC12345".to_string()])
+        });
+        let Decision::Refuse(why) = decision else {
+            panic!("expected a refusal, got {decision:?}");
+        };
+        assert_eq!(
+            why,
+            "alpha: a1 still has open findings (#ABC12345); fix each and close it with \
+mem finding close <id> --by <commit>, then run workflow go again"
+        );
+    }
+
+    #[test]
+    fn a_milestone_with_no_open_findings_lets_the_next_start() {
+        let work = Scratch::new("go-findings-none");
+        let projects = [row("alpha", Some("approved"), &[&work.mkdir("c")])];
+        let decision = decide(
+            &opts(Some("alpha"), None),
+            &projects,
+            None,
+            |_| Some("- [x] a1 one\n- [ ] a2 two\n".to_string()),
+            |_| panic!("the handoff is not read"),
+            |_, _| Ok(Vec::new()),
+            || Ok(Vec::new()),
+            None,
+        );
+        let Decision::Start(start) = decision else {
+            panic!("expected a start, got {decision:?}");
+        };
+        assert_eq!(start.slug, "a2");
+    }
+
+    #[test]
+    fn only_the_last_ticked_milestone_is_asked_about() {
+        let work = Scratch::new("go-findings-last");
+        let projects = [row("alpha", Some("approved"), &[&work.mkdir("c")])];
+        let asked = std::cell::RefCell::new(Vec::new());
+        let decision = decide(
+            &opts(Some("alpha"), None),
+            &projects,
+            None,
+            |_| Some("- [x] a0 zero\n- [x] a1 one\n- [ ] a2 two\n".to_string()),
+            |_| panic!("the handoff is not read"),
+            |_, slug| {
+                asked.borrow_mut().push(slug.to_string());
+                Ok(if slug == "a0" {
+                    vec!["#old".to_string()]
+                } else {
+                    Vec::new()
+                })
+            },
+            || Ok(Vec::new()),
+            None,
+        );
+        assert!(matches!(decision, Decision::Start(_)), "{decision:?}");
+        assert_eq!(*asked.borrow(), ["a1"]);
+    }
+
+    #[test]
+    fn a_named_milestone_is_not_checked_for_findings() {
+        let work = Scratch::new("go-findings-named");
+        let projects = [row("alpha", Some("approved"), &[&work.mkdir("c")])];
+        let decision = decide(
+            &opts(Some("alpha"), Some("a2")),
+            &projects,
+            None,
+            |_| Some("- [x] a1 one\n- [ ] a2 two\n".to_string()),
+            |_| panic!("the handoff is not read"),
+            |_, _| panic!("findings are not asked"),
+            || Ok(Vec::new()),
+            None,
+        );
+        assert!(matches!(decision, Decision::Start(_)), "{decision:?}");
+    }
+
+    #[test]
+    fn findings_mem_cannot_read_fail_rather_than_pass() {
+        let decision = decide_with_findings("- [x] a1 one\n- [ ] a2 two\n", None, |_, _| {
+            Err("mem finding list failed".to_string())
+        });
+        assert_eq!(
+            decision,
+            Decision::Fail("mem finding list failed".to_string())
+        );
     }
 
     #[test]
@@ -1082,6 +1239,7 @@ write a handoff starting `parked: 6-hour stop, <where you stopped>` and end the 
                 None,
                 |_| Some(ROADMAP.to_string()),
                 |_| panic!("the handoff is not read"),
+                |_, _| Ok(Vec::new()),
                 || Ok(rows),
                 me,
             )
@@ -1207,6 +1365,7 @@ folder's branch to get past this",
                 None,
                 |_| Some(ROADMAP.to_string()),
                 |_| panic!("the handoff is not read"),
+                |_, _| Ok(Vec::new()),
                 || Ok(rows),
                 None,
             )
@@ -1368,6 +1527,7 @@ and never switch this folder's branch to get past this",
             Some(current),
             |_| Some(ROADMAP.to_string()),
             |_| panic!("the handoff is not read"),
+            |_, _| Ok(Vec::new()),
             || Ok(Vec::new()),
             None,
         );
@@ -1393,6 +1553,7 @@ and never switch this folder's branch to get past this",
             Some(elsewhere),
             |_| Some(ROADMAP.to_string()),
             |_| panic!("the handoff is not read"),
+            |_, _| Ok(Vec::new()),
             || Ok(Vec::new()),
             None,
         );
@@ -1427,6 +1588,7 @@ and never switch this folder's branch to get past this",
                 Some(current),
                 |_| Some(ROADMAP.to_string()),
                 |_| panic!("the handoff is not read"),
+                |_, _| Ok(Vec::new()),
                 || Ok(Vec::new()),
                 None,
             );
@@ -1461,6 +1623,7 @@ and never switch this folder's branch to get past this",
             Some(current),
             |_| Some(ROADMAP.to_string()),
             |_| panic!("the handoff is not read"),
+            |_, _| Ok(Vec::new()),
             || Ok(Vec::new()),
             None,
         );
@@ -1490,6 +1653,7 @@ and never switch this folder's branch to get past this",
             None,
             |_| None,
             |_| panic!("the handoff is not read"),
+            |_, _| Ok(Vec::new()),
             || Ok(Vec::new()),
             None,
         );
@@ -1500,6 +1664,7 @@ and never switch this folder's branch to get past this",
             None,
             |_| Some(ROADMAP.to_string()),
             |_| panic!("the handoff is not read"),
+            |_, _| Ok(Vec::new()),
             || Err("amx ls failed: no server".to_string()),
             None,
         );

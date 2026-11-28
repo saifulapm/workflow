@@ -309,6 +309,7 @@ environment's old copy; run `mem sync` until it says performed, then start again
         memcli::project_current(),
         memcli::roadmap,
         memcli::handoff,
+        memcli::open_findings,
         || Ok(Vec::new()),
         None,
     ) {
