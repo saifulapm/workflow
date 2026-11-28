@@ -315,3 +315,4 @@ like "$(skill orchestrate | sed -n '/^\*\*Delegate/,/^\*\*Stalls/p' | tr '\n' ' 
 dogsix=$(skill dogfood | sed -n '/^## 6\./,$p' | tr '\n' ' ' | tr -s ' ')
 like "$dogsix" 'taste.* for the design pair' "dogfood: its taste notes go to the pair"
 unlike "$dogsix" 'for Saiful to judge' "dogfood: no taste goes to Saiful"
+unlike "$(tr '\n' ' ' < "$WF_ROOT/agents/dogfooder.md")" 'taste notes for Saiful' "dogfooder: no taste notes for Saiful"
