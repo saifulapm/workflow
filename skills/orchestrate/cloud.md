@@ -291,8 +291,11 @@ the skill holds, with these changes:
     touch and end that walk with `mem log "walked <milestone> at <sha>"`,
     or, when only tests cover the change, log the `tests-only after <sha>:
     <why>` line it names (`no walk: <why>` when the milestone has nothing
-    to open). Then run `workflow land` again. It is never a question for
-    Saiful.
+    to open). For a plan with a `Screens:` line the refusal can also name a
+    missing look line or files changed after the look review: run the look
+    review again on those screens and end it with `mem log "look reviewed
+    <milestone> at <sha>"`, or log the tests-only line it names. Then run
+    `workflow land` again. It is never a question for Saiful.
   - `ask: trunk moved: ...` or `ask: main moved: ...`: on `main moved` the
     milestone is on app/<app> and ticked already, and main is untouched;
     `workflow land` run again from the same branch moves it onto main, as
