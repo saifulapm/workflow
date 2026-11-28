@@ -403,6 +403,39 @@ fn an_html_page_is_not_a_stored_plan() {
 }
 
 #[test]
+fn a_ui_plan_links_an_artifact_for_each_screen() {
+    let w = World::new("roadmap-plan-screens");
+    let repo = w.repo("shop", None);
+    let screens = "Screens: Orders list (loaded, empty, row menu open), Order detail\n";
+    let one = "Artifacts: [Orders list](https://claude.ai/artifact/AAA)\n";
+    let two = "Artifacts: [Orders list](https://claude.ai/artifact/AAA), \
+               [Order detail](https://claude.ai/artifact/BBB)\n";
+    let plan =
+        |artifacts: &str| format!("# plan: s2-orders\n\nGoal: list orders.\n{screens}{artifacts}");
+
+    let path = file(&w, "s2-orders.md", &plan(one));
+    let out = mem(&w, &repo, &["plan", "s2-orders", "--set-file", &path]);
+    assert_eq!(code(&out), 2, "{}", stdout(&out));
+    assert!(stderr(&out).contains("Screens:"), "{}", stderr(&out));
+    assert!(stderr(&out).contains("Artifacts:"), "{}", stderr(&out));
+    assert_eq!(code(&mem(&w, &repo, &["plan", "s2-orders"])), 1);
+
+    let path = file(&w, "s2-orders.md", &plan(two));
+    let out = mem(&w, &repo, &["plan", "s2-orders", "--set-file", &path]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+
+    let path = file(&w, "s2-orders.md", &plan(""));
+    let out = mem(&w, &repo, &["plan", "s2-orders", "--set-file", &path]);
+    assert_eq!(code(&out), 2, "{}", stdout(&out));
+
+    let quoted = "# plan: s3-quote\n\nShow: in a scratch repo with a plan that has a \
+                  `Screens:` line, store it.\n";
+    let path = file(&w, "s3-quote.md", quoted);
+    let out = mem(&w, &repo, &["plan", "s3-quote", "--set-file", &path]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+}
+
+#[test]
 fn a_plan_cost_or_saving_needs_a_measurement() {
     let w = World::new("roadmap-plan-cost");
     let repo = w.repo("shop", None);
