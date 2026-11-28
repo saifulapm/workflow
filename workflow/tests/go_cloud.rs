@@ -104,6 +104,7 @@ sync)
   sh @SYNC@ "$n" $stuck ;;
 roadmap) cat "$dir/roadmap-$3.md" ;;
 handoff) [ -f "$dir/handoff-$3.md" ] && cat "$dir/handoff-$3.md" || exit 1 ;;
+finding) [ -f "$dir/findings-$5.json" ] && cat "$dir/findings-$5.json" || echo '{"items":[]}' ;;
 # `questions --json --project <p>`, as the real one prints them.
 # A project with none prints an empty list and exits 1, as the real one.
 questions) [ -f "$dir/questions-$4.json" ] && cat "$dir/questions-$4.json" || { echo '{"questions":[]}'; exit 1; } ;;
@@ -2056,6 +2057,7 @@ fn writes(w: &World) -> Vec<String> {
         .into_iter()
         .filter(|c| !c.starts_with("projects") && !c.starts_with("sync"))
         .filter(|c| !c.starts_with("roadmap") && !c.starts_with("questions"))
+        .filter(|c| !c.starts_with("finding list"))
         .filter(|c| !c.starts_with("project current") && c != "handoff --project gamma")
         .filter(|c| !c.starts_with("handoff gamma") && !c.starts_with("handoff --get"))
         .collect()

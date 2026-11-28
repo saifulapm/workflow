@@ -78,6 +78,7 @@ project)
 	;;
 roadmap) cat "$dir/roadmap-$3.md" ;;
 handoff) [ -f "$dir/handoff-$3.md" ] && cat "$dir/handoff-$3.md" || exit 1 ;;
+finding) [ -f "$dir/findings-$5.json" ] && cat "$dir/findings-$5.json" || echo '{"items":[]}' ;;
 esac
 "#,
         );
@@ -449,6 +450,25 @@ fn a_finished_roadmap_says_so_and_starts_nothing() {
 
     assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
     assert_eq!(said(&out), "alpha: the roadmap is done\n");
+    assert!(world.new_calls().is_empty());
+}
+
+#[test]
+fn an_open_finding_of_the_last_milestone_starts_nothing() {
+    let world = World::new("go-open-finding", "approved");
+    world.work.put(
+        "findings-skeleton.json",
+        r#"{"items":[{"short_id":"FW48PFRR","status":"open","milestone":"skeleton"}]}"#,
+    );
+
+    let out = world.go(&["alpha"]);
+
+    assert_eq!(out.status.code(), Some(2), "{}", complained(&out));
+    assert!(
+        complained(&out).contains("alpha: skeleton still has open findings (#FW48PFRR)"),
+        "{}",
+        complained(&out)
+    );
     assert!(world.new_calls().is_empty());
 }
 
