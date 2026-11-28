@@ -264,3 +264,15 @@ like "$eight" 'no UI .* ends at §7' "grill: a project with no UI ends as today"
 like "$eight" 'no `@ui-sdk`' "grill: a Shopify board uses no UI SDK"
 like "$(skill grill | sed -n '/^## 3\./,/^## 4\./p' | tr '\n' ' ')" 'look .* never his question' \
 	"grill: the look is never asked of Saiful"
+# The plan skill gives a UI milestone its screens, design sections and
+# artifacts, and the look no acceptance line.
+four=$(skill plan | sed -n '/^## 4\./,/^## 5\./p' | tr '\n' ' ' | tr -s ' ')
+like "$four" 'Screens: Orders list \(loaded, empty\), New order' "plan: the plan shape has a Screens line"
+like "$four" 'Design: design#layout' "plan: the plan shape has a Design line"
+like "$four" 'The look gets no acceptance line' "plan: the look has no acceptance line"
+like "$four" 'no `design` page, the design pair writes it' "plan: a missing design page is written first"
+like "$four" 'in the same sitting' "plan: each screen's artifact is made in the same sitting"
+like "$four" 'An artifact Saiful made .* starting point.* the plan links his' \
+	"plan: Saiful's artifact is the starting point and the plan links it"
+like "$four" 'no `@ui-sdk`' "plan: a Shopify screen's artifact uses no UI SDK"
+like "$four" 'missing a screen.s artifact link is not stored' "plan: a plan missing a link is not stored"

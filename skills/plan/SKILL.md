@@ -84,7 +84,9 @@ Write `"$d/<slug>.md"` in this shape:
     Goal: a shop owner creates an order from the desk and finds it by its number.
     Show: open Orders, create one for a customer, see it in the list with its number
     Spec: spec#orders, spec-orders#numbering
-    Artifacts: [order desk mockup](https://claude.ai/artifact/<id>)
+    Screens: Orders list (loaded, empty), New order
+    Design: design#layout, design-patterns#orders
+    Artifacts: [Orders list](https://claude.ai/artifact/<id>), [New order](https://claude.ai/artifact/<id>)
 
     ## Decisions
     - Order numbers count per shop from 1001. (saiful, #4KQ2M9TX)
@@ -169,6 +171,24 @@ The rules:
    reads "under half" from three catalog loads it counted in the code;
    production showed two per run. Measure such a number on production, or
    cut it, before you store the plan.
+12. A UI milestone, one that adds or changes a screen, has two more lines
+   beside `Artifacts`. `Screens:` names each screen with the states to judge
+   in parentheses, `Design:` the design page sections it builds on, and
+   `Artifacts` links one artifact per screen, in the `Screens:` order.
+   Acceptance keeps the behaviour's literal values (labels, counts,
+   amounts). The look gets no acceptance line: the design pair passes it.
+
+**A UI milestone's design.** When the project has no `design` page, the
+design pair writes it and its board before you plan the milestone, as the
+grill skill's §8 says. Then, in the same sitting, the pair makes each
+screen's artifact in the states its `Screens:` line names (§1 of the ui
+skill). An artifact Saiful made for a screen (`mem search artifact`) is the
+starting point: the pair builds on it, and the plan links his beside the
+pair's. A Shopify screen's artifact is plain markup and the project's CSS,
+with no `@ui-sdk`. Save each link with `mem save --title "artifact:
+<screen>"`. A plan missing a screen's artifact link is not stored: mem
+refuses it. claude.ai publishes 200 artifacts a day, so a sitting that
+would pass that plans fewer milestones.
 
 Store each plan as written. mem refuses one whose first line is not
 `# plan: <slug>`.
