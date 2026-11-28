@@ -43,25 +43,70 @@ pub fn check(
             "the walk at {sha} names no commit here; walk {slug} again"
         )));
     };
-    let files: Vec<String> = changed_after(git, &walked, trunk)
-        .into_iter()
-        .filter(|file| file != memcli::OUTBOX_FILE && !is_test_file(file))
-        .collect();
-    let cleared = tests_only(&lines)
-        .into_iter()
-        .any(|named| commit(git, named).as_deref() == Some(walked.as_str()));
-    if files.is_empty() || cleared {
+    let files = unreviewed(git, &lines, &walked, trunk);
+    if files.is_empty() {
         return Some(Ok(()));
     }
-    let they = if files.len() == 1 {
-        "it touches"
-    } else {
-        "they touch"
-    };
+    let they = touches(&files);
     Some(Err(format!(
         "{} changed after the walk at {sha}; re-walk the steps {they}, or log 'tests-only after {sha}: <why>'",
         files.join(", ")
     )))
+}
+
+/// The look gate of a UI milestone, as `check` is the walk's: its newest
+/// `look reviewed <slug> at <sha>` line must name code HEAD still has, bar
+/// test files and what a `tests-only after <sha>` line clears. There is no
+/// `no walk:` way out.
+pub fn check_look(git: &Git, project: &str, slug: &str, trunk: &str) -> Option<Result<(), String>> {
+    let lines = memcli::log_lines(project)?;
+    let prefix = format!("look reviewed {slug} at ");
+    let Some(sha) = lines.iter().find_map(|line| {
+        line.title
+            .strip_prefix(&prefix)?
+            .split_whitespace()
+            .next()
+            .map(String::from)
+    }) else {
+        return Some(Err(format!(
+            "no look line for {slug}; run the design pair's look review, which ends with 'look reviewed {slug} at <sha>'"
+        )));
+    };
+    let Some(looked) = commit(git, &sha) else {
+        return Some(Err(format!(
+            "the look review at {sha} names no commit here; look at {slug} again"
+        )));
+    };
+    let files = unreviewed(git, &lines, &looked, trunk);
+    if files.is_empty() {
+        return Some(Ok(()));
+    }
+    let they = touches(&files);
+    Some(Err(format!(
+        "{} changed after the look review at {sha}; have the pair look again at the screens {they}, or log 'tests-only after {sha}: <why>'",
+        files.join(", ")
+    )))
+}
+
+/// The files changed after `reviewed` that count: not tests, not the outbox,
+/// and none at all when a `tests-only after` line names `reviewed`.
+fn unreviewed(git: &Git, lines: &[LogLine], reviewed: &str, trunk: &str) -> Vec<String> {
+    let files: Vec<String> = changed_after(git, reviewed, trunk)
+        .into_iter()
+        .filter(|file| file != memcli::OUTBOX_FILE && !is_test_file(file))
+        .collect();
+    let cleared = tests_only(lines)
+        .into_iter()
+        .any(|named| commit(git, named).as_deref() == Some(reviewed));
+    if cleared { Vec::new() } else { files }
+}
+
+fn touches(files: &[String]) -> &'static str {
+    if files.len() == 1 {
+        "it touches"
+    } else {
+        "they touch"
+    }
 }
 
 /// The shas `tests-only after <sha>: <why>` lines name.

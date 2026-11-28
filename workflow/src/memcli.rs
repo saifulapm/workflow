@@ -182,6 +182,34 @@ pub fn log_lines(project: &str) -> Option<Vec<LogLine>> {
     Some(lines)
 }
 
+/// What `mem plan` says of a milestone's stored plan.
+#[derive(Debug, PartialEq)]
+pub enum Plan {
+    Text(String),
+    /// No plan is stored: mem exits 1 saying so.
+    Missing,
+    /// mem failed some other way, or did not run.
+    Failed,
+}
+
+/// The plan stored for `slug` in `project`.
+pub fn plan(project: &str, slug: &str) -> Plan {
+    let Ok(out) = Command::new(bin())
+        .args(["plan", slug, "--project", project])
+        .output()
+    else {
+        return Plan::Failed;
+    };
+    if out.status.success() {
+        return Plan::Text(String::from_utf8_lossy(&out.stdout).to_string());
+    }
+    if String::from_utf8_lossy(&out.stderr).starts_with("mem: no stored plan") {
+        Plan::Missing
+    } else {
+        Plan::Failed
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct Questions {
     items: Vec<Question>,

@@ -148,11 +148,12 @@ pub fn cmd_land() -> i32 {
     // rewrites the shas its walk line names. Landed again, its commits are
     // on the app's trunk already, and only main still lacks them.
     let start = if ticked { MAIN } else { trunk_name };
+    let trunk_ref = format!("origin/{trunk_name}");
     match walked::check(
         &git,
         &project,
         &slug,
-        &format!("origin/{trunk_name}"),
+        &trunk_ref,
         &format!("origin/{start}"),
     ) {
         None => {
@@ -164,6 +165,29 @@ pub fn cmd_land() -> i32 {
             return exit::FAILED;
         }
         Some(Ok(())) => {}
+    }
+    // A UI milestone, one whose plan has a `Screens:` line, also lands only
+    // on code its look review saw.
+    let ui = match memcli::plan(&project, &slug) {
+        memcli::Plan::Text(text) => text.lines().any(|l| l.strip_prefix("Screens:").is_some()),
+        memcli::Plan::Missing => false,
+        memcli::Plan::Failed => {
+            warn("land: mem cannot read this milestone's plan, where its Screens: line is");
+            return exit::FAILED;
+        }
+    };
+    if ui {
+        match walked::check_look(&git, &project, &slug, &trunk_ref) {
+            None => {
+                warn("land: mem cannot list this project's log, where its look line is");
+                return exit::FAILED;
+            }
+            Some(Err(reason)) => {
+                println!("land: refused: {reason}");
+                return exit::FAILED;
+            }
+            Some(Ok(())) => {}
+        }
     }
     let mut tries = 0;
     loop {

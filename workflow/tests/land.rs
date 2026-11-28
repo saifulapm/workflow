@@ -117,6 +117,13 @@ case "$1 $2" in
   sed -i "s/\"milestone\":\"$3\"/\"milestone\":\"$next\"/" "$dir/projects.json" ;;
 "roadmap --project") cat "$dir/roadmap.md" ;;
 "log --project") cat "$dir/log.json" ;;
+"plan "*)
+  if [ -f "$dir/plan.md" ]; then
+    cat "$dir/plan.md"
+  else
+    echo "mem: no stored plan '$2'" >&2
+    exit 1
+  fi ;;
 "sync --json")
   n=0
   [ -f "$dir/outbox" ] && n=$(cat "$dir/outbox")
@@ -1733,6 +1740,131 @@ fn a_tests_only_line_for_another_sha_does_not() {
         ),
         &main,
     );
+}
+
+impl World {
+    /// The milestone's stored plan, as `mem plan` prints it.
+    fn plan(&self, text: &str) {
+        self.work.put("plan.md", text);
+    }
+
+    /// The branch looked at, at its head: its look line, and the sha it names.
+    fn look(&self) -> String {
+        let head = self.short_head();
+        self.log(&format!("look reviewed m2-next at {head}"));
+        head
+    }
+}
+
+const UI_PLAN: &str = "# m2-next\n\nScreens: Orders list, Order detail\n";
+
+#[test]
+fn a_ui_milestone_with_no_look_line_is_refused() {
+    let w = World::new("land-no-look-line");
+    w.forget_walks();
+    w.plan(UI_PLAN);
+    w.walk();
+    let main = w.origin_main();
+    let out = w.land();
+    refused(
+        &w,
+        &out,
+        "no look line for m2-next; run the design pair's look review, which ends with 'look reviewed m2-next at <sha>'",
+        &main,
+    );
+}
+
+#[test]
+fn a_change_after_the_look_review_is_refused_until_a_tests_only_line() {
+    let w = World::new("land-look-changed");
+    w.forget_walks();
+    w.plan(UI_PLAN);
+    w.walk();
+    let a = w.look();
+    w.commit(&["src/app.rs"], "Change the app");
+    w.walk();
+    let main = w.origin_main();
+    let out = w.land();
+    refused(
+        &w,
+        &out,
+        &format!(
+            "src/app.rs changed after the look review at {a}; have the pair look again at the screens it touches, or log 'tests-only after {a}: <why>'"
+        ),
+        &main,
+    );
+    w.log(&format!("tests-only after {a}: only a label"));
+    let out = w.land();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        stdout(&out),
+        stderr(&out)
+    );
+    assert!(w.ticked());
+}
+
+#[test]
+fn a_look_line_at_the_head_lands_and_so_does_a_test_file_after_it() {
+    let w = World::new("land-look-ok");
+    w.forget_walks();
+    w.plan(UI_PLAN);
+    w.walk();
+    w.look();
+    w.commit(&["tests/x.rs"], "Test the page");
+    w.walk();
+    let out = w.land();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        stdout(&out),
+        stderr(&out)
+    );
+    assert!(w.ticked());
+}
+
+#[test]
+fn a_look_sha_that_is_no_commit_here_is_refused() {
+    let w = World::new("land-look-no-commit");
+    w.forget_walks();
+    w.plan(UI_PLAN);
+    w.walk();
+    w.log("look reviewed m2-next at 0000000");
+    let main = w.origin_main();
+    let out = w.land();
+    refused(
+        &w,
+        &out,
+        "the look review at 0000000 names no commit here; look at m2-next again",
+        &main,
+    );
+}
+
+#[test]
+fn a_plan_without_a_screens_line_lands_on_its_walk_alone() {
+    for (name, plan) in [
+        ("land-plan-no-screens", "# m2-next\n\nNo screens here.\n"),
+        (
+            "land-plan-screens-midline",
+            "# m2-next\n\nThe Screens: line is not here.\n",
+        ),
+    ] {
+        let w = World::new(name);
+        w.forget_walks();
+        w.plan(plan);
+        w.walk();
+        let out = w.land();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{name}: {}{}",
+            stdout(&out),
+            stderr(&out)
+        );
+        assert!(w.ticked(), "{name}");
+    }
 }
 
 #[test]
