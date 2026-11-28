@@ -24,6 +24,10 @@ pub struct Simple {
     /// For each word, whether it holds a backtick or `$(` inside double
     /// quotes, which bash runs. The text is in the word all the same.
     pub expands: Vec<bool>,
+    /// Whether bash runs a command into its text where `words` cannot show
+    /// it: an unquoted `$(` or backtick that cut it short, or an unquoted
+    /// heredoc whose body holds one.
+    pub substitutes: bool,
     /// How many subshells it runs inside: `( )`, `$( )` and backticks.
     pub depth: usize,
     pub then: Op,
@@ -126,16 +130,21 @@ pub fn commands(line: &str) -> Option<Vec<Simple>> {
                     i += 1;
                 }
                 let mut delimiter = String::new();
+                let mut quoted = false;
                 while let Some(&d) = chars.get(i) {
                     if d.is_whitespace() || matches!(d, ';' | '&' | '|' | '<' | '>' | '(' | ')') {
                         break;
                     }
-                    if !matches!(d, '\'' | '"' | '\\') {
+                    if matches!(d, '\'' | '"' | '\\') {
+                        quoted = true;
+                    } else {
                         delimiter.push(d);
                     }
                     i += 1;
                 }
-                lexer.heredocs.push((delimiter, strip_tabs));
+                // The command being read is pushed at this index when it ends.
+                let owner = (!quoted).then_some(lexer.out.len());
+                lexer.heredocs.push((delimiter, strip_tabs, owner));
             }
             '(' => {
                 // `$(` opens a subshell as `(` does; `$((` an arithmetic one,
@@ -147,6 +156,7 @@ pub fn commands(line: &str) -> Option<Vec<Simple>> {
                     if word.is_empty() {
                         lexer.word = None;
                     }
+                    lexer.substitutes = true;
                 }
                 lexer.end(Op::Seq);
                 lexer.depth += 1;
@@ -156,6 +166,7 @@ pub fn commands(line: &str) -> Option<Vec<Simple>> {
                 lexer.depth = lexer.depth.checked_sub(1)?;
             }
             '`' => {
+                lexer.substitutes |= !lexer.in_tick;
                 lexer.end(Op::Seq);
                 if lexer.in_tick {
                     lexer.depth = lexer.depth.checked_sub(1)?;
@@ -179,10 +190,14 @@ struct Lexer {
     expanded: Vec<bool>,
     /// Whether `word` holds a double-quoted substitution.
     expands: bool,
+    /// Whether an unquoted substitution cuts the command being read short.
+    substitutes: bool,
     depth: usize,
     in_tick: bool,
-    /// The heredocs opened on this line, whose bodies start at its end.
-    heredocs: Vec<(String, bool)>,
+    /// The heredocs opened on this line, whose bodies start at its end: the
+    /// delimiter, whether `<<-` strips tabs, and for an unquoted delimiter,
+    /// which bash expands the body of, the index in `out` of its command.
+    heredocs: Vec<(String, bool, Option<usize>)>,
 }
 
 impl Lexer {
@@ -203,6 +218,7 @@ impl Lexer {
 
     fn end(&mut self, then: Op) {
         self.end_word();
+        let substitutes = std::mem::take(&mut self.substitutes);
         if self.words.is_empty() {
             // `a &&\nb` is one list: the newline after `&&` ends nothing.
             return;
@@ -210,6 +226,7 @@ impl Lexer {
         self.out.push(Simple {
             words: std::mem::take(&mut self.words),
             expands: std::mem::take(&mut self.expanded),
+            substitutes,
             depth: self.depth,
             then,
         });
@@ -218,7 +235,7 @@ impl Lexer {
     /// Past the bodies of the heredocs opened on the line that ended at
     /// `i`: each runs to a line that is its delimiter alone.
     fn skip_heredocs(&mut self, chars: &[char], mut i: usize) -> usize {
-        for (delimiter, strip_tabs) in std::mem::take(&mut self.heredocs) {
+        for (delimiter, strip_tabs, owner) in std::mem::take(&mut self.heredocs) {
             while i < chars.len() {
                 let end = chars[i..]
                     .iter()
@@ -234,10 +251,32 @@ impl Lexer {
                 if line == delimiter {
                     break;
                 }
+                if let Some(command) = owner.and_then(|n| self.out.get_mut(n))
+                    && substitutes(line)
+                {
+                    command.substitutes = true;
+                }
             }
         }
         i
     }
+}
+
+/// Whether a line of an unquoted heredoc's body holds a backtick or `$(`
+/// that no `\` escapes, which bash runs.
+fn substitutes(line: &str) -> bool {
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            '`' => return true,
+            '$' if chars.peek() == Some(&'(') => return true,
+            _ => {}
+        }
+    }
+    false
 }
 
 /// The words from the program on: past variable assignments, keywords such as

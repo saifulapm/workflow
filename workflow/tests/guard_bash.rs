@@ -849,6 +849,12 @@ fn a_mem_text_that_bash_would_expand_is_refused() {
         "mem ask --for saiful \"q `x`\" --option a",
         "mem decide \"use $(whoami)\" --by agent",
         "mem log \"$(cat $(ls -t | head -1))\"",
+        "mem finding add --milestone s1 --step settings \"the `ui-dialog` draws see-through\"",
+        "mem --project ui-sample finding add --milestone s1 --step x \"x $(date)\"",
+        "mem answer ABC \"use `x`\"",
+        "mem wiki design --stdin --note x <<EOF\nrun `cf deploy` first\nEOF",
+        "mem wiki design --stdin --note x <<EOF\nran on $(date)\nEOF",
+        "mem log ran $(date)",
     ] {
         let out = guard(w.path(), command);
         assert!(
@@ -865,6 +871,11 @@ fn a_mem_text_that_bash_would_expand_is_refused() {
         "mem decide \"$(cat $d/d1.txt)\" --by agent",
         "mem log \"$(cat ${d}/l.txt)\"",
         "echo \"`date`\"",
+        "mem handoff --set \"$(cat $d/h.md)\"",
+        "mem wiki design --stdin --note x <<'EOF'\nrun `cf deploy` first\nEOF",
+        "mem wiki design --stdin --note x <<\"EOF\"\nran on $(date)\nEOF",
+        "mem wiki design --stdin --note x < \"$d/page.md\"",
+        "mem log --since \"$(date -d yesterday)\"",
     ] {
         assert!(passes(&guard(w.path(), command)), "{command:?}");
     }

@@ -1,11 +1,12 @@
-//! A mem text in double quotes that holds a backtick or `$(`: bash runs the
-//! command in it before mem stores the text (lareys-trendsi m59: a handoff
+//! A mem text that holds a backtick or `$(` in double quotes, bare, or in an
+//! unquoted heredoc's body: bash runs the command in it before mem stores
+//! the text (lareys-trendsi m59: a handoff
 //! named a deploy in backticks, and a Worker went live 6 days early).
 
 use super::Call;
 use crate::shell::{argv, program_name};
 
-const REFUSAL: &str = "workflow guard refused this on purpose: bash runs a backtick or $( ) in a double-quoted mem text before mem stores it.\n\
+const REFUSAL: &str = "workflow guard refused this on purpose: bash runs a backtick or $( ) in a mem text or an unquoted heredoc before mem stores it.\n\
 Write the text to a file with a quoted heredoc (<<'EOF') and pass \"$(cat file)\".";
 
 /// The flags of mem and of `mem log` that take a value as the next word.
@@ -25,19 +26,25 @@ pub fn refusal(call: &Call) -> Option<&'static str> {
             let argv = argv(&command.words);
             let expands = &command.expands[command.words.len() - argv.len()..];
             argv.first().is_some_and(|w| program_name(w) == "mem")
-                && writes(argv)
-                && argv
-                    .iter()
-                    .zip(expands)
-                    .any(|(word, &expands)| expands && !is_cat(word))
+                && writes(argv, command.substitutes)
+                && (command.substitutes
+                    || argv
+                        .iter()
+                        .zip(expands)
+                        .any(|(word, &expands)| expands && !is_cat(word)))
         })
         .then_some(REFUSAL)
 }
 
-/// A mem command that stores text. `mem log` with no text lists entries,
-/// and `mem handoff` or `mem brief` without `--set` prints one.
-fn writes(argv: &[String]) -> bool {
-    let mut words = argv[1..].iter().map(String::as_str);
+/// A mem command that may store text: every subcommand but the ones that
+/// store none. `mem log` with no text lists entries, and `wiki`, `plan`,
+/// `roadmap`, `handoff` and `brief` print a page unless a flag replaces it.
+/// An unquoted substitution that cut `argv` short is one more word.
+fn writes(argv: &[String], substitutes: bool) -> bool {
+    let mut words = argv[1..]
+        .iter()
+        .map(String::as_str)
+        .chain(substitutes.then_some("$()"));
     let mut positional = Vec::new();
     while let Some(word) = words.next() {
         if VALUED.contains(&word) {
@@ -46,13 +53,31 @@ fn writes(argv: &[String]) -> bool {
             positional.push(word);
         }
     }
+    let flag = |names: &[&str]| {
+        argv.iter().any(|w| {
+            let name = w.split_once('=').map_or(w.as_str(), |(name, _)| name);
+            names.contains(&name)
+        })
+    };
     match positional.first() {
-        Some(&("save" | "ask" | "decide" | "idea" | "tell")) => true,
-        Some(&("handoff" | "brief")) => {
-            argv.iter().any(|w| w == "--set" || w.starts_with("--set="))
-        }
+        None
+        | Some(
+            &("context" | "precompact" | "stop-hook" | "search" | "show" | "projects"
+            | "questions" | "reindex" | "snapshot" | "sync" | "share" | "doctor" | "prune"),
+        ) => false,
         Some(&"log") => positional.len() > 1,
-        _ => false,
+        Some(&("finding" | "evidence" | "project")) => {
+            !matches!(positional.get(1), Some(&("list" | "cat" | "current")))
+        }
+        Some(&("wiki" | "plan" | "roadmap" | "handoff" | "brief")) => flag(&[
+            "--set",
+            "--set-file",
+            "--stdin",
+            "--clear",
+            "--tick",
+            "--rebuild",
+        ]),
+        _ => true,
     }
 }
 
