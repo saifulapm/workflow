@@ -428,6 +428,28 @@ fn a_ui_plan_links_an_artifact_for_each_screen() {
     let out = mem(&w, &repo, &["plan", "s2-orders", "--set-file", &path]);
     assert_eq!(code(&out), 2, "{}", stdout(&out));
 
+    // A link is paired with a screen by its text, so the board's link or a
+    // second link for one screen never stands in for another screen's.
+    let board = "Artifacts: [board](https://claude.ai/artifact/B0), \
+                 [Orders list](https://claude.ai/artifact/AAA)\n";
+    let path = file(&w, "s2-orders.md", &plan(board));
+    let out = mem(&w, &repo, &["plan", "s2-orders", "--set-file", &path]);
+    assert_eq!(code(&out), 2, "{}", stdout(&out));
+    assert!(stderr(&out).contains("Order detail"), "{}", stderr(&out));
+
+    let his = "Artifacts: [Orders list, Saiful's](https://claude.ai/artifact/S1), \
+               [Orders list](https://claude.ai/artifact/AAA)\n";
+    let path = file(&w, "s2-orders.md", &plan(his));
+    let out = mem(&w, &repo, &["plan", "s2-orders", "--set-file", &path]);
+    assert_eq!(code(&out), 2, "{}", stdout(&out));
+
+    let all = "Artifacts: [Orders list, Saiful's](https://claude.ai/artifact/S1), \
+               [Orders list](https://claude.ai/artifact/AAA), [board](https://claude.ai/artifact/B0), \
+               [Order detail](https://claude.ai/artifact/BBB)\n";
+    let path = file(&w, "s2-orders.md", &plan(all));
+    let out = mem(&w, &repo, &["plan", "s2-orders", "--set-file", &path]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+
     let quoted = "# plan: s3-quote\n\nShow: in a scratch repo with a plan that has a \
                   `Screens:` line, store it.\n";
     let path = file(&w, "s3-quote.md", quoted);

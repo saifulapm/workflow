@@ -286,3 +286,8 @@ like "$reviewer" 'a bare `<button>`, `<input>`, `<select>` or `<textarea>`' "rev
 like "$reviewer" 'a control with no name' "reviewer: reports a control with no name"
 like "$reviewer" 'a destructive control with no `data-agent-confirm`' "reviewer: reports an unconfirmed destructive control"
 like "$reviewer" 'Ignore style' "reviewer: still ignores style"
+# A link pairs with its screen by its text, so the board's link or a second
+# link for one screen never stands in for another screen's.
+like "$four" "each link's text starting with the screen's name" "plan: a screen's link is named after it"
+like "$(skill orchestrate | sed -n '/^## 0\./,/^## 1\./p' | tr '\n' ' ')" 'the build follows it' \
+	"orchestrate: the build follows a screen's artifact"

@@ -174,7 +174,8 @@ The rules:
 12. A UI milestone, one that adds or changes a screen, has two more lines
    beside `Artifacts`. `Screens:` names each screen with the states to judge
    in parentheses, `Design:` the design page sections it builds on, and
-   `Artifacts` links one artifact per screen, in the `Screens:` order.
+   `Artifacts` links one artifact per screen, in the `Screens:` order, each
+   link's text starting with the screen's name: `[Orders list](<url>)`.
    Acceptance keeps the behaviour's literal values (labels, counts,
    amounts). The look gets no acceptance line: the design pair passes it.
 
@@ -186,7 +187,7 @@ skill). An artifact Saiful made for a screen (`mem search artifact`) is the
 starting point: the pair builds on it, and the plan links his beside the
 pair's. A Shopify screen's artifact is plain markup and the project's CSS,
 with no `@ui-sdk`. Save each link with `mem save --title "artifact:
-<screen>"`. A plan missing a screen's artifact link is not stored: mem
+<screen>" "<what it shows>: <url>"`. A plan missing a screen's artifact link is not stored: mem
 refuses it. claude.ai publishes 200 artifacts a day, so a sitting that
 would pass that plans fewer milestones.
 

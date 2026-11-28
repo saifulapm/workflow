@@ -1,40 +1,59 @@
 //! The stored-plan rule that each screen a UI plan names has an artifact.
 //!
-//! A screen with no artifact is a screen built from words alone. The matching
-//! is by hand: this crate has no regex dependency.
+//! A screen with no artifact is a screen built from words alone. A link is
+//! paired with a screen by its text, which starts with the screen's name, so
+//! the board's link or a second link for one screen never stands in for
+//! another screen's. The matching is by hand: this crate has no regex
+//! dependency.
 
-/// The screen count and the artifact link count, when the plan has a
-/// `Screens:` line naming more screens than its `Artifacts:` line links.
-pub fn unlinked_screens(text: &str) -> Option<(usize, usize)> {
+/// The first screen on the plan's `Screens:` line that no link on its
+/// `Artifacts:` line names, if there is one.
+pub fn unlinked_screen(text: &str) -> Option<String> {
     let screens = text
         .lines()
         .find_map(|l| l.strip_prefix("Screens:"))
-        .map(count_items)?;
+        .map(screen_names)?;
     let links = text
         .lines()
-        .find(|l| l.starts_with("Artifacts:"))
-        .map_or(0, |l| l.matches("](").count());
-    (links < screens).then_some((screens, links))
+        .find_map(|l| l.strip_prefix("Artifacts:"))
+        .map(link_texts)
+        .unwrap_or_default();
+    screens
+        .into_iter()
+        .find(|screen| !links.iter().any(|link| link.starts_with(screen.as_str())))
 }
 
-/// Comma-separated items, where a comma inside parentheses does not split and
-/// an empty item does not count.
-fn count_items(list: &str) -> usize {
+/// Each comma-separated screen's name, without its states in parentheses. A
+/// comma inside parentheses does not split, and an empty item does not count.
+fn screen_names(list: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut name = String::new();
     let mut depth = 0usize;
-    let mut count = 0;
-    let mut item_has_text = false;
-    for c in list.chars() {
+    for c in list.chars().chain([',']) {
         match c {
             '(' => depth += 1,
             ')' => depth = depth.saturating_sub(1),
             ',' if depth == 0 => {
-                count += usize::from(item_has_text);
-                item_has_text = false;
-                continue;
+                let trimmed = name.trim();
+                if !trimmed.is_empty() {
+                    names.push(trimmed.to_string());
+                }
+                name.clear();
             }
+            _ if depth == 0 => name.push(c),
             _ => {}
         }
-        item_has_text |= !c.is_whitespace();
     }
-    count + usize::from(item_has_text)
+    names
+}
+
+/// The text of each markdown link, `[text](url)`, on one line.
+fn link_texts(line: &str) -> Vec<&str> {
+    line.match_indices("](")
+        .filter_map(|(end, _)| {
+            line[..end]
+                .rfind('[')
+                .map(|start| line[start + 1..end].trim())
+        })
+        .collect()
 }

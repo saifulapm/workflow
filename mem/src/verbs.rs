@@ -1616,11 +1616,10 @@ fn stored_plan(
             crate::search::truncate_bytes(line.trim(), 60)
         )));
     }
-    if let Some((screens, links)) = crate::planscreens::unlinked_screens(&text) {
+    if let Some(screen) = crate::planscreens::unlinked_screen(&text) {
         return Err(exit::usage(format!(
-            "the plan names {screens} screens on its Screens: line and links {links} \
-             artifacts on its Artifacts: line: link each screen's artifact as \
-             [<screen>](<url>), or take the screen out"
+            "the Screens: line names {screen}, and no link on the Artifacts: line \
+             does: link its artifact as [{screen}](<url>), or take the screen out"
         )));
     }
     land(&path, &text, seen, &format!("{slug}.md"))
