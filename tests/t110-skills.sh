@@ -332,3 +332,13 @@ like "$uithree" 'move-<name>-<width>-100ms.png' "ui: the move is shot 100 ms aft
 like "$uithree" '`kept`' "ui: the move says whether the header was kept"
 like "$uithree" 'metrics.json' "ui: the measurements are kept as metrics.json"
 like "$(skill ui | tr '\n' ' ')" 'A designer may ask the caller for one more shot' "ui: a designer may ask for one more shot"
+
+# u4-web-components: a web-components page painted unstyled, then shifted, as
+# the docs write it; written as its parts stand after upgrade, with each
+# tag's display, it paints as it stays (research-ui-sdk#first-paint-measured).
+wc=$(skill ui | sed -n '/^\*\*A web-components page paints as it stays/,/^$/p' | tr '\n' ' ' | tr -s ' ')
+like "$wc" 'as it stands once its script has run' "ui: served web-components markup is written as upgraded"
+like "$wc" 'the display its script injects' "ui: the page's stylesheet gives each tag its display"
+like "$wc" 'ui-select-value' "ui: a select's value text is cleared before the parts are defined"
+like "$wc" 'title is written when it opens' "ui: an alert dialog's title is written as it opens"
+like "$wc" 'held back 2 seconds' "ui: checked with the script held back 2 seconds"

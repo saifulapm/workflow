@@ -176,6 +176,23 @@ UI SDK part belongs, and never import `@ui-sdk/core/internal/*`.
 **Colour and layout are checked in a real browser**, never in jsdom: text
 contrast 4.5:1, control edges, focus rings and state fills 3:1.
 
+**A web-components page paints as it stays.** Written as the docs show,
+a server-sent page paints unstyled until its script runs, then shifts.
+So the served HTML writes each part as it stands once its script has run:
+its `data-slot`, role, first ARIA state and the ids its labels point at,
+copied from the page's own DOM after upgrade. The page's stylesheet gives
+each tag the display its script injects when it defines the tag (the
+`ui-sdk-web-*` style in `<head>`, such as `display: contents` on
+`ui-select-trigger`), inside `:where()` in the `ui-sdk` layer, since an
+undefined tag is inline. The text of a `ui-select-value` is served so the
+first paint shows it, and cleared in the same task just before the parts
+are defined: the select keeps text it finds as the page's own and never
+replaces it. An alert dialog's title is written when it opens, so the
+closed dialog is named by its trigger, as React leaves it. Two checks hold
+it: a test that starting the page changes no attribute or text of the
+served HTML parsed inert, and a real browser with every script held back 2
+seconds, where each screen's layout shift at 390 and 1280 px is 0.
+
 ## 3. A shot set
 
 The caller captures one shot set for both designers, on the code the walk
