@@ -21,6 +21,9 @@ pub enum Op {
 #[derive(Debug)]
 pub struct Simple {
     pub words: Vec<String>,
+    /// For each word, whether it holds a backtick or `$(` inside double
+    /// quotes, which bash runs. The text is in the word all the same.
+    pub expands: Vec<bool>,
     /// How many subshells it runs inside: `( )`, `$( )` and backticks.
     pub depth: usize,
     pub then: Op,
@@ -62,6 +65,9 @@ pub fn commands(line: &str) -> Option<Vec<Simple>> {
                         }
                         '\\' if chars.get(i + 1) == Some(&'\n') => i += 2,
                         q => {
+                            if q == '`' || (q == '$' && chars.get(i + 1) == Some(&'(')) {
+                                lexer.expands = true;
+                            }
                             lexer.push(q);
                             i += 1;
                         }
@@ -170,6 +176,9 @@ struct Lexer {
     out: Vec<Simple>,
     words: Vec<String>,
     word: Option<String>,
+    expanded: Vec<bool>,
+    /// Whether `word` holds a double-quoted substitution.
+    expands: bool,
     depth: usize,
     in_tick: bool,
     /// The heredocs opened on this line, whose bodies start at its end.
@@ -188,6 +197,7 @@ impl Lexer {
     fn end_word(&mut self) {
         if let Some(word) = self.word.take() {
             self.words.push(word);
+            self.expanded.push(std::mem::take(&mut self.expands));
         }
     }
 
@@ -199,6 +209,7 @@ impl Lexer {
         }
         self.out.push(Simple {
             words: std::mem::take(&mut self.words),
+            expands: std::mem::take(&mut self.expanded),
             depth: self.depth,
             then,
         });

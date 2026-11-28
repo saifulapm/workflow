@@ -10,6 +10,7 @@ pub(crate) mod by_path;
 mod cd;
 mod chain;
 mod devserver;
+mod mem_text;
 mod pkill;
 mod playwright;
 mod pnpm;
@@ -60,6 +61,7 @@ const RULES: &[fn(&Call) -> Option<&'static str>] = &[
     devserver::refusal,
     suite::refusal,
     tick::refusal,
+    mem_text::refusal,
 ];
 
 pub fn cmd_guard_bash() -> i32 {

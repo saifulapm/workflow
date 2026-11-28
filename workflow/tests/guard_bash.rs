@@ -838,6 +838,35 @@ fn a_plan_tick_on_a_commits_command_line_is_refused() {
     }
 }
 
+/// lareys-trendsi m59: a handoff named a deploy in backticks inside
+/// `mem handoff --set "..."`, bash ran it, and a Worker went live 6 days early.
+#[test]
+fn a_mem_text_that_bash_would_expand_is_refused() {
+    let w = Scratch::new("guard-bash-mem-text");
+    for command in [
+        "mem handoff --set \"Next: m2. Deploy with `cf deploy` after.\"",
+        "mem log \"ran $(date)\"",
+        "mem ask --for saiful \"q `x`\" --option a",
+        "mem decide \"use $(whoami)\" --by agent",
+    ] {
+        let out = guard(w.path(), command);
+        assert!(
+            refused(&out, "pass \"$(cat file)\""),
+            "{command:?}: {out:?}"
+        );
+    }
+    for command in [
+        "mem handoff --set \"$(cat /tmp/x/h.md)\"",
+        "mem log 'ran `x` today'",
+        "mem log \"plain text\"",
+        "mem ask --for saiful \"$(cat /tmp/q.txt)\" --option \"a\" --recommend \"a\"",
+        "mem log",
+        "echo \"`date`\"",
+    ] {
+        assert!(passes(&guard(w.path(), command)), "{command:?}");
+    }
+}
+
 #[test]
 fn pnpm_where_node_modules_links_out_of_the_worktree_is_refused() {
     let trunk = Scratch::new("guard-bash-pnpm-trunk");
