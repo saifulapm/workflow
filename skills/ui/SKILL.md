@@ -188,10 +188,15 @@ undefined tag is inline. The text of a `ui-select-value` is served so the
 first paint shows it, and cleared in the same task just before the parts
 are defined: the select keeps text it finds as the page's own and never
 replaces it. An alert dialog's title is written when it opens, so the
-closed dialog is named by its trigger, as React leaves it. Two checks hold
-it: a test that starting the page changes no attribute or text of the
-served HTML parsed inert, and a real browser with every script held back 2
-seconds, where each screen's layout shift at 390 and 1280 px is 0.
+closed dialog is named by its trigger, as React leaves it. The server never
+sees the hash, so for a load whose hash names another state (a list's
+`#page-3`) a script in the head marks such a load before the first paint,
+and the parts that state redraws stay hidden at their height until the page
+draws it. Two checks hold it: a test that starting the page changes no
+attribute or text of the served HTML parsed inert, and a real browser with
+every script held back 2 seconds, on every state its address can name, a
+hash state included, where each screen's layout shift at 390 and 1280 px is
+0 and no part paints a state the address does not name.
 
 ## 3. A shot set
 

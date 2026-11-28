@@ -342,3 +342,7 @@ like "$wc" 'the display its script injects' "ui: the page's stylesheet gives eac
 like "$wc" 'ui-select-value' "ui: a select's value text is cleared before the parts are defined"
 like "$wc" 'title is written when it opens' "ui: an alert dialog's title is written as it opens"
 like "$wc" 'held back 2 seconds' "ui: checked with the script held back 2 seconds"
+# The server never sees the hash: u4's held-back check covered only plain
+# paths, and /orders#page-3 painted page 1 before page 3 (#3P6XM6FG).
+like "$wc" 'every state its address can name, a hash state included' "ui: the held-back check covers hash states"
+like "$wc" 'a script in the head marks such a load before the first paint' "ui: a hash state is marked before the first paint"
