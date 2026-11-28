@@ -185,10 +185,16 @@ A milestone with two or more screens adds one move between two of them, shot
 100 ms after the click and settled: a page visit that redraws everything is
 what reads as reloading.
 
-Capture it with playwright-cli on an isolated browser, never Saiful's.
-Name each file `<screen>-<state>-<width>-<first|settled>.png`, and keep the
-numbers in `metrics.json` beside them, in a scratch directory outside the
-repo. The first-paint shot is taken as soon as the page has painted, before
-its scripts settle; the settled shot after the load event, the fonts and the
-network are done. Give the designers the folder, the artifact link and the
-design page.
+Capture it with `shots.js` in this skill's folder, on an isolated
+playwright-cli browser, never Saiful's. Copy it to a scratch directory
+outside the repo, replace `JOB` with `{"url", "screen", "state", "out"}`,
+then:
+
+    playwright-cli -s=<session> open about:blank
+    playwright-cli -s=<session> run-code "$(cat <scratch>/shots.js)"
+
+It saves `<screen>-<state>-<width>-first.png` as soon as the page has
+painted and `-settled.png` once the load, the network and the fonts are
+done, at both widths, and prints each width's layout shift and timings: keep
+them as `metrics.json` beside the shots. Give the designers the folder,
+the artifact and the design page.

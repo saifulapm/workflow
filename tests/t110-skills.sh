@@ -235,3 +235,8 @@ like "$ui" 'A bump is a task of its own' "ui: a bump is a task of its own"
 designer=$(tr '\n' ' ' < "$WF_ROOT/agents/designer.md" | tr -s ' ')
 like "$designer" 'You change no code and make no commit' "designer: changes no code and makes no commit"
 like "$designer" '^---.*skills: - ui ' "designer: loads the ui skill"
+# The look review's shots come from the script the skill ships, so both
+# designers read the same set.
+if [ -f "$WF_ROOT/skills/ui/shots.js" ]; then shots=ships; else shots=missing; fi
+is "$shots" ships "ui: ships its shot script"
+like "$(skill ui | sed -n '/^## 3\./,$p')" 'playwright-cli -s=<session> run-code' "ui: names how to run the shot script"
