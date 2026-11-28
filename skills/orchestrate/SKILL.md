@@ -26,8 +26,8 @@ The plan is markdown written for you: the goal, the Show path, the
 decisions already made, one section per behaviour with its acceptance and
 what it waits on, then what is shared and what is out of scope. It names no
 files, so find the code yourself. Read the spec sections it cites (`mem wiki
-<slug>#<section>`). An `Artifacts` link is a picture Saiful made for this
-work; build from the plan's words.
+<slug>#<section>`). An `Artifacts` link is a screen's artifact, the
+design pair's or Saiful's: the build follows it and the plan's words.
 
 Then read the tree. `git status` must be clean, and the checkout on
 `main`, which is then the trunk. The one exception is the worktree recorded
