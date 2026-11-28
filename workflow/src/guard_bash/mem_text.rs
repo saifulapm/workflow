@@ -57,12 +57,14 @@ fn writes(argv: &[String]) -> bool {
 }
 
 /// `$(cat <file>)`, the one substitution a mem text may hold: it reads a file
-/// a quoted heredoc wrote, and runs nothing in it.
+/// a quoted heredoc wrote, and runs nothing in it. A `$d` in the path is
+/// a variable, which runs nothing either.
 fn is_cat(word: &str) -> bool {
     word.strip_prefix("$(cat ")
         .and_then(|rest| rest.strip_suffix(')'))
         .is_some_and(|path| {
             !path.is_empty()
-                && !path.contains(|c: char| c.is_whitespace() || "`$;|&()<>".contains(c))
+                && !path.contains("$(")
+                && !path.contains(|c: char| c.is_whitespace() || "`;|&()<>".contains(c))
         })
 }

@@ -848,6 +848,7 @@ fn a_mem_text_that_bash_would_expand_is_refused() {
         "mem log \"ran $(date)\"",
         "mem ask --for saiful \"q `x`\" --option a",
         "mem decide \"use $(whoami)\" --by agent",
+        "mem log \"$(cat $(ls -t | head -1))\"",
     ] {
         let out = guard(w.path(), command);
         assert!(
@@ -861,6 +862,8 @@ fn a_mem_text_that_bash_would_expand_is_refused() {
         "mem log \"plain text\"",
         "mem ask --for saiful \"$(cat /tmp/q.txt)\" --option \"a\" --recommend \"a\"",
         "mem log",
+        "mem decide \"$(cat $d/d1.txt)\" --by agent",
+        "mem log \"$(cat ${d}/l.txt)\"",
         "echo \"`date`\"",
     ] {
         assert!(passes(&guard(w.path(), command)), "{command:?}");
