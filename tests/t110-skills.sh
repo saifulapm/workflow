@@ -219,3 +219,19 @@ like "$(skill orchestrate | sed -n '/^\*\*Land each result yourself/,/^## 3/p')"
 mem=$(skill mem | tr '\n' ' ' | tr -s ' ')
 like "$mem" 'Global is only for a rule that holds in every project' "mem: global is for every project's rules"
 like "$mem" 'goes in that project, even when you work in another' "mem: a product's rule goes in its project"
+# u1-skeleton: the ui skill sends its reader to the installed UI SDK docs and
+# copies no component list, which would go stale with the next beta.
+ui=$(cat "$WF_ROOT"/skills/ui/* | tr '\n' ' ' | tr -s ' ')
+like "$ui" 'node_modules/@ui-sdk/<framework>/docs/llms.txt' "ui: names the installed docs index"
+like "$ui" 'node_modules/@ui-sdk/core/skills/ui-sdk/SKILL.md' "ui: names the installed vendor skill"
+for name in 'Segmented Control' 'Trigger Menu' 'Waterfall'; do
+	unlike "$ui" "$name" "ui: copies no component list ($name)"
+done
+like "$ui" 'a Shopify app uses Polaris, a Shopify theme plain Tailwind' "ui: Shopify uses no UI SDK"
+like "$ui" 'pins one exact `@ui-sdk` version' "ui: a project pins one exact version"
+like "$ui" 'A bump is a task of its own' "ui: a bump is a task of its own"
+# The designer judges and drafts; the caller stores and publishes. A designer
+# that edits or commits would put the look in code nobody reviewed.
+designer=$(tr '\n' ' ' < "$WF_ROOT/agents/designer.md" | tr -s ' ')
+like "$designer" 'You change no code and make no commit' "designer: changes no code and makes no commit"
+like "$designer" '^---.*skills: - ui ' "designer: loads the ui skill"

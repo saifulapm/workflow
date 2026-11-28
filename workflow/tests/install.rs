@@ -46,6 +46,13 @@ fn the_repo_files_land_in_home_and_a_second_run_has_nothing_to_do() {
         said.contains("wrote ~/.config/git/hooks/pre-commit"),
         "{said}"
     );
+    for ui in [
+        "wrote ~/.claude/skills/ui/SKILL.md",
+        "wrote ~/.agents/skills/ui/SKILL.md",
+        "wrote ~/.claude/agents/designer.md",
+    ] {
+        assert!(said.contains(ui), "{ui}: {said}");
+    }
     assert!(said.contains(" removed, 0 unchanged"), "{said}");
 
     for (from, to) in [
