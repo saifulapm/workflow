@@ -249,3 +249,18 @@ like "$(skill ui | sed -n '/^\*\*Groundwork first/,/^$/p' | tr '\n' ' ')" '@impo
 like "$(skill orchestrate | sed -n '/^\*\*Delegate/,/^\*\*Stalls/p' | tr '\n' ' ' | tr -s ' ')" \
 	'starts from every command of that family and names the exceptions' \
 	"orchestrate: a guard's brief is an allowlist"
+# u2-design-first: a UI project's grill ends with the pair's design page and
+# board, after the spec, with no approval and no look taste asked of Saiful.
+eight=$(skill grill | sed -n '/^## 8\./,$p' | tr '\n' ' ' | tr -s ' ')
+like "$(skill grill | grep -n '^## ' | tail -2 | tr '\n' ' ')" '## 7\. Write the spec .*## 8\. ' \
+	"grill: the design step comes after the spec step"
+like "$eight" '`design` page' "grill: names the design page"
+for section in Tokens Type Layout Patterns States Loading; do
+	like "$eight" "\`$section\`" "grill: the design page has its $section section"
+done
+like "$eight" 'artifact: board' "grill: the board's link is saved"
+like "$eight" 'No approval follows' "grill: no approval follows the design page"
+like "$eight" 'no UI .* ends at §7' "grill: a project with no UI ends as today"
+like "$eight" 'no `@ui-sdk`' "grill: a Shopify board uses no UI SDK"
+like "$(skill grill | sed -n '/^## 3\./,/^## 4\./p' | tr '\n' ' ')" 'look .* never his question' \
+	"grill: the look is never asked of Saiful"

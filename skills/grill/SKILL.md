@@ -71,7 +71,9 @@ edge.
 
 A fact is never a question. Find it with a subagent (repo, docs, web) and
 state it in the round with its source. Ask a taste question with two or three
-small ASCII sketches rather than adjectives. When Saiful wants to see more, he
+small ASCII sketches rather than adjectives. The look of a UI (colour, type,
+spacing, density) is never his question: the design pair settles it in §8.
+When Saiful wants to see more, he
 makes a claude.ai artifact or asks you for one. Keep its link so the plan
 finds it: `mem save "<what it shows>: <url>" --title "artifact: <name>"`.
 
@@ -167,3 +169,25 @@ Then name the spec page that is ready for the plan skill.
 
 Done when every decision appears in the spec's decisions section, every
 feature has a Show path, the four checks pass, and `mem wiki lint` exits 0.
+
+## 8. The design page, for a project with UI
+
+A project with UI (a screen, a page, a theme) ends its grill with the design
+pair, after the spec is written and before the plan skill starts. Follow §1
+of the ui skill. The pair writes the project's `design` page, with its six
+sections `Tokens`, `Type`, `Layout`, `Patterns`, `States` and `Loading`,
+from the spec's surfaces, the product's subject and the reference products
+the project names. Then it makes one board: a claude.ai artifact that shows
+the tokens and the main patterns. Store the page with `mem wiki design
+--stdin`, publish the board, and save its link:
+
+    mem save --title "artifact: board" "<what it shows>: <url>"
+
+A Shopify project's board is plain markup and its CSS, with no `@ui-sdk`.
+
+No approval follows. Saiful may open the board, and nothing waits on him. A
+project with no UI (a CLI, a library, a service) skips this step and ends at
+§7.
+
+Done when `mem wiki lint` passes the design page and the board's link is
+saved, or the project has no UI.
