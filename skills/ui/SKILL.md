@@ -150,9 +150,12 @@ task of its own. When pnpm refuses the pin for its age, list it in
 `minimumReleaseAgeExclude`.
 
 **Groundwork first.** A UI milestone's first task is groundwork: the pin, the
-design page's tokens on `:root` with web.css imported in its layer, and the
-test setup with the vendor's jsdom stubs and its strict flag, from the
-vendor skill's testing reference.
+design page's tokens on `:root`, and the test setup with the vendor's jsdom
+stubs and its strict flag, from the vendor skill's testing reference. Import
+web.css as it is (`@import "@ui-sdk/core/web.css";`): it declares its own
+`ui-sdk` layer, and an open dialog adds a reset to that same layer at run
+time, so web.css imported into `layer(ui-sdk)` nests under the reset and the
+dialog draws see-through with no backdrop.
 
 **The agent test is each screen's first red test.** Every control has a
 name, each control the screen needs is in the agent's snapshot, and one step

@@ -240,3 +240,7 @@ like "$designer" '^---.*skills: - ui ' "designer: loads the ui skill"
 if [ -f "$WF_ROOT/skills/ui/shots.js" ]; then shots=ships; else shots=missing; fi
 is "$shots" ships "ui: ships its shot script"
 like "$(skill ui | sed -n '/^## 3\./,$p')" 'playwright-cli -s=<session> run-code' "ui: names how to run the shot script"
+# u1-skeleton's look review: web.css imported into layer(ui-sdk) nested under
+# the dialog's runtime reset, and the confirm drew see-through.
+like "$(skill ui | sed -n '/^\*\*Groundwork first/,/^$/p' | tr '\n' ' ')" '@import "@ui-sdk/core/web.css";' \
+	"ui: web.css is imported as it is"
