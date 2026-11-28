@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use super::Call;
 use super::cd::resolve;
-use crate::shell::{argv, program_name};
+use crate::shell::{Op, Simple, argv, program_name};
 
 const REFUSAL: &str = "workflow guard refused this on purpose: a commit or merge while this checkout's suite runs moves HEAD under the tests.\n\
 Wait for the suite's exit line, then commit in a call of its own.";
@@ -22,16 +22,25 @@ pub fn edit_refusal(file: &Path) -> Option<&'static str> {
     suite_running_in(dir).then_some(EDIT_REFUSAL)
 }
 
+const WRITE_REFUSAL: &str = "workflow guard refused this on purpose: a write into this checkout while its suite runs turns it red on a change it never meant to test.\n\
+Wait for the suite's exit line; write the next change in a scratch file meanwhile.";
+
 pub fn refusal(call: &Call) -> Option<&'static str> {
     // The folder each subshell depth is in, as the line's `cd`s move it.
     let mut dirs = vec![call.cwd.to_path_buf()];
-    for command in call.commands {
+    for (at, command) in call.commands.iter().enumerate() {
         dirs.truncate(command.depth + 1);
         while dirs.len() <= command.depth {
             dirs.push(dirs[dirs.len() - 1].clone());
         }
         let here = &dirs[command.depth];
         let argv = argv(&command.words);
+        if written_paths(here, command, call.commands.get(at + 1), argv)
+            .iter()
+            .any(|path| write_held(path))
+        {
+            return Some(WRITE_REFUSAL);
+        }
         match argv.first().map(|w| program_name(w)) {
             Some("cd" | "pushd") => {
                 if let Some(to) = argv
@@ -53,6 +62,116 @@ pub fn refusal(call: &Call) -> Option<&'static str> {
         }
     }
     None
+}
+
+/// The paths a simple command writes, as far as its words show: the targets
+/// of `>`, `>>`, `>|`, `&>` (the lexer leaves them in the words, quotes off),
+/// the files of `sed -i`, and the folder of `python -`, whose script the
+/// guard cannot read. A target with a `$`, a backtick or a `&` (`2>&1`) is
+/// unknown and left out, as is anything under /dev/.
+fn written_paths(
+    here: &Path,
+    command: &Simple,
+    after: Option<&Simple>,
+    argv: &[String],
+) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    let mut targets = Vec::new();
+    let mut next = command.words.iter();
+    while let Some(word) = next.next() {
+        let Some(rest) = word
+            .trim_start_matches(|c: char| c.is_ascii_digit())
+            .trim_start_matches('&')
+            .strip_prefix('>')
+        else {
+            continue;
+        };
+        let rest = rest.strip_prefix('>').unwrap_or(rest);
+        if !rest.is_empty() {
+            targets.push(rest.to_string());
+        } else if let Some(target) = next.next() {
+            targets.push(target.clone());
+        } else if command.then == Op::Pipe
+            && let Some(target) = after.and_then(|c| c.words.first())
+        {
+            // `>|` reads as `>` and a pipe: the target heads the next command.
+            targets.push(target.clone());
+        }
+    }
+    match argv.first().map(|w| program_name(w)) {
+        Some("sed")
+            if argv
+                .iter()
+                .any(|a| a.starts_with("-i") || a.starts_with("--in-place")) =>
+        {
+            // The first plain word is the script, unless -e or -f gave it.
+            let mut script_given = false;
+            let mut plain = Vec::new();
+            let mut args = argv[1..].iter();
+            while let Some(arg) = args.next() {
+                if matches!(arg.as_str(), "-e" | "-f") {
+                    script_given = true;
+                    args.next();
+                } else if arg.starts_with("--expression") || arg.starts_with("--file") {
+                    script_given = true;
+                } else if !arg.starts_with('-') {
+                    plain.push(arg.clone());
+                }
+            }
+            targets.extend(plain.into_iter().skip(usize::from(!script_given)));
+        }
+        Some(name) if name.starts_with("python") && argv.iter().any(|a| a == "-") => {
+            paths.push(here.to_path_buf());
+        }
+        _ => {}
+    }
+    paths.extend(
+        targets
+            .iter()
+            .filter(|t| !t.contains(['$', '`', '&']) && !t.starts_with("/dev/"))
+            .map(|t| resolve(here, t)),
+    );
+    paths
+}
+
+/// A write to `path` that the checkout's running suite would read half done:
+/// the path is in a checkout whose suite runs, under neither its `.git` nor
+/// anything git ignores. A path not made yet is judged by the nearest folder
+/// that is there.
+fn write_held(path: &Path) -> bool {
+    let Some(dir) = path.ancestors().find(|d| d.is_dir()) else {
+        return false;
+    };
+    if !suite_running_in(dir) {
+        return false;
+    }
+    let (Some(root), Ok(real)) = (checkout(dir), fs::canonicalize(dir)) else {
+        return false;
+    };
+    let Ok(inside) = real
+        .join(path.strip_prefix(dir).unwrap_or(Path::new("")))
+        .strip_prefix(&root)
+        .map(Path::to_path_buf)
+    else {
+        return false;
+    };
+    if inside.starts_with(".git") {
+        return false;
+    }
+    let ignored = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&root)
+        .args(["check-ignore", "-q", "--"])
+        .arg(if inside.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            &inside
+        })
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    !ignored
 }
 
 /// git's subcommand and the folder it runs in, past `-C <dir>` and `-c <kv>`.

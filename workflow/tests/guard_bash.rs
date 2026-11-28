@@ -1030,6 +1030,103 @@ fn an_edit_passes_when_no_suite_runs() {
     assert!(passes(&guard_edit("Edit", &repo.join("src/lib.rs"))));
 }
 
+const WRITE_HELD: &str = "a write into this checkout while its suite runs";
+
+/// A repo with tests/t.sh tracked and target/ ignored.
+fn repo_with_tests(w: &Scratch) -> PathBuf {
+    let repo = repo(w);
+    std::fs::create_dir_all(repo.join("tests")).unwrap();
+    std::fs::write(repo.join("tests/t.sh"), "a\n").unwrap();
+    std::fs::write(repo.join(".gitignore"), "target/\n").unwrap();
+    git(&repo, &["add", "tests/t.sh", ".gitignore"]);
+    repo
+}
+
+#[test]
+fn a_write_into_the_checkout_while_its_suite_runs_is_refused() {
+    let w = Scratch::new("guard-bash-write");
+    let repo = repo_with_tests(&w);
+    let _suite = Suite::run(&repo, "cargo test -q");
+    for command in [
+        "cat >> tests/t.sh <<'EOF'\nx\nEOF",
+        "echo x > tests/t.sh",
+        "echo x >tests/new.sh",
+        "printf x 2>&1 >>tests/t.sh",
+        "echo x >| tests/t.sh",
+        "echo x &> tests/t.sh",
+        "sed -i 's/a/b/' tests/t.sh",
+        "cd tests && sed -i.bak s/a/b/ t.sh",
+        "sed --in-place s/a/b/ tests/t.sh",
+        "python3 - <<'EOF'\nprint(1)\nEOF",
+    ] {
+        let out = guard(&repo, command);
+        assert!(refused(&out, WRITE_HELD), "{command:?}: {out:?}");
+    }
+}
+
+#[test]
+fn a_write_that_leaves_the_checkout_or_is_ignored_passes_while_its_suite_runs() {
+    let w = Scratch::new("guard-bash-write-passes");
+    let repo = repo_with_tests(&w);
+    let _suite = Suite::run(&repo, "cargo test -q");
+    for command in [
+        "echo x > /dev/null",
+        // A duplication is no target. (Not `cargo test`: the scratch repo is
+        // under /tmp, where another rule refuses cargo.)
+        "ls 2>&1 | tail",
+        "echo x > \"$d/notes\"",
+        "echo x > /tmp/elsewhere.txt",
+        "echo x > target/out.txt",
+        "echo x > .git/note",
+        "python3 -c 'print(1)'",
+        "python3 script.py",
+        "sed -n 1,5p tests/t.sh",
+        "sed 's/a/b/' tests/t.sh > /tmp/o",
+    ] {
+        let out = guard(&repo, command);
+        assert!(passes(&out), "{command:?}: {out:?}");
+    }
+}
+
+#[test]
+fn a_write_passes_when_no_suite_runs() {
+    let w = Scratch::new("guard-bash-write-idle");
+    let repo = repo_with_tests(&w);
+    for command in ["echo x > tests/t.sh", "sed -i s/a/b/ tests/t.sh"] {
+        let out = guard(&repo, command);
+        assert!(passes(&out), "{command:?}: {out:?}");
+    }
+}
+
+#[test]
+fn a_suite_in_a_linked_worktree_does_not_hold_back_a_write_in_the_main_checkout() {
+    let w = Scratch::new("guard-bash-write-worktree");
+    let repo = repo_with_tests(&w);
+    git(
+        &repo,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "-m",
+            "init",
+        ],
+    );
+    let linked = repo.join(".claude/worktrees/w");
+    git(
+        &repo,
+        &["worktree", "add", "-q", linked.to_str().unwrap(), "-b", "w"],
+    );
+    let _suite = Suite::run(&linked, "cargo test -q");
+    let out = guard(&repo, "echo x > tests/t.sh");
+    assert!(passes(&out), "{out:?}");
+    let out = guard(&linked, "echo x > tests/t.sh");
+    assert!(refused(&out, WRITE_HELD), "{out:?}");
+}
+
 /// A mem that writes the folder it runs in and its words to mem.log in
 /// `w`, then runs `then`.
 fn fake_mem(w: &Scratch, then: &str) -> PathBuf {
