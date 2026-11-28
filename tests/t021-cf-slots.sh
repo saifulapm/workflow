@@ -5,11 +5,13 @@
 source "$(dirname -- "$0")/lib.sh"
 t_init
 
-# A cf that serves a directory on the port it is given, in place of cf dev.
+# A cf that serves a directory on the port it is given and says it is ready
+# there, in place of cf dev.
 fake=$T_TMP/fakeweb
 mkdir -p "$fake/node_modules/.bin" "$T_TMP/app"
 cat >"$fake/node_modules/.bin/cf" <<'EOF'
 #!/usr/bin/env bash
+echo "[wrangler:info] Ready on http://localhost:$3"
 exec python3 -m http.server "$3" --bind 127.0.0.1
 EOF
 chmod +x "$fake/node_modules/.bin/cf"

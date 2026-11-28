@@ -125,8 +125,11 @@ t_cf_dev() {
 		) </dev/null >"$log" 2>&1 &
 		CF_DEV_PID=$!
 		# A cold run compiles the crate to wasm first, so the wait is long.
+		# Another process can take the port between the pick and cf dev's
+		# bind and answer the curl, so cf dev must say it listens there too.
 		for _ in $(seq 1 600); do
-			curl -s -o /dev/null "http://127.0.0.1:$CF_DEV_PORT/" 2>/dev/null && return 0
+			grep -qE "Ready on http://(localhost|127\.0\.0\.1):$CF_DEV_PORT\b" "$log" &&
+				curl -s -o /dev/null "http://127.0.0.1:$CF_DEV_PORT/" 2>/dev/null && return 0
 			kill -0 "$CF_DEV_PID" 2>/dev/null || break
 			grep -q 'Address already in use' "$log" && break
 			sleep 0.5
