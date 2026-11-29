@@ -163,7 +163,10 @@ common dir. Read its diff (`git diff <trunk>...worktree-<name>`) and check
 it stayed in scope and its test asserts the behaviour, not the
 implementation. Rerun its targeted test in its worktree, `$w` below, as
 a subshell, `(cd "$w" && <targeted test>)`, or with `git -C "$w"`: a bare
-`cd` into a worktree is refused. Then:
+`cd` into a worktree is refused. Then run each line below as a Bash
+call of its own and read its result: a line chained after the merge runs
+even when the merge failed, and is refused. A variable does not carry
+between calls, so print `$w` once and write the path out after that.
 
     w="$(git rev-parse --path-format=absolute --git-common-dir)/../.claude/worktrees/<name>"
     git -C "$w" rebase <trunk>    # when the trunk moved; retest there

@@ -86,6 +86,11 @@ also fails on a subject over 72 characters or a bare task or milestone id,
 and warns on process words. Fix what they name. Commit each atomic change
 in the voice below. Leave nothing of yours unstaged.
 
+Commit in a Bash call of its own, after a call that ran the tests and
+whose result you read: a commit chained after a test (`test && git commit`)
+is refused. A `mem plan --tick` goes in the call after the commit, once
+you have its sha.
+
 ## 5. Report
 
 Your last message, to whoever sent you:

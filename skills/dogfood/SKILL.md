@@ -23,7 +23,8 @@ its own. Never use your shortcuts.
   scratch directory (`cd "$(mktemp -d)"`) so its files never land in the
   repo. Check at 390 px and 1280 px wide.
 - **Saiful's own Chromium**, when a step needs his login on this machine:
-  attach by the wrapper's path, `playwright-cli attach --extension=chromium`,
+  attach by the wrapper's path,
+  `~/Codes/dotfiles/bin/playwright-cli attach --extension=chromium`,
   open a tab of your own, and end with `playwright-cli -s=<name> detach`.
   Never close your last tab: a walker's close quit his browser and lost
   his tabs.
@@ -99,7 +100,10 @@ Launch the product the way `mem wiki verify#launch` (or the orchestrator's
 brief) says; the recipe for its kind of surface (web, mobile, cli, emacs,
 lib) is in `mem --project workflow wiki dogfood-playbooks`. Build or start
 what is at `HEAD`, and check that the binary or bundle is newer than the
-last commit. Then run one read-only check that it is ready to walk: the
+last commit. Start a dev server in a detached worktree at that sha,
+`git worktree add ~/.cache/<project>-<milestone>/walk <sha> --detach`,
+never in a branch checkout: it reloads the fixes the orchestrator lands
+there mid-walk. Then run one read-only check that it is ready to walk: the
 state step 1 needs is there and usable, such as the seeded record showing,
 the signed-in page listing its data, or a CLI's `--help` printing. A health
 URL proves a server started, not that its data did. When you walk a
@@ -115,7 +119,9 @@ and the walk ends there:
 
 Take each step as a person would, then judge what the step shows. Read text
 first: the page's accessibility snapshot, the pane, the console and network
-logs. `jev check "<claim>"` judges a page and `jev pane <session> "<claim>"`
+logs. A snapshot holds every textbox's value, a secret too, so print it only
+through `workflow mask`, as the last step of its pipe
+(`playwright-cli -s=<name> snapshot | workflow mask`). `jev check "<claim>"` judges a page and `jev pane <session> "<claim>"`
 judges a terminal. jev exit 2 is a defect, and exit 3 means look yourself.
 jev cannot see colour or layout, so judge those from a region screenshot.
 
@@ -165,7 +171,10 @@ seconds:
 ## 6. Clean up and report
 
 Stop what you started (the server, the tmux session, the browser), by the
-pid or name you kept. A walk with every step passed then logs the sha it
+pid or name you kept. Never use `pkill -f` or `pgrep -f`: they match their
+own shell's command line. Find a server with `ss -ltnp | grep :<port>` and
+stop it with `kill -TERM -- -<pgid>` in a call of its own. Remove your
+scratch folder by its exact path, `rm -rf <folder>`, never a glob. A walk with every step passed then logs the sha it
 walked (`git rev-parse --short HEAD` in the checkout it launched), since
 `workflow land` lands only code a walk saw:
 
