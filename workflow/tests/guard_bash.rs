@@ -355,6 +355,16 @@ fn a_snapshot_through_workflow_mask_or_to_a_file_passes() {
         "playwright-cli --raw snapshot > before.yml",
         "playwright-cli -s=x find \"Client secret\" | workflow mask",
         "ls .playwright-cli",
+        // A mask further down the pipe still masks what reaches the transcript.
+        "grep -n Secret .playwright-cli/page-1.yml | head -5 | workflow mask",
+        // A count or a file name holds no textbox value.
+        "grep -c -i probe .playwright-cli/page-1.yml",
+        "grep -ci probe .playwright-cli/page-1.yml",
+        "grep -l Secret .playwright-cli/page-1.yml",
+        "rg --count Secret .playwright-cli",
+        // The console log holds what the page logged, not its textboxes.
+        "cat .playwright-cli/console-1.log | head -10",
+        "tail -3 .playwright-cli/console-*.log",
     ] {
         let out = guard(w.path(), command);
         assert!(passes(&out), "{command:?}: {out:?}");
