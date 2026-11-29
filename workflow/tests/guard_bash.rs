@@ -169,6 +169,19 @@ fn a_test_a_commit_or_a_merge_alone_runs() {
 }
 
 #[test]
+fn a_lookup_of_pnpm_runs_no_pnpm() {
+    let w = Scratch::new("guard-bash-pnpm-lookup");
+    for command in [
+        "command -v pnpm",
+        "command -v node pnpm npx; node --version",
+        "pnpm exec",
+    ] {
+        let out = guard(w.path(), command);
+        assert!(passes(&out), "{command:?}: {out:?}");
+    }
+}
+
+#[test]
 fn input_the_guard_cannot_read_passes() {
     let w = Scratch::new("guard-bash-unread");
     // An unclosed quote or subshell is no command line the guard can read.

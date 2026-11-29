@@ -60,12 +60,14 @@ pub fn refusal(call: &Call) -> Option<String> {
 }
 
 /// pnpm is the program, or the runner `argv` stepped past (`pnpm exec`).
+/// An empty argv runs nothing: `command -v pnpm` only looks pnpm up.
 pub(super) fn runs_pnpm(words: &[String]) -> bool {
     let argv = argv(words);
-    words[..words.len() - argv.len()]
-        .iter()
-        .chain(argv.first())
-        .any(|w| matches!(program_name(w), "pnpm" | "pnpx"))
+    !argv.is_empty()
+        && words[..words.len() - argv.len()]
+            .iter()
+            .chain(argv.first())
+            .any(|w| matches!(program_name(w), "pnpm" | "pnpx"))
 }
 
 /// The folder pnpm runs in: `-C <dir>` or `--dir <dir>`, else `here`.
