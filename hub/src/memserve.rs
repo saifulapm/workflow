@@ -176,7 +176,9 @@ fn refusal(argv: &[String], words: &[&str]) -> Option<String> {
     }
     // A path names a file on this machine, not the client's: refused, so a
     // client can neither read the server's files nor file the wrong one.
-    if flag(&["--set-file", "--evidence"]) || (verb == "evidence" && words.get(1) == Some(&"add")) {
+    if flag(&["--set-file", "--evidence", "--attach"])
+        || (verb == "evidence" && words.get(1) == Some(&"add"))
+    {
         return Some(format!(
             "{verb} with a file is refused over the remote; send the text on stdin"
         ));
@@ -318,6 +320,8 @@ mod tests {
             &["roadmap", "--status", "approved"],
             &["plan", "--set-file", "/root/.ssh/id_ed25519"],
             &["evidence", "add", "t1", "/etc/hosts"],
+            &["ask", "q", "--attach", "/home/x/.config/hub/local.env"],
+            &["ask", "q", "--attach=/etc/hosts"],
             &["questions", "--wait", "01ABC"],
         ] {
             assert!(refused(no), "{no:?}");
