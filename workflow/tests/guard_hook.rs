@@ -283,6 +283,8 @@ fn a_no_lint_refusal_names_the_verify_shape_and_what_it_read() {
         "one command per line",
         "lint, clippy, biome, ruff, shellcheck",
         "no line starts with the word VERIFY",
+        // The near miss, named: the word must stand alone.
+        "\"VERIFY, each as its own command:\" does not count",
     ] {
         assert!(comma.contains(shape), "{shape}: {comma}");
     }

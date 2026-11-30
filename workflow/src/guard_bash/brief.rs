@@ -25,7 +25,16 @@ pub fn no_lint_refusal(prompt: &str) -> String {
             format!("Here it read under VERIFY:\n{}", lines.join("\n"))
         }
     } else {
-        "Here no line starts with the word VERIFY.".to_string()
+        let near = prompt
+            .lines()
+            .map(str::trim)
+            .find(|line| line.starts_with("VERIFY"));
+        match near {
+            Some(line) => format!(
+                "Here no line starts with the word VERIFY standing alone: \"{line}\" does not count."
+            ),
+            None => "Here no line starts with the word VERIFY.".to_string(),
+        }
     };
     format!(
         "{NO_LINT}\n\
