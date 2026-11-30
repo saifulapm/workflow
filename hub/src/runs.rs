@@ -142,7 +142,7 @@ pub fn take(frame: &str) {
 /// systemd-run scope that starts workflow or amx, which need what the user's
 /// shell has (mise's shims), so it runs with the user manager's PATH, not the
 /// hub unit's pinned one.
-fn succeeds(program: &str, args: &[&str]) -> bool {
+pub(crate) fn succeeds(program: &str, args: &[&str]) -> bool {
     Command::new(program)
         .args(args)
         .env("PATH", crate::device::user_path())

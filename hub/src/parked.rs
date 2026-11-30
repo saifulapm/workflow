@@ -5,6 +5,12 @@
 //! answers it was not told yet. `runs::resume` then runs `amx resume`, or
 //! `workflow go` when amx has lost the session; a live session reads its
 //! answers itself.
+//!
+//! Any other session that asked a person and stopped to wait (a studio make
+//! run, a planning sitting) is watched through the open questions and
+//! resumed the same way once all its questions are answered (`askers`):
+//! never in its place a milestone start, and not when it went on working
+//! after the answers.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -75,14 +81,225 @@ fn message(asked: &[Value]) -> String {
     )
 }
 
+/// How long after a session's last answer it may stop and still not have
+/// read it: a make run asks, then stops itself within about a minute, and
+/// an answer from the phone can land inside that minute.
+const READ_WITHIN_MS: u64 = 120_000;
+
+fn waiting_file() -> Option<PathBuf> {
+    Some(crate::config::state_home().ok()?.join("hub/waiting"))
+}
+
+/// The sessions seen waiting on an open question, as `<session> <project>`
+/// lines, so a restart does not forget one whose last answer came while the
+/// hub was down.
+fn read_waiting() -> Vec<(String, String)> {
+    let Some(text) = waiting_file().and_then(|p| std::fs::read_to_string(p).ok()) else {
+        return Vec::new();
+    };
+    text.lines()
+        .filter_map(|l| l.split_once(' '))
+        .map(|(s, p)| (s.to_string(), p.to_string()))
+        .collect()
+}
+
+fn write_waiting(waiting: &[(String, String)]) {
+    let Some(path) = waiting_file() else {
+        return;
+    };
+    let body: String = waiting.iter().map(|(s, p)| format!("{s} {p}\n")).collect();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let temp = path.with_extension("tmp");
+    if let Err(e) = std::fs::write(&temp, body).and_then(|()| std::fs::rename(&temp, &path)) {
+        eprintln!("hub: parked: keeping the waiting sessions: {e}");
+    }
+}
+
+/// The time a ULID was made, in ms since the epoch.
+fn ulid_ms(id: &str) -> Option<u64> {
+    const CROCKFORD: &str = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    if id.len() < 10 {
+        return None;
+    }
+    id[..10].chars().try_fold(0u64, |n, c| {
+        Some(n * 32 + CROCKFORD.find(c.to_ascii_uppercase())? as u64)
+    })
+}
+
+/// What amx says of an asking session: live, stopped at a time (s), gone,
+/// or nothing (amx could not be asked).
+enum Asker {
+    Live,
+    Stopped(u64),
+    Gone,
+    Unknown,
+}
+
+fn asker(id: &str) -> Asker {
+    let Some(agents) = crate::fleet::agents() else {
+        return Asker::Unknown;
+    };
+    let Some(row) = agents.iter().find(|a| a["id"] == id) else {
+        return Asker::Gone;
+    };
+    let ended = row["ended"].as_u64().unwrap_or(0);
+    let state = row["state"].as_str().unwrap_or("");
+    if ended == 0 && state != "stopped" && state != "failed" {
+        Asker::Live
+    } else {
+        Asker::Stopped(ended)
+    }
+}
+
+/// Sessions that are not a project's runner (a make run, a planning
+/// sitting) and stopped to wait for a person. Each round lists the open
+/// questions (one mem call) and notes every session of this machine waiting
+/// on one; a noted session with no open question left is looked at once its
+/// project's questions are read: all answered and stopped no later than
+/// READ_WITHIN_MS after the last answer, it is resumed with the answers;
+/// stopped later, it acted on them already; still live, it is looked at
+/// again next round; gone, its answers stay in mem and no milestone is
+/// started in its place.
+fn askers(
+    machine: &str,
+    runners: &HashSet<String>,
+    told: &mut HashSet<String>,
+    waiting: &mut Vec<(String, String)>,
+    seeding: bool,
+) -> bool {
+    let Some(open) = mem_json(&["questions", "--json", "--all-projects"]) else {
+        return false;
+    };
+    let rows: Vec<&Value> = open["questions"].as_array().into_iter().flatten().collect();
+    let mine = |row: &Value| {
+        row["machine"] == machine
+            && row["audience"] != "orchestrator"
+            && row["session"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty() && !runners.contains(s))
+    };
+    let mut changed = false;
+    for row in rows.iter().filter(|r| mine(r) && r["answered"] != true) {
+        let pair = (
+            row["session"].as_str().unwrap_or("").to_string(),
+            row["project"].as_str().unwrap_or("").to_string(),
+        );
+        if !pair.1.is_empty() && !waiting.contains(&pair) {
+            waiting.push(pair);
+            changed = true;
+        }
+    }
+    let still_open: HashSet<&str> = rows
+        .iter()
+        .filter(|r| mine(r) && r["answered"] != true)
+        .filter_map(|r| r["session"].as_str())
+        .collect();
+    let mut done = Vec::new();
+    for (session, project) in waiting.iter() {
+        if still_open.contains(session.as_str()) {
+            continue;
+        }
+        let Some(questions) = mem_json(&["questions", "--json", "--project", project]) else {
+            continue;
+        };
+        let mut asked: Vec<Value> = questions["questions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|r| r["session"] == session.as_str() && r["audience"] != "orchestrator")
+            .cloned()
+            .collect();
+        if asked.iter().any(|r| r["answered"] != true) {
+            continue;
+        }
+        let key = |r: &Value| format!("{session} {}", r["id"].as_str().unwrap_or(""));
+        asked.retain(|r| !told.contains(&key(r)));
+        if asked.is_empty() {
+            done.push(session.clone());
+            continue;
+        }
+        asked.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+        let mut handled = seeding;
+        if !seeding {
+            let last = asked
+                .iter()
+                .filter_map(|r| r["answer_id"].as_str().and_then(ulid_ms))
+                .max();
+            match asker(session) {
+                Asker::Live | Asker::Unknown => continue,
+                Asker::Gone => {
+                    eprintln!("hub: parked: {project}: {session} is gone; its answers stay in mem");
+                    handled = true;
+                }
+                Asker::Stopped(ended)
+                    if last.is_some_and(|at| ended * 1000 > at + READ_WITHIN_MS) =>
+                {
+                    eprintln!(
+                        "hub: parked: {project}: {session} went on after its answers; not resumed"
+                    );
+                    handled = true;
+                }
+                Asker::Stopped(_) => {
+                    eprintln!("hub: parked: {project}: every answer is in, resuming {session}");
+                    let amx = crate::fleet::amx_bin();
+                    handled = runs::succeeds(
+                        &runs::bin("WORKFLOW_SYSTEMD_RUN", "systemd-run"),
+                        &[
+                            "--user",
+                            "--scope",
+                            "--quiet",
+                            &amx,
+                            "resume",
+                            session,
+                            &message(&asked),
+                        ],
+                    );
+                }
+            }
+        }
+        if handled {
+            for r in &asked {
+                told.insert(key(r));
+            }
+            done.push(session.clone());
+        }
+    }
+    if !done.is_empty() {
+        waiting.retain(|(s, _)| !done.contains(s));
+        changed = true;
+    }
+    if changed {
+        write_waiting(waiting);
+    }
+    changed
+}
+
 /// One look at this machine's runs. `seeding` notes every answer as told
 /// and resumes nothing: answers given before the hub started belong to a
 /// park resumed then.
-fn round(machine: &str, told: &mut HashSet<String>, seeding: bool) -> bool {
+fn round(
+    machine: &str,
+    told: &mut HashSet<String>,
+    waiting: &mut Vec<(String, String)>,
+    seeding: bool,
+) -> bool {
     let Some(projects) = mem_json(&["projects", "--json"]) else {
         return false;
     };
     let mut changed = false;
+    let runners: HashSet<String> = projects["projects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p["runner"]["id"].as_str())
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+        .collect();
+    if askers(machine, &runners, told, waiting, seeding) {
+        write_told(told);
+    }
     for project in projects["projects"].as_array().into_iter().flatten() {
         let (Some(name), Some(runner)) = (project["name"].as_str(), project.get("runner")) else {
             continue;
@@ -145,8 +362,9 @@ pub fn run(machine: String) -> ! {
         Some(told) => (told, false),
         None => (HashSet::new(), true),
     };
+    let mut waiting = read_waiting();
     loop {
-        if round(&machine, &mut told, seeding) && seeding {
+        if round(&machine, &mut told, &mut waiting, seeding) && seeding {
             seeding = false;
             write_told(&told);
         }
