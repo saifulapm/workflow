@@ -27,6 +27,21 @@ fn mask_hides_the_secret_shapes() {
     assert_eq!(out, "a shpss_*** b cfut_*** tskey-*** shpat_***\n");
 }
 
+/// m9-question-files: the Slack app's OAuth page, read through mask, still
+/// showed its bot token.
+#[test]
+fn mask_hides_slack_tokens() {
+    let (code, out) = mask(
+        "bot: xoxb-1234-5678-AbCd user: xoxp-1-2-x app: xapp-1-A0-9-f9 \
+         refresh: xoxe-1-abc legacy: xoxa-2-q xoxs-9-z\n",
+    );
+    assert_eq!(code, Some(0));
+    assert_eq!(
+        out,
+        "bot: xoxb-*** user: xoxp-*** app: xapp-*** refresh: xoxe-*** legacy: xoxa-*** xoxs-***\n"
+    );
+}
+
 #[test]
 fn mask_leaves_other_text_alone() {
     let text = "value: \"shpss_\" ok\n  - textbox [ref=e3]: tskey-\n\u{e9}t\u{e9} no newline";

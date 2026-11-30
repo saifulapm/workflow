@@ -6,7 +6,7 @@ use std::io::{Read, Write};
 
 use crate::exit;
 
-const PREFIXES: [&[u8]; 10] = [
+const PREFIXES: [&[u8]; 16] = [
     b"shpss_",
     b"shpat_",
     b"cfut_",
@@ -17,6 +17,13 @@ const PREFIXES: [&[u8]; 10] = [
     b"ghs_",
     b"ghr_",
     b"github_pat_",
+    // Slack: bot, user, app-level, refresh and legacy tokens.
+    b"xoxb-",
+    b"xoxp-",
+    b"xapp-",
+    b"xoxe-",
+    b"xoxa-",
+    b"xoxs-",
 ];
 
 pub fn cmd_mask() -> i32 {
