@@ -153,6 +153,25 @@ fn asker(id: &str) -> Asker {
     }
 }
 
+/// The name mem gives this machine: qshell's machine file
+/// (`$XDG_CONFIG_HOME/qshell/machine`, else `~/.config/qshell/machine`), else
+/// `uname -n`, as mem's `machine_name` reads it.
+fn mem_machine() -> Option<String> {
+    let config = match std::env::var_os("XDG_CONFIG_HOME") {
+        Some(v) if !v.is_empty() => PathBuf::from(v),
+        _ => PathBuf::from(std::env::var_os("HOME")?).join(".config"),
+    };
+    if let Ok(text) = std::fs::read_to_string(config.join("qshell/machine")) {
+        let name = text.trim();
+        if !name.is_empty() {
+            return Some(name.to_string());
+        }
+    }
+    let out = Command::new("uname").arg("-n").output().ok()?;
+    let name = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !name.is_empty()).then_some(name)
+}
+
 /// Sessions that are not a project's runner (a make run, a planning
 /// sitting) and stopped to wait for a person. Each round lists the open
 /// questions (one mem call) and notes every session of this machine waiting
@@ -173,8 +192,11 @@ fn askers(
         return false;
     };
     let rows: Vec<&Value> = open["questions"].as_array().into_iter().flatten().collect();
+    // mem stamps a question with its own name for the machine, which is not
+    // the hub's tailnet name (mac-mini-m2 against mini).
+    let mem_name = mem_machine();
     let mine = |row: &Value| {
-        row["machine"] == machine
+        (row["machine"] == machine || mem_name.as_deref().is_some_and(|m| row["machine"] == m))
             && row["audience"] != "orchestrator"
             && row["session"]
                 .as_str()

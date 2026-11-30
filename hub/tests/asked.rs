@@ -93,7 +93,12 @@ fn set_amx(dir: &TempDir, ended: Option<u64>) {
 
 /// A question the session asked on machine `mini`, answered at `at` (ms) when given.
 fn question(id: &str, short: &str, body: &str, answer: Option<(&str, u64)>) -> Value {
-    json!({"id": id, "short_id": short, "body": body, "session": SESSION, "machine": "mini",
+    question_on("mini", id, short, body, answer)
+}
+
+/// The same, stamped with machine `on`, as mem stamps it (qshell's machine file, else `uname -n`).
+fn question_on(on: &str, id: &str, short: &str, body: &str, answer: Option<(&str, u64)>) -> Value {
+    json!({"id": id, "short_id": short, "body": body, "session": SESSION, "machine": on,
            "project": "studio", "audience": "saiful", "answered": answer.is_some(),
            "answer": answer.map(|(a, _)| a), "answer_id": answer.map(|(_, at)| ulid(at)),
            "answer_by": answer.map(|_| "slack")})
@@ -114,6 +119,10 @@ fn spawn(dir: &TempDir, bin: &Path) -> Hub {
     let state = home.join(".local/state/hub");
     std::fs::create_dir_all(&state).unwrap();
     std::fs::write(state.join("told"), "\n").unwrap();
+    // mem's name for this machine, which differs from the hub's tailnet name on a real machine.
+    let qshell = home.join(".config/qshell");
+    std::fs::create_dir_all(&qshell).unwrap();
+    std::fs::write(qshell.join("machine"), "mac-host\n").unwrap();
     let socket = dir.join("local.sock");
     Hub::spawn_env(
         &home,
@@ -128,6 +137,7 @@ fn spawn(dir: &TempDir, bin: &Path) -> Hub {
                 "XDG_STATE_HOME",
                 home.join(".local/state").to_str().unwrap(),
             ),
+            ("XDG_CONFIG_HOME", home.join(".config").to_str().unwrap()),
         ],
     )
 }
@@ -243,4 +253,37 @@ fn an_asker_amx_lost_never_starts_the_project() {
     );
     std::thread::sleep(Duration::from_millis(1000));
     assert!(ran(&dir).is_empty(), "{:?}", ran(&dir));
+}
+
+#[test]
+fn a_question_stamped_with_mems_machine_name_is_watched_too() {
+    // On mac-mini-m2 the hub is "mini" (its tailnet name) while mem stamps "mac-mini-m2"
+    // (uname -n): the first live answer, 2026-11-30 21:25, resumed nothing.
+    let dir = TempDir::new("asked-mem-name");
+    let bin = bins(&dir);
+    set_amx(&dir, Some(now_ms() / 1000 - 60));
+    set_questions(
+        &dir,
+        &[question_on("mac-host", "01Q1", "Q1", "Which film?", None)],
+    );
+    let _hub = spawn(&dir, &bin);
+    std::thread::sleep(Duration::from_millis(500));
+    set_questions(
+        &dir,
+        &[question_on(
+            "mac-host",
+            "01Q1",
+            "Q1",
+            "Which film?",
+            Some(("YOLO", now_ms())),
+        )],
+    );
+    wait_for("the resume", Duration::from_secs(5), || {
+        !ran(&dir).is_empty()
+    });
+    assert!(
+        ran(&dir)[0].contains(&format!("amx resume {SESSION} ")),
+        "{:?}",
+        ran(&dir)
+    );
 }
