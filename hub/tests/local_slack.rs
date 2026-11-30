@@ -265,11 +265,22 @@ fn serve(
             }));
             br#"{"ok":true,"channel":"D0DM","ts":"1700000000.000100"}"#.to_vec()
         }
-        // Slack refuses an update whose text is over 4,000 characters.
+        // Slack refuses an update whose text is over 4,000 characters, and
+        // a section over 3,000.
         "/api/chat.update" => {
             let update: Value = serde_json::from_str(&text).unwrap();
+            let long_section = update["blocks"].as_array().into_iter().flatten().any(|b| {
+                b["text"]["text"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .chars()
+                    .count()
+                    > 3000
+            });
             if update["text"].as_str().unwrap_or_default().chars().count() > 4000 {
                 br#"{"ok":false,"error":"msg_too_long"}"#.to_vec()
+            } else if long_section {
+                br#"{"ok":false,"error":"invalid_blocks"}"#.to_vec()
             } else {
                 br#"{"ok":true}"#.to_vec()
             }
@@ -768,6 +779,50 @@ fn a_long_question_posts_its_head_and_closes_on_slack() {
     let logs = std::fs::read_to_string(&log).unwrap();
     assert!(!logs.contains("not marked answered"), "{logs}");
     assert_eq!(slack.calls_to("chat.postMessage").len(), 1);
+}
+
+/// A short first line and then one long paragraph: the head keeps as much
+/// of the paragraph as fits, not the first line alone, so the phone can
+/// still read the question.
+#[test]
+fn a_long_paragraph_after_a_short_line_keeps_its_start() {
+    let dir = TempDir::new("ls-para");
+    let log = dir.join("stderr.log");
+    let slack = fake();
+    let _hub = spawn_local(&dir, "cloudbox", &slack, &log);
+    let long = format!("Review the voice\n{}", "the take runs long ".repeat(250));
+    ask_body(
+        &dir.join("local.sock"),
+        json!({
+            "id": "ABCD1234",
+            "project": "walk",
+            "text": long,
+            "options": ["yes", "no"],
+            "audience": "human",
+        }),
+    );
+    wait_until("the question posted", || {
+        !slack.calls_to("chat.postMessage").is_empty()
+    });
+    let body = slack.calls_to("chat.postMessage")[0].clone();
+    let posted: Value = serde_json::from_str(&body).unwrap();
+    for shown in [
+        posted["blocks"][0]["text"]["text"].as_str().unwrap(),
+        posted["text"].as_str().unwrap(),
+    ] {
+        assert!(shown.contains("the take runs long the take"), "{shown:?}");
+        assert!(shown.chars().count() > 2000, "{shown:?}");
+    }
+    slack.tap(SAIFUL, &button_value(&body, "yes"));
+    wait_until("the answer logged", || {
+        std::fs::read_to_string(&log).is_ok_and(|l| l.contains("answered from Slack"))
+    });
+    wait_until("the message updated", || {
+        !slack.calls_to("chat.update").is_empty()
+    });
+    thread::sleep(Duration::from_millis(300));
+    let logs = std::fs::read_to_string(&log).unwrap();
+    assert!(!logs.contains("not marked answered"), "{logs}");
 }
 
 /// A tap on a question already answered changes nothing, but the message

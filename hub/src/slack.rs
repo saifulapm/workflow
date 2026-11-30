@@ -454,9 +454,13 @@ impl Slack {
             }
             end = i + c.len_utf8();
         }
+        // Back to the last line break, unless that would drop more than half
+        // of what fits: a short first line and one long paragraph would
+        // otherwise show the first line alone.
         let mut kept = &text[..end];
         if !text[end..].starts_with('\n')
             && let Some(at) = kept.rfind('\n')
+            && at >= end / 2
         {
             kept = &kept[..at];
         }
