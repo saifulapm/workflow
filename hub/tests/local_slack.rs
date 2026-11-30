@@ -37,6 +37,17 @@ struct Fake {
     dm: Arc<Mutex<Dm>>,
     /// While set, chat.postMessage answers `channel_not_found`.
     refuse_post: Arc<AtomicBool>,
+    /// While set, files.getUploadURLExternal answers `missing_scope`.
+    refuse_upload: Arc<AtomicBool>,
+}
+
+/// One POST to an upload URL: its path, Content-Length, Authorization and
+/// bytes.
+struct Upload {
+    path: String,
+    length: usize,
+    auth: String,
+    bytes: Vec<u8>,
 }
 
 /// Saiful's DM as Slack keeps it, shared by the fakes of a pair: each hub
@@ -46,6 +57,8 @@ struct Dm {
     /// A parent has no `thread_ts`; a reply does.
     messages: Vec<Value>,
     files: HashMap<String, Vec<u8>>,
+    /// What the bot POSTed to the upload URLs it was given.
+    uploads: Vec<Upload>,
 }
 
 fn fake() -> Fake {
@@ -89,14 +102,16 @@ fn fake_on(dm: Arc<Mutex<Dm>>) -> Fake {
     let api = format!("{origin}/api");
     let calls = Arc::new(Mutex::new(Vec::new()));
     let refuse_post = Arc::new(AtomicBool::new(false));
+    let refuse_upload = Arc::new(AtomicBool::new(false));
     {
         let calls = Arc::clone(&calls);
         let dm = Arc::clone(&dm);
         let refuse_post = Arc::clone(&refuse_post);
+        let refuse_upload = Arc::clone(&refuse_upload);
         thread::spawn(move || {
             for stream in http.incoming() {
                 let Ok(stream) = stream else { continue };
-                serve(stream, ws_port, &calls, &dm, &refuse_post);
+                serve(stream, ws_port, &calls, &dm, &refuse_post, &refuse_upload);
             }
         });
     }
@@ -108,15 +123,36 @@ fn fake_on(dm: Arc<Mutex<Dm>>) -> Fake {
         acks,
         dm,
         refuse_post,
+        refuse_upload,
     }
 }
 
-/// `a=b&c=d`, as a form body carries a read method's arguments.
+/// `a=b&c=d`, as a form body carries a method's arguments, decoded.
 fn form(body: &str) -> HashMap<String, String> {
     body.split('&')
         .filter_map(|pair| pair.split_once('='))
-        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .map(|(k, v)| (decode(k), decode(v)))
         .collect()
+}
+
+/// A form value's `%XX` escapes and `+` spaces, undone.
+fn decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' if i + 2 < bytes.len() => {
+                out.push(u8::from_str_radix(&value[i + 1..i + 3], 16).unwrap());
+                i += 3;
+                continue;
+            }
+            b'+' => out.push(b' '),
+            b => out.push(b),
+        }
+        i += 1;
+    }
+    String::from_utf8(out).unwrap()
 }
 
 /// A message as a read method returns it: with its metadata only when asked.
@@ -134,6 +170,7 @@ fn serve(
     calls: &Mutex<Vec<(String, String)>>,
     dm: &Mutex<Dm>,
     refuse_post: &AtomicBool,
+    refuse_upload: &AtomicBool,
 ) {
     let mut reader = BufReader::new(stream.try_clone().unwrap());
     let mut line = String::new();
@@ -141,6 +178,7 @@ fn serve(
     let path = line.split(' ').nth(1).unwrap_or("").to_string();
     let mut length = 0;
     let mut auth = String::new();
+    let mut host = String::new();
     loop {
         let mut header = String::new();
         reader.read_line(&mut header).unwrap();
@@ -153,12 +191,15 @@ fn serve(
                 length = value.trim().parse().unwrap();
             } else if name.eq_ignore_ascii_case("authorization") {
                 auth = value.trim().to_string();
+            } else if name.eq_ignore_ascii_case("host") {
+                host = value.trim().to_string();
             }
         }
     }
     let mut body = vec![0; length];
     reader.read_exact(&mut body).unwrap();
-    let text = String::from_utf8(body).unwrap();
+    // An upload's bytes need not be text.
+    let text = String::from_utf8_lossy(&body).into_owned();
     let args = form(&text);
     let arg = |name: &str| args.get(name).map(String::as_str);
     let mut kind = "application/json";
@@ -166,6 +207,48 @@ fn serve(
         "/api/chat.postMessage" if refuse_post.load(Ordering::SeqCst) => {
             br#"{"ok":false,"error":"channel_not_found"}"#.to_vec()
         }
+        // A reply in a thread, with a ts of its own.
+        "/api/chat.postMessage" if text.contains("\"thread_ts\"") => {
+            let posted: Value = serde_json::from_str(&text).unwrap();
+            let mut dm = dm.lock().unwrap();
+            let ts = format!("1700000002.{:06}", dm.messages.len());
+            dm.messages.push(json!({
+                "type": "message",
+                "bot_id": "B0BOT",
+                "ts": ts,
+                "thread_ts": posted["thread_ts"],
+                "text": posted["text"],
+            }));
+            json!({"ok": true, "channel": "D0DM", "ts": ts})
+                .to_string()
+                .into_bytes()
+        }
+        "/api/files.getUploadURLExternal" if refuse_upload.load(Ordering::SeqCst) => {
+            br#"{"ok":false,"error":"missing_scope"}"#.to_vec()
+        }
+        "/api/files.getUploadURLExternal" => {
+            let n = calls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(p, _)| p == &path)
+                .count()
+                + 1;
+            json!({"ok": true, "upload_url": format!("http://{host}/upload/F{n}"), "file_id": format!("F{n}")})
+                .to_string()
+                .into_bytes()
+        }
+        upload if upload.starts_with("/upload/") => {
+            dm.lock().unwrap().uploads.push(Upload {
+                path: upload.to_string(),
+                length,
+                auth: auth.clone(),
+                bytes: body.clone(),
+            });
+            kind = "text/plain";
+            format!("OK - {length}").into_bytes()
+        }
+        "/api/files.completeUploadExternal" => br#"{"ok":true}"#.to_vec(),
         "/api/chat.postMessage" => {
             let posted: Value = serde_json::from_str(&text).unwrap();
             dm.lock().unwrap().messages.push(json!({
@@ -1029,6 +1112,285 @@ fn a_photo_bigger_than_a_request_reaches_the_hub_that_asked() {
         std::fs::read(p.asker_dir.join("evidence.bin")).unwrap(),
         big
     );
+}
+
+const VOICE: &[u8] = b"ID3\x04\x00\x00\xff\xfb\x90 fake mp3 frames";
+const SCRIPT: &str = "কথা one & two.txt";
+
+/// Asks ABCD1234 with `files`, each `(name, bytes)` written in `dir` first,
+/// or left off the disk when its bytes are `None`.
+fn ask_files(dir: &TempDir, files: &[(&str, Option<&[u8]>)]) {
+    let listed: Vec<Value> = files
+        .iter()
+        .map(|(name, bytes)| {
+            let path = dir.join(name);
+            if let Some(bytes) = bytes {
+                std::fs::write(&path, bytes).unwrap();
+            }
+            json!({"path": path, "name": name, "size": bytes.map_or(7, <[u8]>::len)})
+        })
+        .collect();
+    ask_body(
+        &dir.join("local.sock"),
+        json!({
+            "id": "ABCD1234",
+            "project": "walk",
+            "text": "review the voice",
+            "options": ["approve", "changes"],
+            "audience": "human",
+            "files": listed,
+        }),
+    );
+}
+
+/// The calls that post the question and send its files, in order.
+fn file_calls(slack: &Fake) -> Vec<String> {
+    slack
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(path, _)| path.clone())
+        .filter(|p| {
+            p.contains("chat.postMessage") || p.contains("files.") || p.starts_with("/upload/")
+        })
+        .collect()
+}
+
+/// The thread lines the bot added under the question.
+fn thread_lines(slack: &Fake) -> Vec<Value> {
+    slack
+        .calls_to("chat.postMessage")
+        .iter()
+        .map(|body| serde_json::from_str::<Value>(body).unwrap())
+        .filter(|m| m.get("thread_ts").is_some())
+        .collect()
+}
+
+/// A question's files go up in its thread, in order, each with its name
+/// intact and its exact bytes.
+#[test]
+fn a_questions_files_go_up_in_its_thread_in_order() {
+    let dir = TempDir::new("ls-files");
+    let log = dir.join("stderr.log");
+    let slack = fake();
+    let _hub = spawn_local(&dir, "cloudbox", &slack, &log);
+    let script = "one & two\nকথা\n".as_bytes();
+    ask_files(&dir, &[("voice.mp3", Some(VOICE)), (SCRIPT, Some(script))]);
+    wait_until("both files shared", || {
+        slack.calls_to("files.completeUploadExternal").len() == 2
+    });
+
+    assert_eq!(
+        file_calls(&slack),
+        [
+            "/api/chat.postMessage",
+            "/api/files.getUploadURLExternal",
+            "/upload/F1",
+            "/api/files.completeUploadExternal",
+            "/api/files.getUploadURLExternal",
+            "/upload/F2",
+            "/api/files.completeUploadExternal",
+        ]
+    );
+    let asked: Vec<(String, String)> = slack
+        .calls_to("files.getUploadURLExternal")
+        .iter()
+        .map(|body| {
+            let args = form(body);
+            (args["filename"].clone(), args["length"].clone())
+        })
+        .collect();
+    assert_eq!(
+        asked,
+        [
+            ("voice.mp3".to_string(), VOICE.len().to_string()),
+            (SCRIPT.to_string(), script.len().to_string()),
+        ]
+    );
+    let dm = slack.dm.lock().unwrap();
+    let sent: Vec<(&str, usize, &str, &[u8])> = dm
+        .uploads
+        .iter()
+        .map(|u| {
+            (
+                u.path.as_str(),
+                u.length,
+                u.auth.as_str(),
+                u.bytes.as_slice(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            ("/upload/F1", VOICE.len(), "", VOICE),
+            ("/upload/F2", script.len(), "", script),
+        ]
+    );
+    let completed: Vec<(String, String, Value)> = slack
+        .calls_to("files.completeUploadExternal")
+        .iter()
+        .map(|body| {
+            let args = form(body);
+            (
+                args["channel_id"].clone(),
+                args["thread_ts"].clone(),
+                serde_json::from_str(&args["files"]).unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        completed,
+        [
+            (
+                "D0DM".to_string(),
+                "1700000000.000100".to_string(),
+                json!([{"id": "F1", "title": "voice.mp3"}])
+            ),
+            (
+                "D0DM".to_string(),
+                "1700000000.000100".to_string(),
+                json!([{"id": "F2", "title": SCRIPT}])
+            ),
+        ]
+    );
+}
+
+/// Without files:write, the thread says so, and the buttons still answer.
+#[test]
+fn a_file_slack_refuses_is_named_in_the_thread_and_the_buttons_still_answer() {
+    let dir = TempDir::new("ls-files-scope");
+    let log = dir.join("stderr.log");
+    let slack = fake();
+    slack.refuse_upload.store(true, Ordering::SeqCst);
+    let _hub = spawn_local(&dir, "cloudbox", &slack, &log);
+    ask_files(&dir, &[("voice.mp3", Some(VOICE))]);
+    wait_until("the thread line", || !thread_lines(&slack).is_empty());
+    let lines = thread_lines(&slack);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(lines[0]["channel"], "D0DM");
+    assert_eq!(lines[0]["thread_ts"], "1700000000.000100");
+    assert_eq!(
+        lines[0]["text"],
+        "voice.mp3 could not be sent: missing_scope (add files:write to the Slack app)"
+    );
+    let logged = std::fs::read_to_string(&log).unwrap();
+    let said: Vec<&str> = logged
+        .lines()
+        .filter(|l| l.contains("voice.mp3 could not be sent"))
+        .collect();
+    assert_eq!(said.len(), 1, "{logged}");
+    assert!(said[0].contains("#ABCD1234"), "{logged}");
+
+    let posted = slack.calls_to("chat.postMessage")[0].clone();
+    slack.tap(SAIFUL, &button_value(&posted, "approve"));
+    wait_until("the message marked answered", || {
+        !slack.calls_to("chat.update").is_empty()
+    });
+    let update: Value = serde_json::from_str(&slack.calls_to("chat.update")[0]).unwrap();
+    assert_eq!(update["ts"], "1700000000.000100");
+    assert!(
+        update["text"]
+            .as_str()
+            .unwrap()
+            .ends_with("Answered: approve")
+    );
+}
+
+/// A file gone from disk by the post is named in the thread; the next one
+/// still goes up.
+#[test]
+fn a_file_gone_from_disk_is_named_and_the_next_still_goes_up() {
+    let dir = TempDir::new("ls-files-gone");
+    let log = dir.join("stderr.log");
+    let slack = fake();
+    let _hub = spawn_local(&dir, "cloudbox", &slack, &log);
+    ask_files(&dir, &[("gone.mp3", None), (SCRIPT, Some(b"the script"))]);
+    wait_until("the script shared", || {
+        !slack.calls_to("files.completeUploadExternal").is_empty()
+    });
+    let lines = thread_lines(&slack);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let text = lines[0]["text"].as_str().unwrap();
+    assert!(
+        text.starts_with("gone.mp3 could not be sent: ") && text.contains("No such file"),
+        "{text}"
+    );
+    let asked = slack.calls_to("files.getUploadURLExternal");
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(form(&asked[0])["filename"], SCRIPT);
+    assert_eq!(slack.dm.lock().unwrap().uploads[0].bytes, b"the script");
+}
+
+/// Ringing a posted question again keeps its message, so its files are not
+/// sent twice.
+#[test]
+fn a_re_ring_of_a_posted_question_sends_its_files_no_more() {
+    let dir = TempDir::new("ls-files-reroute");
+    let log = dir.join("stderr.log");
+    let slack = fake();
+    let _hub = spawn_local(&dir, "cloudbox", &slack, &log);
+    ask_files(&dir, &[("voice.mp3", Some(VOICE))]);
+    wait_until("the file shared", || {
+        !slack.calls_to("files.completeUploadExternal").is_empty()
+    });
+    // A route to a device the tailnet does not list rings Phone again.
+    let body = r#"{"route":"device","machine":"elsewhere"}"#;
+    let response = on_socket(
+        &dir.join("local.sock"),
+        &format!(
+            "POST /route HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        ),
+    );
+    assert_eq!(status_of(&response), 200, "{response}");
+    wait_until("the re-ring", || {
+        std::fs::read_to_string(&log).is_ok_and(|l| l.contains("#ABCD1234 not taken by elsewhere"))
+    });
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(slack.calls_to("chat.postMessage").len(), 1);
+    assert_eq!(slack.calls_to("files.getUploadURLExternal").len(), 1);
+    assert_eq!(slack.dm.lock().unwrap().uploads.len(), 1);
+}
+
+/// The bot's own file in the thread is no answer; Saiful's words after it
+/// are.
+#[test]
+fn the_bots_file_in_the_thread_answers_nothing_and_saifuls_reply_does() {
+    let dir = TempDir::new("ls-files-reply");
+    let log = dir.join("stderr.log");
+    let slack = fake();
+    let _hub = spawn_local(&dir, "cloudbox", &slack, &log);
+    ask(&dir.join("local.sock"), "human");
+    wait_until("the question posted", || {
+        !slack.calls_to("chat.postMessage").is_empty()
+    });
+    // Slack shares an uploaded file as the bot's user, with no bot_id.
+    let url = slack.file("cover.png", PHOTO);
+    let mut shared = with_photo(reply_by("U0BOT", ""), &url);
+    shared["ts"] = json!("1700000000.500000");
+    slack.event(shared);
+    wait_until("the share acked", || {
+        slack
+            .acks
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|a| a.contains("env-2"))
+    });
+    let (response, _) = waiting(&dir.join("local.sock"), 1).join().unwrap();
+    assert_eq!(status_of(&response), 204, "{response}");
+    assert!(mem_log(&dir).is_empty(), "{:?}", mem_log(&dir));
+
+    let waiter = waiting(&dir.join("local.sock"), 10);
+    thread::sleep(Duration::from_millis(200));
+    slack.event(reply_by(SAIFUL, "use hash"));
+    let (response, _) = waiter.join().unwrap();
+    assert_eq!(status_of(&response), 200, "{response}");
+    assert_eq!(body_of(&response), "use hash");
+    wait_until("mem answer", || !mem_log(&dir).is_empty());
+    assert_eq!(mem_log(&dir), ["answer --by slack -- ABCD1234 use hash"]);
 }
 
 /// A hub that runs walk01, stalled: its mem lists walk01 with this

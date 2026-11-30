@@ -23,7 +23,7 @@ use crate::localdevice::{Chosen, LocalDevice};
 use crate::localroute::{Kind, LocalRoute, Stamped};
 use crate::open::{Known, Open};
 use crate::share::Store;
-use crate::slack::{Question, Slack, Tap};
+use crate::slack::{Attached, Posted, Question, Slack, Tap};
 
 /// The port local hubs talk to each other on. The hub web keeps 8787.
 pub const PORT: u16 = 8789;
@@ -842,13 +842,16 @@ impl Local {
             );
             return;
         }
-        let ringer = self.ringer_for(&open);
+        let ringer = self.ringer_for(&open, asked.files.clone());
         let route = self.route_now.get();
         std::thread::spawn(move || ringer.ring(&route, open));
     }
 
-    fn ringer_for(&self, open: &Open) -> Ringer {
+    /// `files` come from this hub's own record of the question, never from
+    /// `open`, which peers are told and whose machines cannot read them.
+    fn ringer_for(&self, open: &Open, files: Vec<Attached>) -> Ringer {
         Ringer {
+            files,
             slack: self.slack.clone(),
             known: Arc::clone(&self.known),
             posted: Arc::clone(&self.posted),
@@ -878,7 +881,14 @@ impl Local {
             if !open.person || open.ring.as_deref().is_none_or(|ring| ring == target) {
                 continue;
             }
-            let ringer = self.ringer_for(&open);
+            let files = self
+                .asked
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&open.id)
+                .map(|asked| asked.files.clone())
+                .unwrap_or_default();
+            let ringer = self.ringer_for(&open, files);
             let route = route.clone();
             std::thread::spawn(move || ringer.ring(&route, open));
         }
@@ -1569,6 +1579,8 @@ struct Ringer {
     host: String,
     token: String,
     question: Question,
+    /// The question's files, sent into its thread after it is posted.
+    files: Vec<Attached>,
 }
 
 impl Ringer {
@@ -1661,7 +1673,11 @@ impl Ringer {
                     self.posted
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .insert(id.clone(), (posted.channel, posted.ts));
+                        .insert(id.clone(), (posted.channel.clone(), posted.ts.clone()));
+                    // Only here, after a post that made the message: a
+                    // re-ring keeps the message, and a restarted hub has no
+                    // record of the files, so each goes up once.
+                    self.send_files(slack, &posted);
                     return;
                 }
                 // Slack's own refusal (a bad token, a message too long)
@@ -1678,6 +1694,22 @@ impl Ringer {
             }
         }
     }
+
+    /// Shares each file in the question's thread, in order; one that cannot
+    /// go is named there instead, and the next still goes.
+    fn send_files(&self, slack: &Slack, posted: &Posted) {
+        let id = &self.question.id;
+        for file in &self.files {
+            let Err(why) = slack.upload(posted, file) else {
+                continue;
+            };
+            let line = format!("{} could not be sent: {why}", file.name);
+            eprintln!("hub: local: #{id}: {line}");
+            if let Err(e) = slack.post_in_thread(&posted.channel, &posted.ts, &line) {
+                eprintln!("hub: local: #{id}: no thread line for {}: {e:#}", file.name);
+            }
+        }
+    }
 }
 
 /// A question as mem hands it over.
@@ -1690,6 +1722,8 @@ pub struct Asked {
     pub options: Vec<String>,
     pub recommend: Option<String>,
     pub audience: Option<String>,
+    #[serde(default)]
+    pub files: Vec<Attached>,
 }
 
 impl Asked {

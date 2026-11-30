@@ -7,6 +7,7 @@
 //! a URL, an argument, a log line, an error or `Debug`.
 
 use std::net::TcpStream;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -39,6 +40,11 @@ const METADATA_TYPE: &str = "workflow_question";
 const PHOTO_MAX: u64 = 8 * 1024 * 1024;
 /// How many of the DM's newest messages the catch-up reads.
 const HISTORY: &str = "100";
+/// The slowest an upload may send before it is taken for stalled, in bytes
+/// a second: ureq times a body as a whole, not each write.
+const UPLOAD_FLOOR: u64 = 64 * 1024;
+/// How long the upload URL may take to answer once it has the bytes.
+const UPLOAD_ANSWER: Duration = Duration::from_secs(60);
 
 pub struct Question {
     pub id: String,
@@ -49,6 +55,15 @@ pub struct Question {
     /// The option the asker would pick: named under the question, and its
     /// button is Slack's primary one.
     pub recommend: Option<String>,
+}
+
+/// A file a question carries, on the machine that asked: mem gives its path,
+/// its name and its size in bytes when asked.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Attached {
+    pub path: PathBuf,
+    pub name: String,
+    pub size: u64,
 }
 
 /// Where a posted question lives, for `mark_answered`.
@@ -312,6 +327,67 @@ impl Slack {
     pub fn post_text(&self, text: &str) -> Result<()> {
         let body = json!({"channel": self.user_id, "text": text});
         self.call("chat.postMessage", &self.bot_token, Some(&body))?;
+        Ok(())
+    }
+
+    /// Posts one plain line in the thread of the message at `ts`.
+    pub fn post_in_thread(&self, channel: &str, ts: &str, text: &str) -> Result<()> {
+        let body = json!({"channel": channel, "thread_ts": ts, "text": text});
+        self.call("chat.postMessage", &self.bot_token, Some(&body))?;
+        Ok(())
+    }
+
+    /// Shares `file` in the thread of the question at `posted`, sent from
+    /// disk as it is read. `Err` is what the thread says of it: Slack's
+    /// error, or why the file could not be read.
+    pub fn upload(&self, posted: &Posted, file: &Attached) -> std::result::Result<(), String> {
+        let opened = std::fs::File::open(&file.path).map_err(|e| e.to_string())?;
+        let size = opened.metadata().map_err(|e| e.to_string())?.len();
+        if size != file.size {
+            return Err(format!(
+                "it is {size} bytes now, not the {} it was asked with",
+                file.size
+            ));
+        }
+        let length = size.to_string();
+        let given = self
+            .form(
+                "files.getUploadURLExternal",
+                &[("filename", &file.name), ("length", &length)],
+            )
+            .map_err(|e| said(&e))?;
+        let (Some(url), Some(id)) = (given["upload_url"].as_str(), given["file_id"].as_str())
+        else {
+            return Err("Slack gave no upload_url".to_string());
+        };
+        // The URL is signed, so the bot token stays off it. The agent's 10 s
+        // for a whole call would cut a large file off.
+        let sent = self
+            .agent
+            .post(url)
+            .config()
+            .timeout_global(None)
+            .timeout_connect(Some(API_TIMEOUT))
+            .timeout_send_request(Some(API_TIMEOUT))
+            .timeout_send_body(Some(API_TIMEOUT + Duration::from_secs(size / UPLOAD_FLOOR)))
+            .timeout_recv_response(Some(UPLOAD_ANSWER))
+            .build()
+            .header("Content-Type", "application/octet-stream")
+            .send(opened)
+            .map_err(|e| e.to_string())?;
+        if !sent.status().is_success() {
+            return Err(format!("the upload answered {}", sent.status()));
+        }
+        let files = json!([{"id": id, "title": file.name}]).to_string();
+        self.form(
+            "files.completeUploadExternal",
+            &[
+                ("files", &files),
+                ("channel_id", &posted.channel),
+                ("thread_ts", &posted.ts),
+            ],
+        )
+        .map_err(|e| said(&e))?;
         Ok(())
     }
 
@@ -701,10 +777,13 @@ impl Slack {
             .context("reading a file")
     }
 
-    /// POSTs a read method its arguments as a form, which every method
-    /// takes. They are ids, timestamps and numbers: nothing to escape.
+    /// POSTs a method its arguments as a form, which every method takes,
+    /// percent-encoded: a file's name may hold spaces, `&` or Bangla.
     fn form(&self, method: &str, args: &[(&str, &str)]) -> Result<Value> {
-        let body: Vec<String> = args.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        let body: Vec<String> = args
+            .iter()
+            .map(|(k, v)| format!("{}={}", path_component(k), path_component(v)))
+            .collect();
         let sent = self
             .agent
             .post(&format!("{}/{method}", self.api_url))
@@ -748,9 +827,40 @@ fn read_reply(
         .with_context(|| format!("slack {method}: a reply that is not JSON"))?;
     if reply["ok"] != true {
         let error = reply["error"].as_str().unwrap_or("no error given");
-        bail!("slack {method}: {error}");
+        return Err(Refused {
+            method: method.to_string(),
+            error: error.to_string(),
+        }
+        .into());
     }
     Ok(reply)
+}
+
+/// Slack's `ok: false`, with its error as Slack names it.
+#[derive(Debug)]
+struct Refused {
+    method: String,
+    error: String,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "slack {}: {}", self.method, self.error)
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// What a thread line says of a failed call: Slack's own error, with the
+/// fix for a missing scope, or the whole error when Slack gave none.
+fn said(e: &anyhow::Error) -> String {
+    match e.downcast_ref::<Refused>() {
+        Some(r) if r.error == "missing_scope" => {
+            "missing_scope (add files:write to the Slack app)".to_string()
+        }
+        Some(r) => r.error.clone(),
+        None => format!("{e:#}"),
+    }
 }
 
 /// The question a posted message asks, and the machine that asked it: from
@@ -815,7 +925,7 @@ fn cut(text: &str, max: usize) -> String {
     cut
 }
 
-/// `part` percent-encoded for one path segment.
+/// `part` percent-encoded for one path segment or one form value.
 fn path_component(part: &str) -> String {
     part.bytes()
         .map(|b| match b {
