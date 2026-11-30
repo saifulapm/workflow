@@ -165,6 +165,19 @@ pub struct Meta {
     pub status: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fixed_by: Option<String>,
+    /// `kind = "question"` only: the files asked about, as they were on the
+    /// asking machine. An older mem keeps the key as an unknown one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachment>,
+}
+
+/// A file that travels with a question: its absolute path, its name kept
+/// whole, and its size in bytes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Attachment {
+    pub path: String,
+    pub name: String,
+    pub size: u64,
 }
 
 impl Meta {
@@ -197,6 +210,7 @@ impl Meta {
             step: None,
             status: None,
             fixed_by: None,
+            attachments: Vec::new(),
         }
     }
 

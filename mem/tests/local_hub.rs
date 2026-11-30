@@ -124,6 +124,34 @@ fn an_ask_hands_the_local_hub_its_recommended_option() {
 }
 
 #[test]
+fn an_ask_hands_the_local_hub_its_files_in_the_order_given() {
+    let w = World::new("lh-files");
+    let repo = w.repo("thing", None);
+    let seen = fake_hub(&socket_of(&w), |_| ("200 OK".into(), "ok\n".into()));
+    std::fs::write(repo.join("b.txt"), b"1234567").unwrap();
+    std::fs::write(repo.join("a b.mp3"), b"12").unwrap();
+
+    let out = mem_env(
+        &w,
+        &repo,
+        &["ask", "probe?", "--attach", "b.txt", "--attach", "a b.mp3"],
+        &[],
+    );
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+
+    let ask = seen.recv_timeout(Duration::from_secs(5)).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&ask.body).unwrap();
+    let dir = repo.canonicalize().unwrap();
+    assert_eq!(
+        v["files"],
+        serde_json::json!([
+            {"path": dir.join("b.txt").to_str().unwrap(), "name": "b.txt", "size": 7},
+            {"path": dir.join("a b.mp3").to_str().unwrap(), "name": "a b.mp3", "size": 2},
+        ])
+    );
+}
+
+#[test]
 fn an_ask_with_no_local_hub_still_succeeds() {
     let w = World::new("lh-nohub");
     let repo = w.repo("thing", None);

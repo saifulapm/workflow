@@ -222,12 +222,14 @@ of <project>.\" in the project's Claude Project; `mem project unset cloud` clear
             option,
             recommend,
             audience,
+            attach,
         } => verbs::ask(
             &app,
             question,
             &verbs::choices(options, option)?,
             recommend.as_deref(),
             *audience,
+            attach,
         ),
         cli::Command::Questions {
             pending,

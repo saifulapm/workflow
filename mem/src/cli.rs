@@ -180,6 +180,9 @@ pub enum Command {
         /// questions are what the hub and the phone show.
         #[arg(long = "for", value_name = "AUDIENCE")]
         audience: Option<Audience>,
+        /// A file to send with the question, up to 5. Repeat it for each.
+        #[arg(long = "attach", value_name = "PATH")]
+        attach: Vec<std::path::PathBuf>,
     },
     /// List questions, or wait for one to be answered.
     Questions {

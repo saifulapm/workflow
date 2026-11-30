@@ -30,6 +30,7 @@ pub struct Asked<'a> {
     pub options: &'a [String],
     pub recommend: Option<&'a str>,
     pub audience: Option<&'a str>,
+    pub files: &'a [crate::item::Attachment],
 }
 
 /// Hands the question over. Best effort: the question is already written,
@@ -42,6 +43,7 @@ pub fn ask(socket: &Path, asked: &Asked) {
         "options": asked.options,
         "recommend": asked.recommend,
         "audience": asked.audience.unwrap_or("human"),
+        "files": asked.files,
     })
     .to_string();
     if let Err(e) = call(

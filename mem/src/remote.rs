@@ -130,6 +130,15 @@ pub fn run_with_local_hub(url: &str, cli: &crate::cli::Cli) -> i32 {
                 crate::localhub::Waited::NoHub => run(url),
             }
         }
+        Some(crate::cli::Command::Ask { attach, .. }) if !attach.is_empty() => {
+            // The files sit on this machine, out of the server's reach, and
+            // only a local hub on the same machine can fetch them.
+            eprintln!(
+                "mem: files go with a question only from a machine with its own local hub — \
+                 drop --attach here"
+            );
+            exit::USAGE
+        }
         Some(crate::cli::Command::Ask {
             question,
             options,
@@ -178,6 +187,7 @@ pub fn run_with_local_hub(url: &str, cli: &crate::cli::Cli) -> i32 {
                         audience: Some(crate::verbs::person_or_orchestrator(
                             audience.and_then(crate::cli::Audience::stored),
                         )),
+                        files: &[],
                     },
                 );
             }

@@ -247,6 +247,11 @@ pub fn show(app: &App, ids: &[String]) -> Result<i32> {
         for row in &found {
             let mut v = row_json(row);
             v["body"] = json!(read_body(row));
+            if let Some(item) = read_item(row)
+                && !item.meta.attachments.is_empty()
+            {
+                v["attachments"] = json!(item.meta.attachments);
+            }
             // Same names as `questions --json`: the answer is a separate item
             // linked to the question, so a reader waiting on it needs it here.
             if row.kind == "question" {
@@ -268,6 +273,11 @@ pub fn show(app: &App, ids: &[String]) -> Result<i32> {
             match std::fs::read(&row.path) {
                 Ok(bytes) => print!("{}", String::from_utf8_lossy(&bytes)),
                 Err(_) => println!("#{}  {}  (file unreadable)", row.short_id, row.title),
+            }
+            if let Some(item) = read_item(row) {
+                for file in &item.meta.attachments {
+                    println!("file: {} ({} bytes)", file.name, file.size);
+                }
             }
             if row.kind == "question" {
                 match index.answer_to(&row.id)? {
@@ -2175,12 +2185,57 @@ pub fn choices(listed: &[String], whole: &[String]) -> Result<Vec<String>> {
     Ok(listed.iter().chain(whole).cloned().collect())
 }
 
+/// Files a question may carry, and the most one may weigh (Slack's ceiling).
+const MAX_ATTACHMENTS: usize = 5;
+const MAX_ATTACHMENT_BYTES: u64 = 1_000_000_000;
+
+/// Checks each `--attach` path and describes it: absolute against the current
+/// directory, named by its file name kept whole. A refusal names the path as
+/// the asker typed it.
+fn attachments(paths: &[std::path::PathBuf]) -> Result<Vec<crate::item::Attachment>> {
+    if paths.len() > MAX_ATTACHMENTS {
+        return Err(exit::usage(format!(
+            "a question carries at most {MAX_ATTACHMENTS} files, and {} came with --attach",
+            paths.len()
+        )));
+    }
+    let mut files = Vec::with_capacity(paths.len());
+    for given in paths {
+        let shown = given.display();
+        let meta = std::fs::metadata(given)
+            .map_err(|e| exit::usage(format!("--attach {shown}: cannot read it ({e})")))?;
+        if !meta.is_file() {
+            return Err(exit::usage(format!("--attach {shown}: not a file")));
+        }
+        if meta.len() > MAX_ATTACHMENT_BYTES {
+            return Err(exit::usage(format!(
+                "--attach {shown}: over the {MAX_ATTACHMENT_BYTES} byte limit"
+            )));
+        }
+        std::fs::File::open(given)
+            .map_err(|e| exit::usage(format!("--attach {shown}: cannot open it ({e})")))?;
+        let path = std::path::absolute(given)
+            .map_err(|e| exit::usage(format!("--attach {shown}: cannot make it absolute ({e})")))?;
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        files.push(crate::item::Attachment {
+            path: path.to_string_lossy().into_owned(),
+            name,
+            size: meta.len(),
+        });
+    }
+    Ok(files)
+}
+
 pub fn ask(
     app: &App,
     question: &str,
     options: &[String],
     recommend: Option<&str>,
     audience: Option<crate::cli::Audience>,
+    attach: &[std::path::PathBuf],
 ) -> Result<i32> {
     // A blank question would reach the phone as buttons under nothing.
     if question.trim().is_empty() {
@@ -2201,6 +2256,7 @@ pub fn ask(
             options.join(" · ")
         )));
     }
+    let files = attachments(attach)?;
     let identity = app.identity(Mode::Write)?;
     let mut meta = crate::item::Meta::new(
         String::new(),
@@ -2208,6 +2264,7 @@ pub fn ask(
         crate::write::derive_title(question),
         app.machine.clone(),
     );
+    meta.attachments = files.clone();
     if !options.is_empty() {
         meta.options = Some(options.to_vec());
     }
@@ -2241,6 +2298,7 @@ pub fn ask(
             options,
             recommend,
             audience: Some(person_or_orchestrator(audience)),
+            files: &files,
         },
     );
     if app.json {
