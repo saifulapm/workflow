@@ -142,8 +142,12 @@ fn decode(value: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
-            b'%' if i + 2 < bytes.len() => {
-                out.push(u8::from_str_radix(&value[i + 1..i + 3], 16).unwrap());
+            // A `%` with no hex after it, as a JSON body may hold, stays.
+            b'%' if let Some(Ok(b)) = value
+                .get(i + 1..i + 3)
+                .map(|hex| u8::from_str_radix(hex, 16)) =>
+            {
+                out.push(b);
                 i += 3;
                 continue;
             }
