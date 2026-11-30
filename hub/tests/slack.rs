@@ -251,7 +251,7 @@ fn an_answered_question_loses_its_buttons() {
     let (slack, _) = client(&fake.api);
 
     slack
-        .mark_answered("D0DM", "1700000000.000100", "yes", "probe?")
+        .mark_answered("D0DM", "1700000000.000100", "yes", "walk", "probe?")
         .unwrap();
 
     let calls = fake.calls.lock().unwrap();
@@ -339,7 +339,7 @@ fn no_token_reaches_a_log_line_an_error_or_debug() {
     seen.push(format!("{error:#}"));
     seen.push(format!("{error:?}"));
     let error = slack
-        .mark_answered("D0DM", "1", "yes", "probe?")
+        .mark_answered("D0DM", "1", "yes", "walk", "probe?")
         .unwrap_err();
     seen.push(format!("{error:#}"));
 

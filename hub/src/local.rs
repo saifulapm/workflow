@@ -832,7 +832,14 @@ impl Local {
     /// mem is not kept waiting. An orchestrator's question never rings, and
     /// a roadmap review stays on the hub.
     fn post(&self, asked: &Asked, open: Open) {
-        if !open.person || asked.is_review() {
+        if !open.person {
+            return;
+        }
+        if asked.is_review() {
+            eprintln!(
+                "hub: local: #{} not posted to Slack: a roadmap review is answered on the hub",
+                open.id
+            );
             return;
         }
         let ringer = self.ringer_for(&open);
@@ -929,14 +936,14 @@ impl Local {
         };
         eprintln!("hub: local: #{} answered from Slack", tap.question);
         if let Some(slack) = &self.slack {
-            let text = self
+            let (project, text) = self
                 .asked
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .get(&tap.question)
-                .map(|a| a.text.clone())
-                .unwrap_or_else(|| format!("#{}", tap.question));
-            if let Err(e) = slack.mark_answered(&tap.channel, &tap.ts, &shown, &text) {
+                .map(|a| (a.project.clone().unwrap_or_default(), a.text.clone()))
+                .unwrap_or_else(|| (String::new(), format!("#{}", tap.question)));
+            if let Err(e) = slack.mark_answered(&tap.channel, &tap.ts, &shown, &project, &text) {
                 eprintln!("hub: local: #{} not marked answered: {e:#}", tap.question);
             }
         }
@@ -1057,14 +1064,18 @@ impl Local {
             return;
         }
         // Read before the answer closes the question here.
-        let text = self
+        let (project, text) = self
             .asked
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(&id)
-            .map(|a| a.text.clone())
-            .or_else(|| self.known.get(&id).map(|o| o.text))
-            .unwrap_or_else(|| format!("#{id}"));
+            .map(|a| (a.project.clone().unwrap_or_default(), a.text.clone()))
+            .or_else(|| {
+                self.known
+                    .get(&id)
+                    .map(|o| (o.project.unwrap_or_default(), o.text))
+            })
+            .unwrap_or_else(|| (String::new(), format!("#{id}")));
         let shots: Vec<Attachment> = reply.photos.into_iter().map(|b| (None, b)).collect();
         let shown = if reply.machine == self.host {
             match self.deliver(&id, &reply.text, "slack", shots) {
@@ -1111,7 +1122,8 @@ impl Local {
         };
         eprintln!("hub: local: #{id} answered in its Slack thread");
         if let Some(slack) = &self.slack
-            && let Err(e) = slack.mark_answered(&reply.channel, &reply.thread_ts, &shown, &text)
+            && let Err(e) =
+                slack.mark_answered(&reply.channel, &reply.thread_ts, &shown, &project, &text)
         {
             eprintln!("hub: local: #{id} not marked answered: {e:#}");
         }
@@ -1236,7 +1248,9 @@ impl Local {
         let rang = open
             .as_ref()
             .is_some_and(|o| o.ring.as_deref() == Some("phone"));
-        let text = open.map(|o| o.text);
+        let (project, text) = open.map_or((String::new(), None), |o| {
+            (o.project.unwrap_or_default(), Some(o.text))
+        });
         self.known.close(question);
         let body = serde_json::json!({ "question": question }).to_string();
         self.tell_peers("/closed", body.into_bytes());
@@ -1268,7 +1282,7 @@ impl Local {
                 },
             };
             if let Some((channel, ts)) = posted
-                && let Err(e) = slack.mark_answered(&channel, &ts, &answer, &text)
+                && let Err(e) = slack.mark_answered(&channel, &ts, &answer, &project, &text)
             {
                 eprintln!("hub: local: #{question} not marked answered: {e:#}");
             }

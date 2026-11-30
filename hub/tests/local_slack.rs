@@ -10,6 +10,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -34,6 +35,8 @@ struct Fake {
     push: mpsc::Sender<String>,
     acks: Arc<Mutex<Vec<String>>>,
     dm: Arc<Mutex<Dm>>,
+    /// While set, chat.postMessage answers `channel_not_found`.
+    refuse_post: Arc<AtomicBool>,
 }
 
 /// Saiful's DM as Slack keeps it, shared by the fakes of a pair: each hub
@@ -85,13 +88,15 @@ fn fake_on(dm: Arc<Mutex<Dm>>) -> Fake {
     let origin = format!("http://{}", http.local_addr().unwrap());
     let api = format!("{origin}/api");
     let calls = Arc::new(Mutex::new(Vec::new()));
+    let refuse_post = Arc::new(AtomicBool::new(false));
     {
         let calls = Arc::clone(&calls);
         let dm = Arc::clone(&dm);
+        let refuse_post = Arc::clone(&refuse_post);
         thread::spawn(move || {
             for stream in http.incoming() {
                 let Ok(stream) = stream else { continue };
-                serve(stream, ws_port, &calls, &dm);
+                serve(stream, ws_port, &calls, &dm, &refuse_post);
             }
         });
     }
@@ -102,6 +107,7 @@ fn fake_on(dm: Arc<Mutex<Dm>>) -> Fake {
         push,
         acks,
         dm,
+        refuse_post,
     }
 }
 
@@ -122,7 +128,13 @@ fn as_read(message: &Value, args: &HashMap<String, String>) -> Value {
     message
 }
 
-fn serve(stream: TcpStream, ws_port: u16, calls: &Mutex<Vec<(String, String)>>, dm: &Mutex<Dm>) {
+fn serve(
+    stream: TcpStream,
+    ws_port: u16,
+    calls: &Mutex<Vec<(String, String)>>,
+    dm: &Mutex<Dm>,
+    refuse_post: &AtomicBool,
+) {
     let mut reader = BufReader::new(stream.try_clone().unwrap());
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();
@@ -151,6 +163,9 @@ fn serve(stream: TcpStream, ws_port: u16, calls: &Mutex<Vec<(String, String)>>, 
     let arg = |name: &str| args.get(name).map(String::as_str);
     let mut kind = "application/json";
     let reply: Vec<u8> = match path.as_str() {
+        "/api/chat.postMessage" if refuse_post.load(Ordering::SeqCst) => {
+            br#"{"ok":false,"error":"channel_not_found"}"#.to_vec()
+        }
         "/api/chat.postMessage" => {
             let posted: Value = serde_json::from_str(&text).unwrap();
             dm.lock().unwrap().messages.push(json!({
@@ -163,7 +178,15 @@ fn serve(stream: TcpStream, ws_port: u16, calls: &Mutex<Vec<(String, String)>>, 
             }));
             br#"{"ok":true,"channel":"D0DM","ts":"1700000000.000100"}"#.to_vec()
         }
-        "/api/chat.update" => br#"{"ok":true}"#.to_vec(),
+        // Slack refuses an update whose text is over 4,000 characters.
+        "/api/chat.update" => {
+            let update: Value = serde_json::from_str(&text).unwrap();
+            if update["text"].as_str().unwrap_or_default().chars().count() > 4000 {
+                br#"{"ok":false,"error":"msg_too_long"}"#.to_vec()
+            } else {
+                br#"{"ok":true}"#.to_vec()
+            }
+        }
         "/api/apps.connections.open" => {
             format!(r#"{{"ok":true,"url":"ws://127.0.0.1:{ws_port}/link/?ticket=t1"}}"#)
                 .into_bytes()
@@ -362,6 +385,7 @@ fn spawn_local_on(dir: &TempDir, machine: &str, slack: &Fake, log: &Path, port: 
             ("SLACK_APP_TOKEN", APP),
             ("SLACK_USER_ID", SAIFUL),
             ("SLACK_API_URL", &slack.api),
+            ("HUB_WEB_URL", "https://hub.example/"),
         ],
         file,
     )
@@ -580,8 +604,83 @@ fn a_roadmap_review_never_reaches_slack() {
         ),
     );
     assert_eq!(status_of(&response), 200, "{response}");
-    thread::sleep(Duration::from_millis(500));
+    wait_until("the skip logged", || {
+        std::fs::read_to_string(&p.asker_log).is_ok_and(|l| {
+            l.contains("#REVW1234 not posted to Slack: a roadmap review is answered on the hub")
+        })
+    });
     assert!(p.asker_slack.calls_to("chat.postMessage").is_empty());
+}
+
+/// A question the fake refuses to post leaves a line naming it and Slack's
+/// error.
+#[test]
+fn a_refused_post_is_logged_with_the_question_and_slacks_error() {
+    let dir = TempDir::new("ls-refused");
+    let log = dir.join("stderr.log");
+    let slack = fake();
+    slack.refuse_post.store(true, Ordering::SeqCst);
+    let _hub = spawn_local(&dir, "cloudbox", &slack, &log);
+    ask_with(&dir.join("local.sock"), "human", &["yes", "no"]);
+    wait_until("the refusal logged", || {
+        std::fs::read_to_string(&log).is_ok_and(|l| {
+            l.lines().any(|l| {
+                l.contains("#ABCD1234 not posted to Slack") && l.contains("channel_not_found")
+            })
+        })
+    });
+}
+
+/// A question too long for Slack posts as its head and a link to the hub,
+/// so the update that closes it is under Slack's 4,000 characters.
+#[test]
+fn a_long_question_posts_its_head_and_closes_on_slack() {
+    let dir = TempDir::new("ls-long");
+    let log = dir.join("stderr.log");
+    let slack = fake();
+    let _hub = spawn_local(&dir, "cloudbox", &slack, &log);
+    let lines: Vec<String> = (0..12)
+        .map(|i| format!("{i:02} {}", "word ".repeat(66)))
+        .collect();
+    let long = lines.join("\n");
+    assert!(long.chars().count() > 3990, "the question is about 4,000");
+    ask_body(
+        &dir.join("local.sock"),
+        json!({
+            "id": "ABCD1234",
+            "project": "walk",
+            "text": long,
+            "options": ["yes", "no"],
+            "audience": "human",
+        }),
+    );
+    wait_until("the question posted", || {
+        !slack.calls_to("chat.postMessage").is_empty()
+    });
+    let body = slack.calls_to("chat.postMessage")[0].clone();
+    let posted: Value = serde_json::from_str(&body).unwrap();
+    let link = "… the rest is in the hub: https://hub.example/p/walk/questions";
+    let section = posted["blocks"][0]["text"]["text"].as_str().unwrap();
+    let text = posted["text"].as_str().unwrap();
+    assert!(section.ends_with(link), "{section:?}");
+    assert!(text.ends_with(link), "{text:?}");
+    assert!(section.chars().count() <= 3000);
+    assert!(text.chars().count() <= 4000);
+    assert_eq!(posted["blocks"][1]["elements"].as_array().unwrap().len(), 2);
+
+    slack.tap(SAIFUL, &button_value(&body, "yes"));
+    wait_until("the message updated", || {
+        !slack.calls_to("chat.update").is_empty()
+    });
+    let update: Value = serde_json::from_str(&slack.calls_to("chat.update")[0]).unwrap();
+    assert!(update["text"].as_str().unwrap().chars().count() <= 4000);
+    wait_until("the answer logged", || {
+        std::fs::read_to_string(&log).is_ok_and(|l| l.contains("answered from Slack"))
+    });
+    thread::sleep(Duration::from_millis(300));
+    let logs = std::fs::read_to_string(&log).unwrap();
+    assert!(!logs.contains("not marked answered"), "{logs}");
+    assert_eq!(slack.calls_to("chat.postMessage").len(), 1);
 }
 
 /// A tap on a question already answered changes nothing, but the message

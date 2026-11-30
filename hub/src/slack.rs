@@ -29,7 +29,9 @@ const QUIET: Duration = Duration::from_secs(90);
 /// Slack's limits: a section's text, a message's text, and the buttons in
 /// one actions block.
 const SECTION_MAX: usize = 3000;
-const TEXT_MAX: usize = 40_000;
+/// chat.postMessage takes 40,000, but chat.update, which closes the message,
+/// refuses a `text` over 4,000 with `msg_too_long`.
+const TEXT_MAX: usize = 4000;
 const BUTTONS_MAX: usize = 25;
 /// The `event_type` of the metadata that names a posted question.
 const METADATA_TYPE: &str = "workflow_question";
@@ -121,6 +123,8 @@ pub struct Slack {
     quiet: Duration,
     /// An HTTP proxy Socket Mode tunnels through, as a cloud VM needs.
     proxy: Option<String>,
+    /// The hub web's address, which a cut question links to.
+    web: Option<String>,
 }
 
 /// Written by hand so the tokens never reach a `{:?}`.
@@ -157,7 +161,16 @@ impl Slack {
             log: Box::new(|line| eprintln!("{line}")),
             quiet: QUIET,
             proxy: None,
+            web: None,
         }
+    }
+
+    /// The hub web's address (`HUB_WEB_URL`); blank is no address.
+    pub fn with_web(mut self, web: Option<String>) -> Slack {
+        self.web = web
+            .map(|w| w.trim().trim_end_matches('/').to_string())
+            .filter(|w| !w.is_empty());
+        self
     }
 
     /// Socket Mode through an HTTP proxy (`http://host:port`), with CONNECT.
@@ -192,7 +205,9 @@ impl Slack {
         let api = var("SLACK_API_URL").unwrap_or_else(|| DEFAULT_API.to_string());
         // ureq reads the proxy variables itself; tungstenite needs telling.
         Ok(Some(
-            Slack::new(bot, app, user, api).with_proxy(crate::proxy::from_env()),
+            Slack::new(bot, app, user, api)
+                .with_proxy(crate::proxy::from_env())
+                .with_web(var("HUB_WEB_URL")),
         ))
     }
 
@@ -228,14 +243,13 @@ impl Slack {
             Some(r) if !r.is_empty() => format!("\n_Recommended: {}_", escape(r)),
             _ => String::new(),
         };
-        let room = SECTION_MAX - recommended.chars().count();
+        let lead = format!("*{}* on `{}`\n", escape(&q.project), escape(&q.machine));
+        let room = SECTION_MAX - recommended.chars().count() - lead.chars().count();
         let mut blocks = vec![
-            json!({"type": "section", "text": {"type": "mrkdwn", "text": cut(&format!(
-                "*{}* on `{}`\n{}",
-                escape(&q.project),
-                escape(&q.machine),
-                escape(&q.text)
-            ), room) + &recommended}}),
+            json!({"type": "section", "text": {"type": "mrkdwn", "text": format!(
+                "{lead}{}{recommended}",
+                self.head(&q.project, &q.text, room, escape)
+            )}}),
         ];
         // Slack refuses an actions block with no elements; a question
         // without options is answered in its thread.
@@ -244,9 +258,13 @@ impl Slack {
         }
         // The metadata names the question for a reply in its thread, which
         // a question without buttons has no other way to do.
+        let lead = format!("{} on {}: ", q.project, q.machine);
         let body = json!({
             "channel": self.user_id,
-            "text": cut(&format!("{} on {}: {}", q.project, q.machine, q.text), TEXT_MAX),
+            "text": format!(
+                "{lead}{}",
+                self.head(&q.project, &q.text, TEXT_MAX - lead.chars().count(), str::to_string)
+            ),
             "blocks": blocks,
             "metadata": {
                 "event_type": METADATA_TYPE,
@@ -310,20 +328,63 @@ impl Slack {
     }
 
     /// Replaces the buttons with the answer, so the message offers no second tap.
-    pub fn mark_answered(&self, channel: &str, ts: &str, answer: &str, text: &str) -> Result<()> {
+    pub fn mark_answered(
+        &self,
+        channel: &str,
+        ts: &str,
+        answer: &str,
+        project: &str,
+        text: &str,
+    ) -> Result<()> {
         // The answer whole, as far as it goes, and the question in what is
         // left: Slack refuses a section over its limit, and the buttons stay.
         let answered = cut(&format!("*Answered:* {}", escape(answer)), SECTION_MAX / 2);
         let room = SECTION_MAX - answered.chars().count() - 1;
-        let line = format!("{}\n{answered}", cut(&escape(text), room));
+        let line = format!("{}\n{answered}", self.head(project, text, room, escape));
+        let said = cut(&format!("Answered: {answer}"), TEXT_MAX / 2);
+        let room = TEXT_MAX - said.chars().count() - 1;
         let body = json!({
             "channel": channel,
             "ts": ts,
-            "text": cut(&format!("{text} Answered: {answer}"), TEXT_MAX),
+            "text": format!("{} {said}", self.head(project, text, room, str::to_string)),
             "blocks": [{"type": "section", "text": {"type": "mrkdwn", "text": line}}],
         });
         self.call("chat.update", &self.bot_token, Some(&body))?;
         Ok(())
+    }
+
+    /// A question's `text` as `room` characters hold it, `esc` applied. One
+    /// that does not fit keeps its first lines (a character cut when no line
+    /// break falls in range) and ends with a line to the hub, where it is
+    /// whole.
+    fn head(&self, project: &str, text: &str, room: usize, esc: fn(&str) -> String) -> String {
+        let whole = esc(text);
+        if whole.chars().count() <= room {
+            return whole;
+        }
+        let rest = match &self.web {
+            Some(web) => format!(
+                "… the rest is in the hub: {web}/p/{}/questions",
+                path_component(project)
+            ),
+            None => "… the rest is in the hub".to_string(),
+        };
+        let budget = room.saturating_sub(rest.chars().count() + 1);
+        let (mut end, mut used) = (0, 0);
+        for (i, c) in text.char_indices() {
+            used += esc(c.encode_utf8(&mut [0; 4])).chars().count();
+            if used > budget {
+                break;
+            }
+            end = i + c.len_utf8();
+        }
+        let mut kept = &text[..end];
+        if !text[end..].starts_with('\n')
+            && let Some(at) = kept.rfind('\n')
+        {
+            kept = &kept[..at];
+        }
+        format!("{}\n{rest}", esc(kept.trim_end()))
     }
 
     /// Holds a Socket Mode connection for good, calling `on_tap` for each of
@@ -752,6 +813,18 @@ fn cut(text: &str, max: usize) -> String {
     let mut cut: String = text.chars().take(max - 1).collect();
     cut.push('…');
     cut
+}
+
+/// `part` percent-encoded for one path segment.
+fn path_component(part: &str) -> String {
+    part.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 /// Slack's mrkdwn reads `&`, `<` and `>` as markup.
