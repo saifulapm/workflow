@@ -28,13 +28,24 @@ fn feed(mut command: Command, input: &str) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
+    // A child may exit without reading its input; its output still counts.
+    let written = child.stdin.take().unwrap().write_all(input.as_bytes());
+    if let Err(e) = written
+        && e.kind() != std::io::ErrorKind::BrokenPipe
+    {
+        panic!("writing the child's input: {e}");
+    }
     child.wait_with_output().unwrap()
+}
+
+/// A hook entry with no workflow on PATH exits without reading its input,
+/// and the write then met a closed pipe now and then (7061a80's suite): a
+/// child that ignores its input is an outcome the test asserts on, not an
+/// error. A megabyte to `true` meets the closed pipe every time.
+#[test]
+fn feeding_a_child_that_reads_nothing_still_returns_its_output() {
+    let out = feed(Command::new("/bin/true"), &"x".repeat(1 << 20));
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
 }
 
 fn guard_bash(input: &str) -> Output {
