@@ -8,8 +8,42 @@ use super::by_path;
 use super::pnpm::runs_pnpm;
 use crate::shell;
 
-pub const NO_LINT: &str = "workflow guard refused this on purpose: this implementer brief's VERIFY names no lint, so its commits can land lint errors on the trunk.\n\
-End VERIFY with the app's lint and format, as in `node_modules/.bin/oxlint <dir>` or `cargo clippy -q --all-targets -- -D warnings`.";
+const NO_LINT: &str = "workflow guard refused this on purpose: this implementer brief's VERIFY names no lint, so its commits can land lint errors on the trunk.";
+
+/// The refusal of `prompt`, a brief whose VERIFY names no lint: the shape
+/// the guard reads and what it read there, so the orchestrator fixes the
+/// brief instead of probing the guard (londoncgrocery m6 spent ten minutes).
+pub fn no_lint_refusal(prompt: &str) -> String {
+    let read = if has_verify(prompt) {
+        let lines: Vec<&str> = verify_lines(prompt)
+            .into_iter()
+            .filter(|line| !line.is_empty())
+            .collect();
+        if lines.is_empty() {
+            "Here VERIFY holds no line at all.".to_string()
+        } else {
+            format!("Here it read under VERIFY:\n{}", lines.join("\n"))
+        }
+    } else {
+        "Here no line starts with the word VERIFY.".to_string()
+    };
+    format!(
+        "{NO_LINT}\n\
+         It reads VERIFY as a line that starts with the word VERIFY, then one command per line up to the next heading ({}), \
+         and counts a line holding one of: {}. Commands kept in another section do not count.\n\
+         {read}\n\
+         End VERIFY with the app's lint and format, as in `node_modules/.bin/oxlint <dir>` or `cargo clippy -q --all-targets -- -D warnings`.",
+        HEADINGS.join(", "),
+        LINTS.join(", ")
+    )
+}
+
+/// Whether a line of `prompt` starts with the word VERIFY.
+fn has_verify(prompt: &str) -> bool {
+    prompt
+        .lines()
+        .any(|line| line.split_whitespace().next() == Some("VERIFY"))
+}
 
 /// The headings an orchestrator's brief is written under.
 const HEADINGS: &[&str] = &[

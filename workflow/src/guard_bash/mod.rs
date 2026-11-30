@@ -152,7 +152,7 @@ pub fn cmd_guard_agent() -> i32 {
     };
     let cwd = Path::new(hook["cwd"].as_str().unwrap_or_default());
     let refusal = brief::pnpm_refusal(prompt, cwd)
-        .or_else(|| (!brief::verify_names_a_lint(prompt)).then(|| brief::NO_LINT.to_string()));
+        .or_else(|| (!brief::verify_names_a_lint(prompt)).then(|| brief::no_lint_refusal(prompt)));
     if let Some(reason) = refusal {
         let code = deny(&reason);
         record(

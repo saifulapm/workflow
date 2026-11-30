@@ -261,6 +261,42 @@ fn an_implementer_brief_whose_verify_names_no_lint_is_refused() {
     assert_eq!(scout.status.code(), Some(0), "{scout:?}");
 }
 
+/// londoncgrocery m6's three briefs named oxlint, under "VERIFY, each as its
+/// own command:" and "VERIFY  as in COMMON RULES"; each refusal said only
+/// that VERIFY named no lint, and the orchestrator probed the guard for ten
+/// minutes. The refusal names the shape it reads and what it read.
+#[test]
+fn a_no_lint_refusal_names_the_verify_shape_and_what_it_read() {
+    let stderr = |prompt: &str| {
+        let out = guard_agent("implementer", prompt);
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let comma = stderr(
+        "GOAL  a scheduled message keeps its send time\n\
+         VERIFY, each as its own command:\n\
+         node_modules/.bin/oxlint app\n\
+         STOP  a schema change sends it back\n",
+    );
+    for shape in [
+        "a line that starts with the word VERIFY",
+        "one command per line",
+        "lint, clippy, biome, ruff, shellcheck",
+        "no line starts with the word VERIFY",
+    ] {
+        assert!(comma.contains(shape), "{shape}: {comma}");
+    }
+    let elsewhere = stderr(&brief("as in COMMON RULES"));
+    assert!(
+        elsewhere.contains("as in COMMON RULES"),
+        "the lines it read: {elsewhere}"
+    );
+    assert!(
+        !elsewhere.contains("no line starts with the word VERIFY"),
+        "{elsewhere}"
+    );
+}
+
 /// The cloud kit's PreToolUse entry on the Agent tool runs `workflow guard
 /// agent`, and passes every call with a workflow from before it.
 #[test]
