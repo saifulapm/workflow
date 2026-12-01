@@ -31,7 +31,9 @@ use crate::store::{Store, is_valid_slug, page_title, read_dir_sorted};
 /// person's to answer.
 /// 5 indexes a page by section rather than whole, so a search can hand back
 /// the part of a page that matched instead of all of it.
-const SCHEMA_VERSION: &str = "5";
+/// 6 added `idx_items_answers`: listing every project's open questions was a
+/// full scan per question, 12 s at 72,670 items, over the hub's 10 s limit.
+const SCHEMA_VERSION: &str = "6";
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS items(
@@ -67,6 +69,8 @@ CREATE INDEX IF NOT EXISTS idx_items_short ON items(short_id);
 -- index that is a full scan per row, which at 1,000 items is 60 ms on every
 -- read verb.
 CREATE INDEX IF NOT EXISTS idx_items_supersedes ON items(supersedes);
+-- A question's answer is found by `answers`: pending questions and `answer_to`.
+CREATE INDEX IF NOT EXISTS idx_items_answers ON items(answers);
 CREATE INDEX IF NOT EXISTS idx_pages_proj ON pages(project_id, slug);
 CREATE INDEX IF NOT EXISTS idx_sections_page ON sections(page_rowid);
 "#;

@@ -620,3 +620,31 @@ fn a_corrupt_index_file_is_rebuilt_rather_than_fatal() {
     assert_eq!(index.count_items().unwrap(), 1);
     assert_eq!(fts_hits(&index, "rebuilttoken"), 1);
 }
+
+#[test]
+fn answers_are_indexed_so_listing_open_questions_is_no_full_scan() {
+    // `mem questions --all-projects` asks every project for its pending
+    // questions, each a NOT EXISTS over `items.answers`, and reads each
+    // row's answer: with 72,670 items and 46 projects on the mini
+    // (2026-12-01) that was 10 to 14 s unindexed, over the hub's 10 s limit,
+    // so the hub never saw a make run's question open and never resumed it.
+    let w = World::new("idx-answers");
+    w.project("01K2AAAAAAAAAAAAAAAAAAAAAA", "thing");
+    reindex(&w);
+    let index = open_read(&w);
+    let plan: Vec<String> = {
+        let mut stmt = index
+            .conn
+            .prepare(
+                "EXPLAIN QUERY PLAN SELECT 1 FROM items WHERE items.kind = 'question' \
+                 AND NOT EXISTS (SELECT 1 FROM items a WHERE a.answers = items.id)",
+            )
+            .unwrap();
+        let rows = stmt.query_map([], |r| r.get::<_, String>(3)).unwrap();
+        rows.filter_map(|r| r.ok()).collect()
+    };
+    assert!(
+        plan.iter().any(|step| step.contains("idx_items_answers")),
+        "{plan:?}"
+    );
+}
