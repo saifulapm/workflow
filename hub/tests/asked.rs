@@ -23,10 +23,12 @@ fn bins(dir: &TempDir) -> PathBuf {
     fixture_mem(
         &bin,
         &format!(
-            "case \"$1 $2\" in\n\
+            "echo \"$*\" >> '{log}'\n\
+             case \"$1 $2\" in\n\
              'projects --json') cat '{projects}' ;;\n\
              'questions --json') cat '{questions}' ;;\n\
              esac",
+            log = dir.join("mem.log").display(),
             projects = dir.join("projects.json").display(),
             questions = dir.join("questions.json").display(),
         ),
@@ -278,6 +280,78 @@ fn a_question_stamped_with_mems_machine_name_is_watched_too() {
             Some(("YOLO", now_ms())),
         )],
     );
+    wait_for("the resume", Duration::from_secs(5), || {
+        !ran(&dir).is_empty()
+    });
+    assert!(
+        ran(&dir)[0].contains(&format!("amx resume {SESSION} ")),
+        "{:?}",
+        ran(&dir)
+    );
+}
+
+fn mem_calls(dir: &TempDir) -> usize {
+    std::fs::read_to_string(dir.join("mem.log"))
+        .unwrap_or_default()
+        .lines()
+        .count()
+}
+
+/// The project's items directory in the store mem keeps under the hub's
+/// home, as the harness sets XDG_DATA_HOME.
+fn store_items(dir: &TempDir) -> PathBuf {
+    dir.join("home/data/mem/store/projects/01K2AAAAAAAAAAAAAAAAAAAAAA/items")
+}
+
+/// A store last written an hour ago, so its stamps are old enough to trust.
+fn aged_store(dir: &TempDir) {
+    let items = store_items(dir);
+    let store = dir.join("home/data/mem/store");
+    let when = SystemTime::now() - Duration::from_secs(3600);
+    for d in [
+        store.join("global"),
+        store.join("projects"),
+        items.parent().unwrap().to_path_buf(),
+        items.clone(),
+    ] {
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::File::open(&d)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(when))
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_live_asker_with_every_answer_is_watched_through_amx_alone() {
+    // A session amx shows idle with its answers in can stay so for days,
+    // and each 2 s round for it ran three mem calls.
+    let dir = TempDir::new("asked-live-idle");
+    aged_store(&dir);
+    let _hub = waiting(&dir, Some(0));
+    let answered = now_ms();
+    set_questions(
+        &dir,
+        &[
+            question("01Q2", "Q2", "Which film?", Some(("Baththa", answered))),
+            question("01Q1", "Q1", "Script ok?", Some(("approve", answered))),
+        ],
+    );
+    let tmp = store_items(&dir).join(".01ANSWER.md.tmp");
+    std::fs::write(&tmp, "x").unwrap();
+    std::fs::rename(&tmp, store_items(&dir).join("01ANSWER.md")).unwrap();
+    // Long enough for the new item's directory stamp to age past trusting.
+    std::thread::sleep(Duration::from_millis(2500));
+    let calls = mem_calls(&dir);
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(
+        mem_calls(&dir),
+        calls,
+        "no mem call while only amx can change"
+    );
+    assert!(ran(&dir).is_empty(), "live: {:?}", ran(&dir));
+
+    set_amx(&dir, Some(answered / 1000 + 30));
     wait_for("the resume", Duration::from_secs(5), || {
         !ran(&dir).is_empty()
     });

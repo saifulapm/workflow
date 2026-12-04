@@ -141,9 +141,13 @@ enum Asker {
 }
 
 fn asker(id: &str) -> Asker {
-    let Some(agents) = crate::fleet::agents() else {
-        return Asker::Unknown;
-    };
+    match crate::fleet::agents() {
+        Some(agents) => asker_in(&agents, id),
+        None => Asker::Unknown,
+    }
+}
+
+fn asker_in(agents: &[Value], id: &str) -> Asker {
     let Some(row) = agents.iter().find(|a| a["id"] == id) else {
         return Asker::Gone;
     };
@@ -190,6 +194,7 @@ fn askers(
     told: &mut HashSet<String>,
     waiting: &mut Vec<(String, String)>,
     seeding: bool,
+    live: &mut Vec<String>,
 ) -> (bool, bool) {
     let Some(open) = mem_json(&["questions", "--json", "--all-projects"]) else {
         return (false, false);
@@ -255,8 +260,13 @@ fn askers(
                 .filter_map(|r| r["answer_id"].as_str().and_then(ulid_ms))
                 .max();
             match asker(session) {
-                // amx is asked again next round, whatever the store does.
-                Asker::Live | Asker::Unknown => {
+                // Only its stopping can change this, which `still_live`
+                // watches through amx alone.
+                Asker::Live => {
+                    live.push(session.clone());
+                    continue;
+                }
+                Asker::Unknown => {
                     settled = false;
                     continue;
                 }
@@ -311,12 +321,13 @@ fn askers(
 /// and resumes nothing: answers given before the hub started belong to a
 /// park resumed then. None when mem could not list the projects, else
 /// whether the round settled: nothing it left would come out otherwise
-/// next round unless the store changed.
+/// next round unless the store changed or a session in `live` stopped.
 fn round(
     machine: &str,
     told: &mut HashSet<String>,
     waiting: &mut Vec<(String, String)>,
     seeding: bool,
+    live: &mut Vec<String>,
 ) -> Option<bool> {
     let projects = mem_json(&["projects", "--json"])?;
     let mut changed = false;
@@ -328,7 +339,7 @@ fn round(
         .filter(|id| !id.is_empty())
         .map(str::to_string)
         .collect();
-    let (told_more, mut settled) = askers(machine, &runners, told, waiting, seeding);
+    let (told_more, mut settled) = askers(machine, &runners, told, waiting, seeding, live);
     if told_more {
         write_told(told);
     }
@@ -383,6 +394,19 @@ fn round(
         write_told(told);
     }
     Some(settled)
+}
+
+/// Whether amx still shows every one of these sessions live: one `amx ls`,
+/// none for no session.
+fn still_live(ids: &[String]) -> bool {
+    if ids.is_empty() {
+        return true;
+    }
+    let Some(agents) = crate::fleet::agents() else {
+        return false;
+    };
+    ids.iter()
+        .all(|id| matches!(asker_in(&agents, id), Asker::Live))
 }
 
 /// mem's store, as mem's `Dirs` finds it: `$XDG_DATA_HOME/mem/store`, else
@@ -458,17 +482,26 @@ pub fn run(machine: String) -> ! {
         None => (HashSet::new(), true),
     };
     let mut waiting = read_waiting();
-    // The store as a settled round last saw it.
-    let mut settled_at: Option<String> = None;
+    // The store as a settled round last saw it, and the sessions it left
+    // live with all their answers.
+    let mut settled_at: Option<(String, Vec<String>)> = None;
     loop {
         let seen = store_signature();
-        if seen.is_none() || seen != settled_at {
-            let settled = round(&machine, &mut told, &mut waiting, seeding);
+        let same = match (&seen, &settled_at) {
+            (Some(seen), Some((at, live))) => seen == at && still_live(live),
+            _ => false,
+        };
+        if !same {
+            let mut live = Vec::new();
+            let settled = round(&machine, &mut told, &mut waiting, seeding, &mut live);
             if settled.is_some() && seeding {
                 seeding = false;
                 write_told(&told);
             }
-            settled_at = if settled == Some(true) { seen } else { None };
+            settled_at = match (settled, seen) {
+                (Some(true), Some(seen)) => Some((seen, live)),
+                _ => None,
+            };
         }
         std::thread::sleep(every);
     }
