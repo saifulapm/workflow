@@ -648,3 +648,93 @@ fn answers_are_indexed_so_listing_open_questions_is_no_full_scan() {
         "{plan:?}"
     );
 }
+
+/// Sets a directory's mtime an hour back, as a store last written long ago
+/// looks: a stamp that recent writes cannot share.
+fn age(dir: &std::path::Path, secs_ago: u64) {
+    let when = std::time::SystemTime::now() - Duration::from_secs(secs_ago);
+    std::fs::File::open(dir)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(when))
+        .unwrap();
+}
+
+/// Ages the projects directory and every items directory under the store.
+fn age_store(store: &Store, secs_ago: u64) {
+    age(&store.projects_dir(), secs_ago);
+    for dir in mem::store::items_dirs(&store.root) {
+        if dir.is_dir() {
+            age(&dir, secs_ago);
+        }
+    }
+}
+
+#[test]
+fn a_read_skips_the_file_scan_when_no_items_directory_changed() {
+    // Every read reindexed first, and on the mini's 77k items that walk was
+    // 290 ms of a 310 ms `mem questions`; the hub runs three every 2 s.
+    let w = World::new("idx-gate-skip");
+    let p = w.project("01K2AAAAAAAAAAAAAAAAAAAAAA", "thing");
+    let store = w.store();
+    let path = put(&store, Some(&p), &item(Kind::Fact, "a", "oldtoken here"));
+    age_store(&store, 3600);
+    let index = open_read(&w);
+    assert_eq!(index.reindex_if_changed(&store).unwrap().indexed, 1);
+
+    // Rewritten in place, as an editor would: the directory does not move.
+    let text = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("oldtoken", "newtoken");
+    std::fs::write(&path, text).unwrap();
+    assert_eq!(index.reindex_if_changed(&store).unwrap().indexed, 0);
+    assert_eq!(fts_hits(&index, "oldtoken"), 1, "the scan was skipped");
+
+    // `mem reindex` still looks at every file.
+    assert_eq!(index.reindex(&store, false).unwrap().indexed, 1);
+    assert_eq!(fts_hits(&index, "newtoken"), 1);
+}
+
+#[test]
+fn a_read_scans_again_when_an_items_directory_changed() {
+    let w = World::new("idx-gate-change");
+    let p = w.project("01K2AAAAAAAAAAAAAAAAAAAAAA", "thing");
+    let store = w.store();
+    let gone = put(&store, Some(&p), &item(Kind::Fact, "a", "atoken"));
+    age_store(&store, 3600);
+    let index = open_read(&w);
+    index.reindex_if_changed(&store).unwrap();
+
+    // Each change is aged too, so only the stamp's change can show it.
+    put(&store, Some(&p), &item(Kind::Fact, "b", "btoken"));
+    age_store(&store, 1800);
+    assert_eq!(index.reindex_if_changed(&store).unwrap().indexed, 1);
+
+    std::fs::remove_file(&gone).unwrap();
+    age_store(&store, 900);
+    assert_eq!(index.reindex_if_changed(&store).unwrap().deleted, 1);
+
+    let q = w.project("01K2BBBBBBBBBBBBBBBBBBBBBB", "other");
+    put(&store, Some(&q), &item(Kind::Fact, "c", "ctoken"));
+    age_store(&store, 600);
+    assert_eq!(index.reindex_if_changed(&store).unwrap().indexed, 1);
+    assert_eq!(index.count_items().unwrap(), 2);
+}
+
+#[test]
+fn a_read_does_not_trust_a_directory_written_just_now() {
+    // A second write in the same clock tick leaves the directory's stamp as
+    // the first scan saw it, so a stamp this fresh is never recorded.
+    let w = World::new("idx-gate-fresh");
+    let p = w.project("01K2AAAAAAAAAAAAAAAAAAAAAA", "thing");
+    let store = w.store();
+    let path = put(&store, Some(&p), &item(Kind::Fact, "a", "oldtoken here"));
+    let index = open_read(&w);
+    index.reindex_if_changed(&store).unwrap();
+
+    let text = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("oldtoken", "newtoken");
+    std::fs::write(&path, text).unwrap();
+    assert_eq!(index.reindex_if_changed(&store).unwrap().indexed, 1);
+    assert_eq!(fts_hits(&index, "newtoken"), 1);
+}

@@ -163,7 +163,7 @@ impl App {
     /// the lock leaves the existing index in place and serves it stale.
     pub fn read_index(&self) -> Result<Index> {
         let index = Index::open(&self.dirs.index_db(), Purpose::Read)?;
-        index.reindex(&self.store, false)?;
+        index.reindex_if_changed(&self.store)?;
         Ok(index)
     }
 

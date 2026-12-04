@@ -451,6 +451,18 @@ impl Index {
     /// another invocation is already reindexing, this returns immediately with
     /// `skipped` and the caller serves the existing, possibly stale, index.
     pub fn reindex(&self, store: &Store, full: bool) -> Result<Reindex> {
+        self.reindex_with(store, full, false)
+    }
+
+    /// `reindex` for a read: the item files are not looked at while no items
+    /// directory has changed since the last pass. Every write mem makes is a
+    /// rename into its directory, so only an item edited in place, by hand,
+    /// waits for `mem reindex`.
+    pub fn reindex_if_changed(&self, store: &Store) -> Result<Reindex> {
+        self.reindex_with(store, false, true)
+    }
+
+    fn reindex_with(&self, store: &Store, full: bool, gated: bool) -> Result<Reindex> {
         let tx = match self.conn.unchecked_transaction() {
             Ok(tx) => tx,
             Err(e) if is_busy(&e) => {
@@ -461,7 +473,7 @@ impl Index {
             }
             Err(e) => return Err(e).context("starting the reindex transaction"),
         };
-        let outcome = reindex_in(&tx, store, full)?;
+        let outcome = reindex_in(&tx, store, full, gated)?;
         tx.commit().context("committing the reindex")?;
         Ok(outcome)
     }
@@ -581,8 +593,18 @@ fn stamp(meta: &std::fs::Metadata) -> Stamp {
     }
 }
 
-fn reindex_in(tx: &Transaction<'_>, store: &Store, full: bool) -> Result<Reindex> {
+fn reindex_in(tx: &Transaction<'_>, store: &Store, full: bool, gated: bool) -> Result<Reindex> {
     let mut outcome = Reindex::default();
+
+    // Taken before the files are listed: a write after this changes the
+    // stamps the next pass compares.
+    let signature = items_signature(store);
+    if gated && signature.is_some() && signature == stored_signature(tx)? {
+        let registry = Registry::load(store);
+        reindex_pages(tx, store, &registry, false, true, &mut outcome)?;
+        sync_projects(tx, &registry)?;
+        return Ok(outcome);
+    }
 
     let mut known: HashMap<String, (i64, Stamp)> = HashMap::new();
     {
@@ -682,7 +704,60 @@ fn reindex_in(tx: &Transaction<'_>, store: &Store, full: bool) -> Result<Reindex
     }
     reindex_pages(tx, store, &registry, full, store_present, &mut outcome)?;
     sync_projects(tx, &registry)?;
+    match signature {
+        Some(signature) => tx.execute(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES('items_signature', ?1)",
+            params![signature],
+        )?,
+        None => tx.execute("DELETE FROM meta WHERE key = 'items_signature'", [])?,
+    };
     Ok(outcome)
+}
+
+/// A directory written this recently may be written again in the same clock
+/// tick, which leaves its stamp as a pass already saw it.
+const FRESH: Duration = Duration::from_secs(2);
+
+/// The stamps of the projects directory and of every items directory: an
+/// item created, replaced, removed or moved changes its directory's. None
+/// when the store is absent or one was written within `FRESH`.
+fn items_signature(store: &Store) -> Option<String> {
+    if !store.exists() {
+        return None;
+    }
+    let now = std::time::SystemTime::now();
+    let mut dirs = vec![store.projects_dir()];
+    dirs.extend(crate::store::items_dirs(&store.root));
+    let mut out = String::new();
+    for dir in dirs {
+        let meta = match std::fs::metadata(&dir) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                out.push_str(&format!("{} -\n", dir.display()));
+                continue;
+            }
+            Err(_) => return None,
+        };
+        if now
+            .duration_since(meta.modified().ok()?)
+            .map_or(true, |age| age < FRESH)
+        {
+            return None;
+        }
+        let s = stamp(&meta);
+        out.push_str(&format!("{} {} {}\n", dir.display(), s.mtime, s.ctime));
+    }
+    Some(out)
+}
+
+fn stored_signature(tx: &Transaction<'_>) -> Result<Option<String>> {
+    Ok(tx
+        .query_row(
+            "SELECT value FROM meta WHERE key = 'items_signature'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?)
 }
 
 /// The FTS row goes first and by rowid: a contentless FTS5 table cannot be
