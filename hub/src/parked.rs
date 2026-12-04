@@ -11,11 +11,14 @@
 //! resumed the same way once all its questions are answered (`askers`):
 //! never in its place a milestone start, and not when it went on working
 //! after the answers.
+//!
+//! A round that left nothing to look at again is not repeated while mem's
+//! store is unchanged: the store is stat'ed, and no mem is started.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 
@@ -187,9 +190,9 @@ fn askers(
     told: &mut HashSet<String>,
     waiting: &mut Vec<(String, String)>,
     seeding: bool,
-) -> bool {
+) -> (bool, bool) {
     let Some(open) = mem_json(&["questions", "--json", "--all-projects"]) else {
-        return false;
+        return (false, false);
     };
     let rows: Vec<&Value> = open["questions"].as_array().into_iter().flatten().collect();
     // mem stamps a question with its own name for the machine, which is not
@@ -203,6 +206,7 @@ fn askers(
                 .is_some_and(|s| !s.is_empty() && !runners.contains(s))
     };
     let mut changed = false;
+    let mut settled = true;
     for row in rows.iter().filter(|r| mine(r) && r["answered"] != true) {
         let pair = (
             row["session"].as_str().unwrap_or("").to_string(),
@@ -224,6 +228,7 @@ fn askers(
             continue;
         }
         let Some(questions) = mem_json(&["questions", "--json", "--project", project]) else {
+            settled = false;
             continue;
         };
         let mut asked: Vec<Value> = questions["questions"]
@@ -250,7 +255,11 @@ fn askers(
                 .filter_map(|r| r["answer_id"].as_str().and_then(ulid_ms))
                 .max();
             match asker(session) {
-                Asker::Live | Asker::Unknown => continue,
+                // amx is asked again next round, whatever the store does.
+                Asker::Live | Asker::Unknown => {
+                    settled = false;
+                    continue;
+                }
                 Asker::Gone => {
                     eprintln!("hub: parked: {project}: {session} is gone; its answers stay in mem");
                     handled = true;
@@ -295,21 +304,21 @@ fn askers(
     if changed {
         write_waiting(waiting);
     }
-    changed
+    (changed, settled)
 }
 
 /// One look at this machine's runs. `seeding` notes every answer as told
 /// and resumes nothing: answers given before the hub started belong to a
-/// park resumed then.
+/// park resumed then. None when mem could not list the projects, else
+/// whether the round settled: nothing it left would come out otherwise
+/// next round unless the store changed.
 fn round(
     machine: &str,
     told: &mut HashSet<String>,
     waiting: &mut Vec<(String, String)>,
     seeding: bool,
-) -> bool {
-    let Some(projects) = mem_json(&["projects", "--json"]) else {
-        return false;
-    };
+) -> Option<bool> {
+    let projects = mem_json(&["projects", "--json"])?;
     let mut changed = false;
     let runners: HashSet<String> = projects["projects"]
         .as_array()
@@ -319,7 +328,8 @@ fn round(
         .filter(|id| !id.is_empty())
         .map(str::to_string)
         .collect();
-    if askers(machine, &runners, told, waiting, seeding) {
+    let (told_more, mut settled) = askers(machine, &runners, told, waiting, seeding);
+    if told_more {
         write_told(told);
     }
     for project in projects["projects"].as_array().into_iter().flatten() {
@@ -333,6 +343,7 @@ fn round(
             continue;
         }
         let Some(questions) = mem_json(&["questions", "--json", "--project", name]) else {
+            settled = false;
             continue;
         };
         // An orchestrator's own question from its implementers carries the
@@ -359,6 +370,7 @@ fn round(
             // Told only once it was handled: amx that could not say is
             // asked again next round.
             if !runs::resume(name, session, &message(&asked)) {
+                settled = false;
                 continue;
             }
         }
@@ -370,7 +382,68 @@ fn round(
     if changed {
         write_told(told);
     }
-    true
+    Some(settled)
+}
+
+/// mem's store, as mem's `Dirs` finds it: `$XDG_DATA_HOME/mem/store`, else
+/// `~/.local/share/mem/store`.
+fn mem_store() -> Option<PathBuf> {
+    let data = match std::env::var_os("XDG_DATA_HOME") {
+        Some(v) if !v.is_empty() => PathBuf::from(v),
+        _ => PathBuf::from(std::env::var_os("HOME")?).join(".local/share"),
+    };
+    Some(data.join("mem/store"))
+}
+
+/// A directory written this recently may be written again in the same clock
+/// tick, which leaves its stamp as the last look saw it.
+const FRESH: Duration = Duration::from_secs(2);
+
+/// The stamps of the store's projects directory, of each project's
+/// directory (its project.toml names the runner) and of every items
+/// directory (the questions and their answers): each write mem makes is a
+/// rename into one of them. None when the store is not there or a directory
+/// was written within FRESH, so the round runs.
+fn store_signature() -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let store = mem_store()?;
+    let projects = store.join("projects");
+    let mut dirs = vec![projects.clone(), store.join("global/items")];
+    for entry in std::fs::read_dir(&projects).ok()? {
+        let dir = entry.ok()?.path();
+        if dir.is_dir() {
+            dirs.push(dir.join("items"));
+            dirs.push(dir);
+        }
+    }
+    dirs.sort();
+    let now = SystemTime::now();
+    let mut out = String::new();
+    for dir in dirs {
+        let meta = match std::fs::metadata(&dir) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                out.push_str(&format!("{} -\n", dir.display()));
+                continue;
+            }
+            Err(_) => return None,
+        };
+        if now
+            .duration_since(meta.modified().ok()?)
+            .map_or(true, |age| age < FRESH)
+        {
+            return None;
+        }
+        out.push_str(&format!(
+            "{} {}.{} {}.{}\n",
+            dir.display(),
+            meta.mtime(),
+            meta.mtime_nsec(),
+            meta.ctime(),
+            meta.ctime_nsec()
+        ));
+    }
+    Some(out)
 }
 
 /// Checks every 2 s (`HUB_RESUME_CHECK_MS`) for a session of this machine
@@ -385,10 +458,17 @@ pub fn run(machine: String) -> ! {
         None => (HashSet::new(), true),
     };
     let mut waiting = read_waiting();
+    // The store as a settled round last saw it.
+    let mut settled_at: Option<String> = None;
     loop {
-        if round(&machine, &mut told, &mut waiting, seeding) && seeding {
-            seeding = false;
-            write_told(&told);
+        let seen = store_signature();
+        if seen.is_none() || seen != settled_at {
+            let settled = round(&machine, &mut told, &mut waiting, seeding);
+            if settled.is_some() && seeding {
+                seeding = false;
+                write_told(&told);
+            }
+            settled_at = if settled == Some(true) { seen } else { None };
         }
         std::thread::sleep(every);
     }

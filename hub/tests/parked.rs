@@ -19,10 +19,12 @@ fn bins(dir: &TempDir) -> PathBuf {
     fixture_mem(
         &bin,
         &format!(
-            "case \"$1 $2\" in\n\
+            "echo \"$*\" >> '{log}'\n\
+             case \"$1 $2\" in\n\
              'projects --json') cat '{projects}' ;;\n\
              'questions --json') cat '{questions}' ;;\n\
              esac",
+            log = dir.join("mem.log").display(),
             projects = dir.join("projects.json").display(),
             questions = dir.join("questions.json").display(),
         ),
@@ -297,4 +299,102 @@ fn an_amx_that_cannot_answer_holds_the_resume_until_it_can() {
         "{line}"
     );
     assert!(line.contains("#Q2 Which colour?\nAnswer: teal"), "{line}");
+}
+
+fn mem_calls(dir: &TempDir) -> usize {
+    std::fs::read_to_string(dir.join("mem.log"))
+        .unwrap_or_default()
+        .lines()
+        .count()
+}
+
+/// The project's items directory in the store mem keeps under the hub's
+/// home, as the harness sets XDG_DATA_HOME.
+fn store_items(dir: &TempDir) -> PathBuf {
+    dir.join("home/data/mem/store/projects/01K2AAAAAAAAAAAAAAAAAAAAAA/items")
+}
+
+/// A store last written an hour ago, so its stamps are old enough to trust.
+fn aged_store(dir: &TempDir) {
+    let items = store_items(dir);
+    std::fs::create_dir_all(&items).unwrap();
+    let store = dir.join("home/data/mem/store");
+    let when = std::time::SystemTime::now() - Duration::from_secs(3600);
+    for d in [
+        store.join("global"),
+        store.join("projects"),
+        items.parent().unwrap().to_path_buf(),
+        items.clone(),
+    ] {
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::File::open(&d)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(when))
+            .unwrap();
+    }
+}
+
+/// What `mem answer` does to the store: a new item renamed into its
+/// project's items directory.
+fn store_write(dir: &TempDir, name: &str) {
+    let tmp = store_items(dir).join(format!(".{name}.tmp"));
+    std::fs::write(&tmp, "x").unwrap();
+    std::fs::rename(&tmp, store_items(dir).join(name)).unwrap();
+}
+
+#[test]
+fn an_unchanged_store_starts_no_mem_once_a_round_settled() {
+    // Every 2 s the hub ran three mem calls, about 170 ms of CPU, while
+    // nothing at all had changed.
+    let dir = TempDir::new("parked-idle");
+    aged_store(&dir);
+    let _hub = parked(&dir);
+    let settled = mem_calls(&dir);
+    assert!(settled > 0, "the first round reads mem");
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(
+        mem_calls(&dir),
+        settled,
+        "no mem call while the store is unchanged"
+    );
+
+    set_questions(
+        &dir,
+        &[
+            question("01Q2", "Q2", "Which colour?", Some("teal")),
+            question("01Q1", "Q1", "Ship it?", Some("yes")),
+        ],
+    );
+    store_write(&dir, "01ANSWER.md");
+    wait_for("the resume", Duration::from_secs(5), || {
+        !ran(&dir).is_empty()
+    });
+    assert!(
+        ran(&dir)[0].contains("amx resume walk01-m1 "),
+        "{:?}",
+        ran(&dir)
+    );
+}
+
+#[test]
+fn a_round_amx_could_not_settle_runs_again_with_the_store_unchanged() {
+    let dir = TempDir::new("parked-idle-amx");
+    aged_store(&dir);
+    let _hub = parked(&dir);
+    std::fs::write(dir.join("amx.fail"), "").unwrap();
+    set_questions(
+        &dir,
+        &[
+            question("01Q2", "Q2", "Which colour?", Some("teal")),
+            question("01Q1", "Q1", "Ship it?", Some("yes")),
+        ],
+    );
+    store_write(&dir, "01ANSWER.md");
+    // Long enough for the new item's directory stamp to age past trusting.
+    std::thread::sleep(Duration::from_millis(2500));
+    assert!(ran(&dir).is_empty(), "nothing starts while amx is down");
+    std::fs::remove_file(dir.join("amx.fail")).unwrap();
+    wait_for("the resume", Duration::from_secs(5), || {
+        !ran(&dir).is_empty()
+    });
 }
