@@ -27,7 +27,8 @@ decisions already made, one section per behaviour with its acceptance and
 what it waits on, then what is shared and what is out of scope. It names no
 files, so find the code yourself. Read the spec sections it cites (`mem wiki
 <slug>#<section>`). An `Artifacts` link is a screen's artifact, the
-design pair's or Saiful's: the build follows it and the plan's words.
+design pair's or Saiful's: the build follows it and the plan's words
+(with `Artifacts: none`, the design pages).
 
 Then read the tree. `git status` must be clean, and the checkout on
 `main`, which is then the trunk. The one exception is the worktree recorded

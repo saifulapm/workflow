@@ -51,7 +51,8 @@ back to the drafter with the refusal.
 ### Judging
 
 1. Each designer judges the same shot set alone, against the screen's
-   artifact and the design page.
+   artifact and the design page, or the design page alone when the plan
+   reads `Artifacts: none`.
 2. Each is sent the other's findings and answers what it keeps, drops and
    still holds.
 3. The caller files one result: every finding both hold and every finding
@@ -104,7 +105,9 @@ that shows the tokens and the main patterns. No approval follows.
 
 Every screen of a UI milestone has its artifact before its build starts, and
 the build follows it. An artifact Saiful made for a screen is the starting
-point; the pair builds on it.
+point; the pair builds on it. The exception is a project whose screens
+Saiful ruled are judged running: its plans read `Artifacts: none (#<ruling>)`,
+no screen artifact is made, and the design pages stand in for them.
 
 For a UI SDK project, an artifact draws with `@ui-sdk/web` on the design
 page's tokens:
@@ -236,4 +239,4 @@ the fonts are done. The move saves `move-<name>-<width>-100ms.png` and
 `-settled.png`. `metrics.json` holds each shot's layout shift and timings,
 and for the move `kept`: false means the click loaded a new document or
 redrew the header, which reads as reloading. Give the designers the folder,
-each screen's artifact and the design page.
+each screen's artifact, if the plan has them, and the design page.

@@ -13,14 +13,31 @@ pub fn unlinked_screen(text: &str) -> Option<String> {
         .lines()
         .find_map(|l| l.strip_prefix("Screens:"))
         .map(screen_names)?;
-    let links = text
-        .lines()
-        .find_map(|l| l.strip_prefix("Artifacts:"))
-        .map(link_texts)
-        .unwrap_or_default();
+    let artifacts = text.lines().find_map(|l| l.strip_prefix("Artifacts:"));
+    if artifacts.is_some_and(waived) {
+        return None;
+    }
+    let links = artifacts.map(link_texts).unwrap_or_default();
     screens
         .into_iter()
         .find(|screen| !links.iter().any(|link| link.starts_with(screen.as_str())))
+}
+
+/// An `Artifacts:` line of `none` that cites a ruling, `#` and an 8-character
+/// mem id: the owner ruled that screens are judged running, against the
+/// design pages, with no artifact drawn.
+fn waived(line: &str) -> bool {
+    let Some(rest) = line.trim().strip_prefix("none") else {
+        return false;
+    };
+    rest.match_indices('#').any(|(at, _)| {
+        let id: Vec<char> = rest[at + 1..].chars().take(9).collect();
+        id.len() >= 8
+            && id[..8]
+                .iter()
+                .all(|c| c.is_ascii_digit() || c.is_ascii_uppercase())
+            && id.get(8).is_none_or(|c| !c.is_ascii_alphanumeric())
+    })
 }
 
 /// Each comma-separated screen's name, without its states in parentheses. A

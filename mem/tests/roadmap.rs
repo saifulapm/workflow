@@ -458,6 +458,19 @@ fn a_ui_plan_links_an_artifact_for_each_screen() {
         assert_eq!(code(&out), 2, "{blank}: {}", stdout(&out));
     }
 
+    // A project whose owner ruled that screens are judged running draws no
+    // artifact; the plan says so and cites the ruling. A bare "none" does not.
+    let waived = "Artifacts: none, judged against the design pages (#56B2F3H2)\n";
+    let path = file(&w, "s2-orders.md", &plan(waived));
+    let out = mem(&w, &repo, &["plan", "s2-orders", "--set-file", &path]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    for bare in ["Artifacts: none\n", "Artifacts: none, judged running\n"] {
+        let path = file(&w, "s2-orders.md", &plan(bare));
+        let out = mem(&w, &repo, &["plan", "s2-orders", "--set-file", &path]);
+        assert_eq!(code(&out), 2, "{bare}: {}", stdout(&out));
+        assert!(stderr(&out).contains("none (#"), "{}", stderr(&out));
+    }
+
     let quoted = "# plan: s3-quote\n\nShow: in a scratch repo with a plan that has a \
                   `Screens:` line, store it.\n";
     let path = file(&w, "s3-quote.md", quoted);

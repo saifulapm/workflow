@@ -190,7 +190,10 @@ list](<url>), [Orders list, Saiful's](<his url>)`. A Shopify screen's artifact i
 with no `@ui-sdk`. Save each link with `mem save --title "artifact:
 <screen>" "<what it shows>: <url>"`. A plan missing a screen's artifact link is not stored: mem
 refuses it. claude.ai publishes 200 artifacts a day, so a sitting that
-would pass that plans fewer milestones.
+would pass that plans fewer milestones. When Saiful ruled that a project's
+screens are judged running, with no artifact drawn, the pair makes none: the
+plan writes `Artifacts: none (#<ruling>)`, citing that ruling, and keeps its
+`Screens:` line, and the build and the look review follow the design pages.
 
 Store each plan as written. mem refuses one whose first line is not
 `# plan: <slug>`.
