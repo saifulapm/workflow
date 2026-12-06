@@ -54,40 +54,6 @@ pub fn check(
     )))
 }
 
-/// The look gate of a UI milestone, as `check` is the walk's: its newest
-/// `look reviewed <slug> at <sha>` line must name code HEAD still has, bar
-/// test files and what a `tests-only after <sha>` line clears. There is no
-/// `no walk:` way out.
-pub fn check_look(git: &Git, project: &str, slug: &str, trunk: &str) -> Option<Result<(), String>> {
-    let lines = memcli::log_lines(project)?;
-    let prefix = format!("look reviewed {slug} at ");
-    let Some(sha) = lines.iter().find_map(|line| {
-        line.title
-            .strip_prefix(&prefix)?
-            .split_whitespace()
-            .next()
-            .map(String::from)
-    }) else {
-        return Some(Err(format!(
-            "no look line for {slug}; run the design pair's look review, which ends with 'look reviewed {slug} at <sha>'"
-        )));
-    };
-    let Some(looked) = commit(git, &sha) else {
-        return Some(Err(format!(
-            "the look review at {sha} names no commit here; look at {slug} again"
-        )));
-    };
-    let files = unreviewed(git, &lines, &looked, trunk);
-    if files.is_empty() {
-        return Some(Ok(()));
-    }
-    let they = touches(&files);
-    Some(Err(format!(
-        "{} changed after the look review at {sha}; have the pair look again at the screens {they}, or log 'tests-only after {sha}: <why>'",
-        files.join(", ")
-    )))
-}
-
 /// The files changed after `reviewed` that count: not tests, not the outbox,
 /// and none that a `tests-only after` line naming `reviewed` cleared. Such a
 /// line clears only commits authored at or before its own time, to the
