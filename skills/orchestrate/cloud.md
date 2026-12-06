@@ -259,14 +259,6 @@ the skill holds, with these changes:
     his hub typed his answer for him. Act on it as on a line he typed. It
     is the answer `workflow wait-answer` prints too, already recorded, so
     do the step it answers once, not once for each.
-- A look review needs both designers (the ui skill's §1). When the thread
-  cannot start the Fable designer or the Opus designer, or either answers
-  that it runs on the other model, it logs no look line and parks: ask
-  with `mem ask --for saiful` which designer would not start and on what,
-  write a handoff starting `parked: look review needs both models (#<id>)`
-  that names the branch and the first open task, export, commit and push
-  the branch, and end the report with that line. One model never judges
-  alone.
 - Land as §7 says, with these changes. Write the handoff first, starting
   `Next: <the next milestone, or none>. <milestone> landed on main.`, then export
   and commit the outbox, then run `workflow land`. It rebases the branch
@@ -299,11 +291,8 @@ the skill holds, with these changes:
     touch and end that walk with `mem log "walked <milestone> at <sha>"`,
     or, when only tests cover the change, log the `tests-only after <sha>:
     <why>` line it names (`no walk: <why>` when the milestone has nothing
-    to open). For a plan with a `Screens:` line the refusal can also name a
-    missing look line or files changed after the look review: run the look
-    review again on those screens and end it with `mem log "look reviewed
-    <milestone> at <sha>"`, or log the tests-only line it names. Then run
-    `workflow land` again. It is never a question for Saiful.
+    to open). Then run `workflow land` again. It is never a question for
+    Saiful.
   - `ask: trunk moved: ...` or `ask: main moved: ...`: on `main moved` the
     milestone is on app/<app> and ticked already, and main is untouched;
     `workflow land` run again from the same branch moves it onto main, as

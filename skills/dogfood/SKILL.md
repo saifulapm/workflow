@@ -184,5 +184,4 @@ Then report to the orchestrator:
 
 - `pass`, or `failed <n> <n>` with each failed step's finding id
 - the walk's minutes and the steps taken
-- anything that looked wrong but is taste, as taste notes for the design pair,
-  which reads them with the look review's shot set
+- anything that looked wrong but is taste, for Saiful to judge

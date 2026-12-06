@@ -31,10 +31,6 @@ Work in this order:
    - security slips at the edges: input, auth, secrets, injection
    - code the plan did not ask for
    - a mistake a lesson names, made again
-   - on a UI SDK project (its package.json names `@ui-sdk`): a hand-rolled
-     `role=` a shipped component covers, a bare `<button>`, `<input>`,
-     `<select>` or `<textarea>` where a UI SDK part belongs, a control with
-     no name, and a destructive control with no `data-agent-confirm`
    - anything in the repo that reads as agent-written: notes, plan files,
      references to tasks, rulings or sessions in code or commit messages
 

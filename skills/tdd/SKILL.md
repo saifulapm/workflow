@@ -20,11 +20,7 @@ a limit. Read a whole file only when it is short.
 For a library API you are not sure of, read its current
 docs with `npx ctx7@latest library <name> "<query>"` and then `npx
 ctx7@latest docs <id> "<query>"`. Do not guess, and do not read a package's
-built `dist`. For `@ui-sdk`, the installed docs are the current docs:
-`node_modules/@ui-sdk/<framework>/docs/llms.txt` and the pages it links,
-read as the ui skill's §2 says. Colour and layout (contrast, sizes, focus
-rings, overflow) are checked in a real browser, never in jsdom, which
-computes no layout.
+built `dist`.
 
 A brief that reads two ways is not a stop. Build the reading the wording and
 the surrounding code most directly support, build no other, and name it in

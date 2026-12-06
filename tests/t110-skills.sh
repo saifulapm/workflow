@@ -107,13 +107,6 @@ like "$relayed" 'is his word' "orchestrate cloud: an answer his hub typed is his
 like "$relayed" 'as on a line he typed' "orchestrate cloud: it is acted on as a line he typed"
 like "$relayed" 'once, not once for each' "orchestrate cloud: the step an answer clears runs once"
 
-# One model never judges a look (spec-ui-pair): a thread that cannot start
-# both designers parks with no look line, as a local run does.
-pair=$(sed -n '/A look review needs both designers/,/^- /p' "$WF_ROOT/skills/orchestrate/cloud.md" | tr '\n' ' ' | tr -s ' ')
-like "$pair" 'cannot start the Fable designer or the Opus designer' "orchestrate cloud: a look review needs both designers"
-like "$pair" 'logs no look line and parks' "orchestrate cloud: with one model it logs no look line and parks"
-like "$pair" 'parked: look review needs both models [(]#<id>[)]' "orchestrate cloud: its handoff says it parked for a model"
-
 # A thread asks before each of the six destructive kinds (#NHEQRXY1), files a
 # held line with its exact text and sends it again with the yes, and starts a
 # local agent only for what the cloud cannot do (m4-device-tmux).
@@ -226,123 +219,8 @@ like "$(skill orchestrate | sed -n '/^\*\*Land each result yourself/,/^## 3/p')"
 mem=$(skill mem | tr '\n' ' ' | tr -s ' ')
 like "$mem" 'Global is only for a rule that holds in every project' "mem: global is for every project's rules"
 like "$mem" 'goes in that project, even when you work in another' "mem: a product's rule goes in its project"
-# u1-skeleton: the ui skill sends its reader to the installed UI SDK docs and
-# copies no component list, which would go stale with the next beta.
-ui=$(cat "$WF_ROOT"/skills/ui/* | tr '\n' ' ' | tr -s ' ')
-like "$ui" 'node_modules/@ui-sdk/<framework>/docs/llms.txt' "ui: names the installed docs index"
-like "$ui" 'node_modules/@ui-sdk/core/skills/ui-sdk/SKILL.md' "ui: names the installed vendor skill"
-for name in 'Segmented Control' 'Trigger Menu' 'Waterfall'; do
-	unlike "$ui" "$name" "ui: copies no component list ($name)"
-done
-like "$ui" 'a Shopify app uses Polaris, a Shopify theme plain Tailwind' "ui: Shopify uses no UI SDK"
-like "$ui" 'pins one exact `@ui-sdk` version' "ui: a project pins one exact version"
-like "$ui" 'A bump is a task of its own' "ui: a bump is a task of its own"
-# The designer judges and drafts; the caller stores and publishes. A designer
-# that edits or commits would put the look in code nobody reviewed.
-designer=$(tr '\n' ' ' < "$WF_ROOT/agents/designer.md" | tr -s ' ')
-like "$designer" 'You change no code and make no commit' "designer: changes no code and makes no commit"
-like "$designer" '^---.*skills: - ui ' "designer: loads the ui skill"
-# The look review's shots come from the script the skill ships, so both
-# designers read the same set.
-if [ -f "$WF_ROOT/skills/ui/shots.js" ]; then shots=ships; else shots=missing; fi
-is "$shots" ships "ui: ships its shot script"
-like "$(skill ui | sed -n '/^## 3\./,$p')" 'playwright-cli -s=<session> run-code' "ui: names how to run the shot script"
-# u1-skeleton's look review: web.css imported into layer(ui-sdk) nested under
-# the dialog's runtime reset, and the confirm drew see-through.
-like "$(skill ui | sed -n '/^\*\*Groundwork first/,/^$/p' | tr '\n' ' ')" '@import "@ui-sdk/core/web.css";' \
-	"ui: web.css is imported as it is"
 # u1-skeleton's guard brief named seven mem subcommands to refuse, and the
 # review found four more passing: a guard's brief starts from every command.
 like "$(skill orchestrate | sed -n '/^\*\*Delegate/,/^\*\*Stalls/p' | tr '\n' ' ' | tr -s ' ')" \
 	'starts from every command of that family and names the exceptions' \
 	"orchestrate: a guard's brief is an allowlist"
-# u2-design-first: a UI project's grill ends with the pair's design page and
-# board, after the spec, with no approval and no look taste asked of Saiful.
-eight=$(skill grill | sed -n '/^## 8\./,$p' | tr '\n' ' ' | tr -s ' ')
-like "$(skill grill | grep -n '^## ' | tail -2 | tr '\n' ' ')" '## 7\. Write the spec .*## 8\. ' \
-	"grill: the design step comes after the spec step"
-like "$eight" '`design` page' "grill: names the design page"
-for section in Tokens Type Layout Patterns States Loading; do
-	like "$eight" "\`$section\`" "grill: the design page has its $section section"
-done
-like "$eight" 'artifact: board' "grill: the board's link is saved"
-like "$eight" 'No approval follows' "grill: no approval follows the design page"
-like "$eight" 'no UI .* ends at §7' "grill: a project with no UI ends as today"
-like "$eight" 'no `@ui-sdk`' "grill: a Shopify board uses no UI SDK"
-like "$(skill grill | sed -n '/^## 3\./,/^## 4\./p' | tr '\n' ' ')" 'look .* never his question' \
-	"grill: the look is never asked of Saiful"
-# The plan skill gives a UI milestone its screens, design sections and
-# artifacts, and the look no acceptance line.
-four=$(skill plan | sed -n '/^## 4\./,/^## 5\./p' | tr '\n' ' ' | tr -s ' ')
-like "$four" 'Screens: Orders list \(loaded, empty\), New order' "plan: the plan shape has a Screens line"
-like "$four" 'Design: design#layout' "plan: the plan shape has a Design line"
-like "$four" 'The look gets no acceptance line' "plan: the look has no acceptance line"
-like "$four" 'no `design` page, the design pair writes it' "plan: a missing design page is written first"
-like "$four" 'in the same sitting' "plan: each screen's artifact is made in the same sitting"
-like "$four" 'An artifact Saiful made .* starting point.* the plan links his' \
-	"plan: Saiful's artifact is the starting point and the plan links it"
-like "$four" 'no `@ui-sdk`' "plan: a Shopify screen's artifact uses no UI SDK"
-like "$four" 'missing a screen.s artifact link is not stored' "plan: a plan missing a link is not stored"
-# The tdd skill reads the installed UI SDK docs and checks colour and layout
-# in a real browser; the reviewer reports four UI SDK slips and ignores style.
-tdd=$(skill tdd | tr '\n' ' ' | tr -s ' ')
-like "$tdd" 'node_modules/@ui-sdk' "tdd: the installed docs are UI SDK's current docs"
-like "$tdd" 'Colour and layout .* real browser, never in jsdom' "tdd: colour and layout go to a real browser"
-like "$reviewer" 'a hand-rolled `role=`' "reviewer: reports a hand-rolled role"
-like "$reviewer" 'a bare `<button>`, `<input>`, `<select>` or `<textarea>`' "reviewer: reports a bare control"
-like "$reviewer" 'a control with no name' "reviewer: reports a control with no name"
-like "$reviewer" 'a destructive control with no `data-agent-confirm`' "reviewer: reports an unconfirmed destructive control"
-like "$reviewer" 'Ignore style' "reviewer: still ignores style"
-# A link pairs with its screen by its text, so the board's link or a second
-# link for one screen never stands in for another screen's.
-like "$four" "each link's text starting with the screen's name" "plan: a screen's link is named after it"
-like "$(skill orchestrate | sed -n '/^## 0\./,/^## 1\./p' | tr '\n' ' ')" 'the build follows it' \
-	"orchestrate: the build follows a screen's artifact"
-# The u2 walk found no word on how Saiful's own artifact is linked: it goes
-# after the pair's, its text also starting with the screen's name.
-like "$four" "\[Orders list\]\(<url>\), \[Orders list, Saiful's\]\(<his url>\)" \
-	"plan: Saiful's link follows the pair's, named after the screen"
-# u3-look-gate: the look review is a step of every UI milestone, after the
-# walk, on the code the walk saw; the pair judges it, never Saiful.
-six=$(skill orchestrate | sed -n '/^## 6\./,/^## 7\./p' | tr '\n' ' ' | tr -s ' ')
-like "$six" 'look review.* once the walk passed' "orchestrate: the look review runs after the walk"
-like "$six" 'mem log "look reviewed <milestone> at <sha>"' "orchestrate: a look review ends with its look line"
-like "$six" 'say what the two run on' "orchestrate: it says what the pair runs on before starting it"
-like "$six" 'either model does not start.* park' "orchestrate: it parks when both models cannot start"
-like "$six" 'still open after two fix rounds is diagnosed.* then parks' \
-	"orchestrate: a look finding open after two fix rounds is diagnosed, then parks"
-like "$six" "walker's taste notes go to the design pair" "orchestrate: a walk's taste goes to the pair"
-like "$(skill orchestrate | sed -n '/^These are pushing/,/^$/p' | tr '\n' ' ')" 'The look is never his' \
-	"orchestrate: the look is no taste call asked of Saiful"
-unlike "$six" 'taste call goes to Saiful' "orchestrate: no walk taste goes to Saiful"
-like "$(skill orchestrate | sed -n '/^## 1\./,/^## 2\./p' | tr '\n' ' ')" "UI milestone's first task is groundwork" \
-	"orchestrate: a UI milestone starts with its groundwork task"
-like "$(skill orchestrate | sed -n '/^\*\*Delegate/,/^\*\*Stalls/p' | tr '\n' ' ')" 'builds a screen names the ui skill' \
-	"orchestrate: a screen's brief names the ui skill"
-dogsix=$(skill dogfood | sed -n '/^## 6\./,$p' | tr '\n' ' ' | tr -s ' ')
-like "$dogsix" 'taste.* for the design pair' "dogfood: its taste notes go to the pair"
-unlike "$dogsix" 'for Saiful to judge' "dogfood: no taste goes to Saiful"
-unlike "$(tr '\n' ' ' < "$WF_ROOT/agents/dogfooder.md")" 'taste notes for Saiful' "dogfooder: no taste notes for Saiful"
-# u3-look-gate: one capture makes the whole set, a state a click opens and a
-# move between two screens included, and says whether the move kept the
-# header; a page visit that redraws everything is what reads as reloading.
-uithree=$(skill ui | sed -n '/^## 3\./,$p' | tr '\n' ' ' | tr -s ' ')
-like "$uithree" '"states": \[\{"screen", "state", "path", "click"\?\}\]' "ui: a shot set's job lists each state, a click opening one"
-like "$uithree" 'move-<name>-<width>-100ms.png' "ui: the move is shot 100 ms after its click"
-like "$uithree" '`kept`' "ui: the move says whether the header was kept"
-like "$uithree" 'metrics.json' "ui: the measurements are kept as metrics.json"
-like "$(skill ui | tr '\n' ' ')" 'A designer may ask the caller for one more shot' "ui: a designer may ask for one more shot"
-
-# u4-web-components: a web-components page painted unstyled, then shifted, as
-# the docs write it; written as its parts stand after upgrade, with each
-# tag's display, it paints as it stays (research-ui-sdk#first-paint-measured).
-wc=$(skill ui | sed -n '/^\*\*A web-components page paints as it stays/,/^$/p' | tr '\n' ' ' | tr -s ' ')
-like "$wc" 'as it stands once its script has run' "ui: served web-components markup is written as upgraded"
-like "$wc" 'the display its script injects' "ui: the page's stylesheet gives each tag its display"
-like "$wc" 'ui-select-value' "ui: a select's value text is cleared before the parts are defined"
-like "$wc" 'title is written when it opens' "ui: an alert dialog's title is written as it opens"
-like "$wc" 'held back 2 seconds' "ui: checked with the script held back 2 seconds"
-# The server never sees the hash: u4's held-back check covered only plain
-# paths, and /orders#page-3 painted page 1 before page 3 (#3P6XM6FG).
-like "$wc" 'every state its address can name, a hash state included' "ui: the held-back check covers hash states"
-like "$wc" 'a script in the head marks such a load before the first paint' "ui: a hash state is marked before the first paint"

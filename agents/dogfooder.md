@@ -22,4 +22,4 @@ started.
 
 End with the report the dogfood skill describes: pass, or the failed steps
 with their finding ids, the minutes the walk took, and any taste notes for
-the design pair.
+Saiful.
