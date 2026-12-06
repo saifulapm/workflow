@@ -1626,13 +1626,6 @@ fn stored_plan(
             crate::search::truncate_bytes(line.trim(), 60)
         )));
     }
-    if let Some(screen) = crate::planscreens::unlinked_screen(&text) {
-        return Err(exit::usage(format!(
-            "the Screens: line names {screen}, and no link on the Artifacts: line \
-             does: link its artifact as [{screen}](https://claude.ai/artifact/<id>), take the screen out, \
-             or, where the owner ruled screens are judged running, write `Artifacts: none (#<ruling>)`"
-        )));
-    }
     land(&path, &text, seen, &format!("{slug}.md"))
 }
 
