@@ -76,6 +76,13 @@ pub fn cmd_check_add(heading: &str) -> i32 {
     exit::OK
 }
 
+/// How many Checks `project`'s checks-next holds: 0 with no stored plan,
+/// `Err` when mem cannot say.
+pub fn held(project: &str) -> Result<usize, String> {
+    let plan = memcli::stored_plan(project, SLUG)?;
+    Ok(plan.as_deref().map_or(0, |plan| behaviours(plan).len()))
+}
+
 /// The `Check: unenforced` line of the lesson under `## <heading>`, or None
 /// when the page has no such lesson or its Check is enforced already.
 fn unenforced_check<'a>(lessons: &'a str, heading: &str) -> Option<&'a str> {

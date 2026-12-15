@@ -78,6 +78,10 @@ project)
 	;;
 roadmap) cat "$dir/roadmap-$3.md" ;;
 handoff) [ -f "$dir/handoff-$3.md" ] && cat "$dir/handoff-$3.md" || exit 1 ;;
+plan)
+	[ -f "$dir/plan-$2-$4.md" ] || { echo "mem: no stored plan '$2'" >&2; exit 1; }
+	cat "$dir/plan-$2-$4.md"
+	;;
 finding) [ -f "$dir/findings-$5.json" ] && cat "$dir/findings-$5.json" || echo '{"items":[]}' ;;
 esac
 "#,
@@ -451,6 +455,65 @@ fn a_finished_roadmap_says_so_and_starts_nothing() {
     assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
     assert_eq!(said(&out), "alpha: the roadmap is done\n");
     assert!(world.new_calls().is_empty());
+}
+
+/// The standing checks-next line stays unticked; it starts only once its
+/// stored plan holds 5 Checks.
+const WAITING: &str =
+    "# roadmap: alpha\n\n- [x] skeleton One\n- [x] winners Two\n- [ ] checks-next Checks\n";
+
+fn checks(n: usize) -> String {
+    let mut plan = "# plan: checks-next\n\n## Behaviours\n".to_string();
+    for i in 1..=n {
+        plan.push_str(&format!(
+            "\n### {i}. 2026-12-1{i}: lesson {i}\nCheck: unenforced\n"
+        ));
+    }
+    plan
+}
+
+#[test]
+fn a_checks_next_under_five_is_a_finished_roadmap() {
+    let world = World::new("go-checks-waiting", "approved");
+    world.work.put("roadmap-alpha.md", WAITING);
+    world.work.put("plan-checks-next-alpha.md", &checks(1));
+
+    let out = world.go(&["alpha"]);
+
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    assert_eq!(
+        said(&out),
+        "alpha: the roadmap is done; checks-next holds 1 of 5\n"
+    );
+    assert!(world.new_calls().is_empty());
+}
+
+#[test]
+fn a_checks_next_with_no_plan_holds_none() {
+    let world = World::new("go-checks-none", "approved");
+    world.work.put("roadmap-alpha.md", WAITING);
+
+    let out = world.go(&["alpha"]);
+
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    assert_eq!(
+        said(&out),
+        "alpha: the roadmap is done; checks-next holds 0 of 5\n"
+    );
+    assert!(world.new_calls().is_empty());
+}
+
+#[test]
+fn a_full_checks_next_starts() {
+    let world = World::new("go-checks-full", "approved");
+    world.work.put("roadmap-alpha.md", WAITING);
+    world.work.put("plan-checks-next-alpha.md", &checks(5));
+
+    let out = world.go(&["alpha"]);
+
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    assert_eq!(said(&out), "alpha-checks-next\n");
+    assert_eq!(world.new_calls().len(), 1);
 }
 
 #[test]

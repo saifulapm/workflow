@@ -16,7 +16,7 @@ use serde::Deserialize;
 
 use crate::cloud;
 use crate::memcli::{self, Project, ProjectRow};
-use crate::{exit, machine, warn};
+use crate::{check, exit, machine, warn};
 
 pub const DEFAULT_MODEL: &str = "opus";
 pub const DEFAULT_EFFORT: &str = "high";
@@ -623,11 +623,34 @@ pub fn cmd_go(opts: &Options, dry_run: bool) -> i32 {
     let current = memcli::project_current();
     let me = std::env::var("AMX_ID").ok().filter(|id| !id.is_empty());
 
+    // An unticked checks-next waits for its fifth Check: until then the
+    // roadmap reads without it, so it neither starts nor holds back a line
+    // after it.
+    let mut waiting = None;
+    let roadmap = |project: &str| {
+        let text = memcli::roadmap(project)?;
+        if next_milestone(&text).as_deref() != Some(check::SLUG) {
+            return Some(text);
+        }
+        let held = check::held(project).ok()?;
+        if held >= check::FULL {
+            return Some(text);
+        }
+        waiting = Some(held);
+        let open = format!("- [ ] {} ", check::SLUG);
+        Some(
+            text.lines()
+                .filter(|line| !line.starts_with(&open) && line.trim_end() != open.trim_end())
+                .map(|line| format!("{line}\n"))
+                .collect(),
+        )
+    };
+
     match decide(
         opts,
         &projects,
         current,
-        memcli::roadmap,
+        roadmap,
         memcli::handoff,
         memcli::open_findings,
         amx_agents,
@@ -661,7 +684,14 @@ pub fn cmd_go(opts: &Options, dry_run: bool) -> i32 {
                     warn(format!("go: mem would not clear {project}'s cloud runner"));
                 }
             }
-            println!("{project}: the roadmap is done");
+            match waiting {
+                Some(held) => println!(
+                    "{project}: the roadmap is done; {} holds {held} of {}",
+                    check::SLUG,
+                    check::FULL
+                ),
+                None => println!("{project}: the roadmap is done"),
+            }
             exit::OK
         }
         Decision::Paused(project) => {
