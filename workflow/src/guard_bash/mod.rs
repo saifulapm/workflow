@@ -10,6 +10,7 @@ mod brief;
 pub(crate) mod by_path;
 mod cd;
 mod chain;
+mod checks;
 mod devserver;
 mod mem_text;
 mod pkill;

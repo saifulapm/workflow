@@ -1,16 +1,18 @@
-//! A commit or merge while the same checkout's test suite runs moves HEAD
-//! under the tests: the hub version test read a HEAD that changed under it,
-//! three times. Linux only: a machine without /proc refuses nothing.
+//! A commit, merge, rebase or branch checkout while a test, typecheck or
+//! lint runs from the same checkout moves HEAD under it: the hub version
+//! test read a HEAD that changed under it, three times. Linux only: a
+//! machine without /proc refuses nothing.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::Call;
 use super::cd::resolve;
+use super::checks::{is_check, processes};
 use crate::shell::{Op, Simple, argv, program_name};
 
-const REFUSAL: &str = "workflow guard refused this on purpose: a commit or merge while this checkout's suite runs moves HEAD under the tests.\n\
-Wait for the suite's exit line, then commit in a call of its own.";
+const REFUSAL: &str = "workflow guard refused this on purpose: a commit, merge, rebase or branch checkout while a test, typecheck or lint runs from this checkout moves HEAD under the tests.\n\
+Wait for its exit line, then run this in a call of its own.";
 
 const EDIT_REFUSAL: &str = "workflow guard refused this on purpose: an edit while this checkout's suite runs turns it red on a change it never meant to test.\n\
 Wait for the suite's exit line; write the next change in a scratch file meanwhile.";
@@ -52,8 +54,8 @@ pub fn refusal(call: &Call) -> Option<&'static str> {
             }
             Some("git") => {
                 if let Some((sub, at)) = git_call(here, argv)
-                    && matches!(sub, "commit" | "merge")
-                    && suite_running_in(&at)
+                    && moves_head(sub, argv)
+                    && (suite_running_in(&at) || check_running_in(&at))
                 {
                     return Some(REFUSAL);
                 }
@@ -189,6 +191,26 @@ pub(super) fn git_call<'a>(here: &Path, argv: &'a [String]) -> Option<(&'a str, 
         }
     }
     None
+}
+
+/// Whether git's `sub` moves HEAD: a commit, a merge, a rebase, or a
+/// checkout or switch with no `--`, which a checkout of files has.
+fn moves_head(sub: &str, argv: &[String]) -> bool {
+    match sub {
+        "commit" | "merge" | "rebase" => true,
+        "checkout" | "switch" => !argv.iter().any(|w| w == "--"),
+        _ => false,
+    }
+}
+
+/// Some process runs a test, typecheck or lint from the checkout of `dir`.
+fn check_running_in(dir: &Path) -> bool {
+    let Some(root) = checkout(dir) else {
+        return false;
+    };
+    processes(Path::new("/proc"))
+        .iter()
+        .any(|p| is_check(&p.argv) && checkout(&p.cwd).as_deref() == Some(&root))
 }
 
 /// The nearest ancestor of `dir` holding a `.git` entry: a directory in a

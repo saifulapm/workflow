@@ -1437,3 +1437,85 @@ fn a_commit_subject_of_72_characters_or_none_given_passes() {
         assert!(passes(&out), "{command:?}: {out:?}");
     }
 }
+
+/// A test, typecheck or lint run: a script at `program` under the scratch,
+/// run with `args` from `cwd`, so /proc shows `sh <program> <args>` the way
+/// node shows `node .../vitest.mjs run`. It dies with the test.
+struct Checker(std::process::Child);
+
+impl Checker {
+    fn run(w: &Scratch, program: &str, args: &[&str], cwd: &Path) -> Checker {
+        let script = w.script(program, "#!/bin/sh\nsleep 30\n");
+        let child = std::process::Command::new(script)
+            .args(args)
+            .current_dir(cwd)
+            .spawn()
+            .unwrap();
+        Checker(child)
+    }
+}
+
+impl Drop for Checker {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+const MOVES_HEAD: [&str; 4] = [
+    "git commit -m x",
+    "git merge other",
+    "git rebase main",
+    "git checkout other",
+];
+
+/// The checks of the lessons of 2026-12-02 and 12-03, each run from the
+/// checkout: a commit, a merge, a rebase or a branch checkout there moves
+/// HEAD under it.
+const CHECKS: [(&str, &[&str]); 5] = [
+    ("repo/node_modules/.bin/vitest", &["run"]),
+    ("bin/pnpm", &["run", "test"]),
+    ("bin/composer", &["test"]),
+    ("repo/node_modules/.bin/tsc", &["-b"]),
+    ("repo/node_modules/.bin/oxlint", &[]),
+];
+
+#[test]
+fn head_does_not_move_while_a_check_runs_from_the_checkout() {
+    for (program, args) in CHECKS {
+        let w = Scratch::new("guard-bash-check");
+        let repo = repo(&w);
+        let _check = Checker::run(&w, program, args, &repo);
+        for command in MOVES_HEAD.into_iter().chain(["git switch other"]) {
+            let out = guard(&repo, command);
+            assert!(refused(&out, HELD), "{program} {command:?}: {out:?}");
+        }
+        for command in ["git checkout -- a.txt", "git status", "git log -1"] {
+            let out = guard(&repo, command);
+            assert!(passes(&out), "{program} {command:?}: {out:?}");
+        }
+    }
+}
+
+#[test]
+fn head_moves_with_no_check_here_or_only_a_watcher() {
+    let w = Scratch::new("guard-bash-check-idle");
+    let repo = repo(&w);
+    let elsewhere = w.mkdir("elsewhere");
+    git(&elsewhere, &["init", "-q"]);
+    for command in MOVES_HEAD {
+        assert!(passes(&guard(&repo, command)), "{command:?}");
+    }
+    // A check from another checkout, and a watcher here, which never ends.
+    let _other = Checker::run(
+        &w,
+        "elsewhere/node_modules/.bin/vitest",
+        &["run"],
+        &elsewhere,
+    );
+    let _watch = Checker::run(&w, "repo/node_modules/.bin/vitest", &["--watch"], &repo);
+    for command in MOVES_HEAD {
+        let out = guard(&repo, command);
+        assert!(passes(&out), "{command:?}: {out:?}");
+    }
+}
