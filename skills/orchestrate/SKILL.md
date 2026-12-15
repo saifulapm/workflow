@@ -285,7 +285,9 @@ step that passed. Two failed walks of the same step go to Saiful.
 ## 7. Land and hand over
 
 1. Run the full suite on the trunk and show it green.
-2. `mem roadmap --tick <slug>`, then `mem plan --clear`.
+2. `mem roadmap --tick <slug>`, then `mem plan --clear`. Landing
+   `checks-next` itself, first shrink each lesson it built to `Check:
+   enforced by <path>`, then after the tick run `workflow check refill`.
 3. Keep the lessons. Write down the numbers: wall clock, tasks, solo versus
    delegated, failed attempts, review and dogfood findings, and time spent
    waiting. Then record at most three lessons. A lesson is something a future
@@ -305,7 +307,10 @@ step that passed. Two failed walks of the same step go to Saiful.
    `lessons-older` for its mistake. One already there happened again, so
    its rule did not hold: make it a `Check:` instead of writing it twice.
    Delete a lesson whose mistake can no longer happen, and keep
-   the page under 8 KB.
+   the page under 8 KB. For each workflow lesson you write as `Check:
+   unenforced`, run `workflow check add "<its heading>"`. When it prints
+   `checks-next holds 5`, write your handoff (step 4), then run the
+   `run:` line it printed in place of step 5.
 4. `mem handoff --set "Next: <next milestone>. <slug> landed at <sha>. <the
    numbers>."`
 5. `workflow go <project>`. It starts the next milestone's orchestrator in
