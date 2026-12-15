@@ -162,6 +162,28 @@ mockup image: <link>: <why>"` and go on: it fails no step and files no
 finding. Your report lists each image and says nothing about which side
 is better. Saiful judges.
 
+### The polish pass
+
+This runs only when the brief gives the plan's line `Polish: yes`, and
+only after every step of the Show path passed. Each finding's text starts
+`polish:`.
+
+1. Each screen of the Show path at 390 px and at 1440 px wide.
+2. Each flow of the Show path with the keyboard only: Tab, Shift+Tab,
+   Enter, Space, Escape and the arrows.
+3. Each screen loaded on a connection throttled to 3G with the cache off,
+   with every layout shift recorded. Set the throttle once, then `goto`
+   each screen and read its shifts:
+
+       playwright-cli -s=<name> run-code "async page => { const c = await page.context().newCDPSession(page); await c.send('Network.enable'); await c.send('Network.setCacheDisabled', {cacheDisabled: true}); await c.send('Network.emulateNetworkConditions', {offline: false, latency: 400, downloadThroughput: 51200, uploadThroughput: 51200}); }"
+       playwright-cli -s=<name> eval "() => new Promise(r => { const s = []; new PerformanceObserver(l => s.push(...l.getEntries().map(e => e.value))).observe({type: 'layout-shift', buffered: true}); setTimeout(() => r(s), 3000); })"
+
+4. Each finding filed with a before image, a region screenshot of what is
+   wrong: `mem finding add --milestone <slug> --step polish "polish: <what
+   is wrong, and where>" --evidence before-<n>.png`.
+
+Your report lists the polish findings' ids in the order you filed them.
+
 ## 4. File each defect
 
 One finding per defect, filed before cleanup (mem copies the file in):

@@ -256,7 +256,7 @@ roadmap line's `Show:` and the plan's behaviours, as numbered steps
 a user takes), the project's launch command, and the `verify` wiki page when
 the project has one, and the writes the plan lets one party cause (a form,
 a webhook, a message), for its forged-write check. Add the plan's `Artifacts:`
-links. It walks the real product
+links and its `Polish:` line. It walks the real product
 on an isolated surface and files each defect with `mem finding add`. A UI-free milestone, such as a
 library or an internal refactor, has its walk replaced by running its
 examples or CLI once yourself. A walk you run ends as the dogfooder's

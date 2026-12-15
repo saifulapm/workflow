@@ -27,4 +27,20 @@ like "$(section skills/orchestrate/SKILL.md '^Spawn one `dogfooder`' '^Brief the
 like "$(section skills/orchestrate/SKILL.md '^The plan names no files' '^Then read the tree')" "build from the plan's words" \
 	"orchestrate: the build still follows the plan's words"
 
+# Behaviour 2: the polish pass, only on `Polish: yes` and after the Show path.
+polish=$(section skills/dogfood/SKILL.md '^### The polish pass' '^## 4\.')
+like "$polish" '^### The polish pass This runs only when the brief gives the plan.s line `Polish: yes`, and only after every step of the Show path passed\.' \
+	"dogfood: the polish pass starts by saying it needs Polish: yes and a passed Show path"
+like "$polish" '1\. Each screen of the Show path at 390 px and at 1440 px wide\.' "dogfood: polish step 1 is the two widths"
+like "$polish" '2\. Each flow of the Show path with the keyboard only' "dogfood: polish step 2 is the keyboard"
+like "$polish" '3\. Each screen loaded on a connection throttled to 3G with the cache off, with every layout shift recorded' \
+	"dogfood: polish step 3 is 3G with every layout shift"
+like "$polish" "Network.emulateNetworkConditions.*Network.setCacheDisabled|Network.setCacheDisabled.*Network.emulateNetworkConditions" \
+	"dogfood: the throttle names the calls that slow the page and drop the cache"
+like "$polish" "observe[(][{]type: 'layout-shift', buffered: true[}][)]" "dogfood: the layout shifts are read with a buffered observer"
+like "$polish" '4\. Each finding filed with a before image.*mem finding add --milestone <slug> --step polish "polish: <what is wrong, and where>" --evidence before-<n>\.png' \
+	"dogfood: polish step 4 files each finding with its before image"
+like "$(section skills/orchestrate/SKILL.md '^Spawn one `dogfooder`' '^Brief the walker')" "its .Polish:. line" \
+	"orchestrate: the walker's brief carries the plan's Polish line"
+
 t_done
