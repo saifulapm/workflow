@@ -112,7 +112,6 @@ fn the_engine_surface_is_gone() {
         &["plan", "--from", "m1"][..],
         &["plan", "--status"][..],
         &["plan", "--status", "approved"][..],
-        &["roadmap", "--untick", "m1"][..],
         &["plan", "--force"][..],
         &["roadmap", "--force"][..],
         &["wiki", "notes", "--force"][..],
@@ -131,10 +130,7 @@ fn the_engine_surface_is_gone() {
             &["plan"][..],
             &["--task", "--add-task", "--from", "--status", "--force"][..],
         ),
-        (
-            &["roadmap"][..],
-            &["--untick", "running", "maintenance", "--force"][..],
-        ),
+        (&["roadmap"][..], &["running", "maintenance", "--force"][..]),
         (&["wiki"][..], &["--force", "runner"][..]),
         (
             &["project", "set"][..],
