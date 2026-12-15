@@ -12,6 +12,7 @@
 //! Process state lives in mem, never in the repo. Everything here is driven by
 //! git and mem, so it works the same under any agent runtime.
 
+pub mod check;
 pub mod cli;
 pub mod cloud;
 pub mod device;
@@ -33,6 +34,7 @@ pub mod memcli;
 pub mod paths;
 pub mod pause;
 pub mod project_new;
+pub mod release;
 pub mod route;
 #[cfg(test)]
 mod scratch;
@@ -45,7 +47,7 @@ pub mod worktree;
 
 use clap::Parser;
 
-use cli::{Cli, Command};
+use cli::{CheckAction, Cli, Command};
 
 /// Everything the commands say to a human goes to stderr, prefixed, so stdout
 /// stays the answer.
@@ -172,5 +174,9 @@ pub fn run(cli: Cli) -> i32 {
         Command::Device { args } => device::cmd_device(&args),
         Command::Shopify { verb, name } => shopify::cmd_shopify(&verb, &name),
         Command::Switch { store } => switch::cmd_switch(&store),
+        Command::Check {
+            action: CheckAction::Add { heading },
+        } => check::cmd_check_add(&heading),
+        Command::Release { milestone, dry_run } => release::cmd_release(&milestone, dry_run),
     }
 }

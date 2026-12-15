@@ -393,6 +393,21 @@ hub-local.")]
         #[arg(long, value_name = "URL")]
         store: String,
     },
+    /// The standing milestone checks-next, which builds workflow's Checks.
+    Check {
+        #[command(subcommand)]
+        action: CheckAction,
+    },
+    /// Release a landed checks milestone: push workflow main, pin it in the
+    /// dotfiles and tell Saiful.
+    Release {
+        /// The checks milestone: c1-, c2-, c3- or checks-next.
+        #[arg(long, value_name = "SLUG")]
+        milestone: String,
+        /// Print the push, the pin and the Slack line, and change nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// A check a Claude Code PreToolUse hook runs before a tool call.
     Guard {
         /// pnpm: refuse pnpm in a linked worktree over a linked node_modules.
@@ -431,6 +446,15 @@ that is not merged stays. Each says what it kept on stderr.")]
         /// Whatever git handed the stub.
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum CheckAction {
+    /// Append a workflow lesson's Check to checks-next, given its heading.
+    Add {
+        /// The lesson's heading on workflow's lessons page, without `## `.
+        heading: String,
     },
 }
 
@@ -477,6 +501,13 @@ usage: workflow <command> [options]
       send questions to the phone or to this machine; no argument shows
       where they go now
       0 done · 1 the local hub refused or did not answer
+  check add <heading>
+      append a workflow lesson's Check to the standing milestone checks-next
+      0 added or already in · 1 mem failed · 2 no such Check, or full
+  release --milestone <slug> [--dry-run]
+      push workflow main, pin it in the dotfiles and tell Saiful, for a
+      checks milestone; --dry-run prints the steps and changes nothing
+      0 released · 1 a step failed · 2 refused
   wait-answer <id>...
       in a thread, wait on questions to Saiful at most 5 minutes a call,
       until 30 minutes from the ask
