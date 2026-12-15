@@ -821,12 +821,25 @@ fn a_commit_passes_when_no_suite_runs() {
 
 /// A second Claude session: a copy of sleep named `claude`, its cwd in
 /// `cwd`. It dies with the test, panic or not.
+/// A program copied under another name. A child process writes it: a
+/// sibling test's child forked while this process held the copy open for
+/// writing keeps that handle until its exec, and running the copy then
+/// fails with "Text file busy" (see scratch.rs `script`).
+fn copy_program(from: &str, to: &Path) {
+    let copied = std::process::Command::new("cp")
+        .arg(from)
+        .arg(to)
+        .status()
+        .unwrap();
+    assert!(copied.success(), "could not copy {from}");
+}
+
 struct FakeClaude(std::process::Child);
 
 impl FakeClaude {
     fn run(w: &Scratch, cwd: &Path) -> FakeClaude {
         let bin = w.mkdir("bin").join("claude");
-        std::fs::copy("/bin/sleep", &bin).unwrap();
+        copy_program("/bin/sleep", &bin);
         let child = std::process::Command::new(&bin)
             .arg("30")
             .current_dir(cwd)
@@ -864,6 +877,33 @@ fn a_bare_commit_in_a_checkout_another_session_uses_is_refused() {
         assert!(passes(&out), "{out:?}");
     }
     let out = guard(&repo, r#"git commit -m "x""#);
+    assert!(passes(&out), "{out:?}");
+}
+
+/// The hook runs under the session's own claude, whose folder is the
+/// checkout: that one is no second session, or every commit is refused.
+#[test]
+fn the_sessions_own_claude_does_not_hold_back_its_bare_commit() {
+    let w = Scratch::new("guard-bash-bare-commit-own");
+    let repo = repo(&w);
+    let own = w.mkdir("own").join("claude");
+    copy_program("/bin/sh", &own);
+    let input = json!({
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": { "command": r#"git commit -m "x""# },
+        "cwd": repo,
+    });
+    w.put("input.json", &input.to_string());
+    let out = std::process::Command::new(&own)
+        .args(["-c", r#""$1" guard bash <"$2""#, "claude"])
+        .arg(env!("CARGO_BIN_EXE_workflow"))
+        .arg(w.at("input.json"))
+        .current_dir(&repo)
+        .env("WORKFLOW_MEM", "/nonexistent/mem")
+        .env("HOME", &repo)
+        .output()
+        .unwrap();
     assert!(passes(&out), "{out:?}");
 }
 
