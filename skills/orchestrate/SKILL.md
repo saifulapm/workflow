@@ -18,10 +18,7 @@ to decide, and keep going. The tests are the check.
     mem plan <slug>                       # the plan for this milestone
     mem plan                              # your checklist, when resuming
 
-The plan is markdown written for you: the goal, the Show path, the
-decisions already made, one section per behaviour with its acceptance and
-what it waits on, then what is shared and what is out of scope. It names no
-files, so find the code yourself. Read the spec sections it cites (`mem wiki
+The plan names no files, so find the code yourself. Read the spec sections it cites (`mem wiki
 <slug>#<section>`). An `Artifacts` link is a picture Saiful made for this
 work; build from the plan's words.
 
@@ -40,9 +37,8 @@ A red trunk is yours to fix first, with a failing test that names the cause.
 Read the project's flake lines, `mem log --limit 1000 | grep -F 'flake: '`:
 a test file with lines in two milestones and no fix since is your first
 task: fix its cause, or delete it with the reason written.
-Read code the way the tdd skill does: an outline or a search first, then
-only the region. For a wide read, such as every use of a name or what a
-module does, send a `scout` subagent and read the lines it cites.
+Read code as the tdd skill does, and send a `scout` subagent for a wide
+read.
 
 When the handoff or a ticked checklist says this milestone is half done,
 continue from the first open task. Never redo landed work. A `parked:
@@ -203,8 +199,7 @@ Done when every task is ticked and landed on the trunk.
   <slug> --step flake`.
 - **Never in a hook.** The git hooks run only the hygiene check.
 
-A suite slower than about two minutes is a lesson to record, and splitting
-or parallelising it is a task worth adding.
+A suite over about two minutes is a lesson, and splitting it a task.
 
 ## 4. Decide, don't stall
 
