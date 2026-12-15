@@ -1478,6 +1478,8 @@ pub struct RoadmapArgs<'a> {
     pub stdin: bool,
     pub clear: bool,
     pub tick: Option<&'a str>,
+    /// Open a ticked milestone again.
+    pub untick: Option<&'a str>,
     /// `--status` alone prints it; with a value, sets it.
     pub status: Option<Option<&'a str>>,
 }
@@ -1487,10 +1489,40 @@ pub fn roadmap(app: &App, args: RoadmapArgs<'_>) -> Result<i32> {
     if let Some(status) = args.status {
         return roadmap_status(app, status);
     }
+    if let Some(slug) = args.untick {
+        return untick_milestone(app, slug);
+    }
     match args.tick {
         Some(slug) => tick_singleton(app, ROADMAP, slug),
         None => singleton(app, ROADMAP, args.set_file, args.stdin, args.clear),
     }
+}
+
+/// `mem roadmap --untick <slug>`: the milestone's box open again, the rest of
+/// the roadmap and its status as they were.
+fn untick_milestone(app: &App, slug: &str) -> Result<i32> {
+    let identity = app.identity(Mode::Read)?;
+    let Some(id) = identity.id() else {
+        return Err(exit::not_found(
+            "no roadmap here — this is not a mem project",
+        ));
+    };
+    let path = app.store.roadmap_path(id);
+    let outcome = crate::write::mark_task(&path, slug, "milestone", false)?;
+    let flipped = outcome == crate::write::Ticked::Flipped;
+    if app.json {
+        println!(
+            "{}",
+            serde_json::to_string(&json!({
+                "id": slug,
+                "unticked": flipped,
+                "path": path.to_string_lossy(),
+            }))?
+        );
+    } else if !app.quiet {
+        println!("- [ ] {slug}{}", if flipped { "" } else { " (already)" });
+    }
+    Ok(exit::OK)
 }
 
 /// What `mem roadmap --status` sets. A store synced from an older mem can

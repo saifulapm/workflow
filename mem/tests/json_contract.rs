@@ -455,6 +455,16 @@ fn projects_carry_the_summary_a_project_page_reads() {
     assert_eq!(p["milestone"], "m2-billing");
     assert_eq!(p["milestones_done"], 1);
 
+    // The standing checks-next is unticked again once it lands, and the
+    // roadmap keeps its status.
+    set(&["roadmap", "--untick", "m1-auth"]);
+    let p = row(&w);
+    assert_eq!(p["milestone"], "m1-auth");
+    assert_eq!(p["milestones_done"], 0);
+    assert_eq!(p["roadmap_status"], "draft");
+    set(&["roadmap", "--untick", "m1-auth"]);
+    set(&["roadmap", "--tick", "m1-auth"]);
+
     // A pause is "<rfc3339 UTC> by <who>", stamped by mem, and unset clears it.
     let quiet = |args: &[&str]| {
         let out = mem_env(&w, &repo, args, &[("MEM_SYNC_CMD", "true")]);

@@ -300,8 +300,12 @@ pub enum Command {
         /// Check off one milestone by its slug, in place.
         #[arg(long, value_name = "SLUG", conflicts_with_all = ["set_file", "stdin", "clear"])]
         tick: Option<String>,
+        /// Open one ticked milestone again, in place: the standing
+        /// checks-next once it lands. A whole-roadmap write keeps every tick.
+        #[arg(long, value_name = "SLUG", conflicts_with_all = ["set_file", "stdin", "clear", "tick"])]
+        untick: Option<String>,
         /// Print the roadmap's status, or set it: draft or approved.
-        #[arg(long, value_name = "STATUS", num_args = 0..=1, conflicts_with_all = ["set_file", "stdin", "clear", "tick"])]
+        #[arg(long, value_name = "STATUS", num_args = 0..=1, conflicts_with_all = ["set_file", "stdin", "clear", "tick", "untick"])]
         status: Option<Option<String>>,
     },
 }

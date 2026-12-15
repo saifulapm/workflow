@@ -193,6 +193,12 @@ pub enum Tick {
 /// `[after: …]` tail and any line ending, because a tick may only change the
 /// box.
 pub fn tick_line(line: &str, id: &str) -> Tick {
+    mark_line(line, id, true)
+}
+
+/// [`tick_line`], or with `check` false its undoing: the box of the line
+/// carrying `id` set to checked or open.
+fn mark_line(line: &str, id: &str, check: bool) -> Tick {
     let indent_len = line.len() - line.trim_start().len();
     let (indent, rest) = line.split_at(indent_len);
     let Some(rest) = rest.strip_prefix("- ").or_else(|| rest.strip_prefix("* ")) else {
@@ -214,10 +220,11 @@ pub fn tick_line(line: &str, id: &str) -> Tick {
     if tail.split_whitespace().next() != Some(id) {
         return Tick::NoMatch;
     }
-    if checked {
+    if checked == check {
         return Tick::Already;
     }
-    Tick::Flipped(format!("{indent}{bullet}[x] {tail}"))
+    let mark = if check { "x" } else { " " };
+    Tick::Flipped(format!("{indent}{bullet}[{mark}] {tail}"))
 }
 
 /// The id of a checked task line, `- [x] <id> …`, and nothing for any other
@@ -278,6 +285,12 @@ pub enum Ticked {
 /// retried rather than surfaced: exit 5 is not a thing a caller can act on
 /// here.
 pub fn tick_task(path: &Path, id: &str, noun: &str) -> Result<Ticked> {
+    mark_task(path, id, noun, true)
+}
+
+/// [`tick_task`], or with `check` false its undoing: one line's box opened
+/// again, for the standing milestone that runs more than once.
+pub fn mark_task(path: &Path, id: &str, noun: &str, check: bool) -> Result<Ticked> {
     let document = path.file_stem().and_then(|s| s.to_str()).unwrap_or("plan");
     for _ in 0..3 {
         let seen = read_mtime(path);
@@ -287,7 +300,7 @@ pub fn tick_task(path: &Path, id: &str, noun: &str) -> Result<Ticked> {
         let mut flipped = false;
         let mut found = false;
         for line in &mut lines {
-            match tick_line(line, id) {
+            match mark_line(line, id, check) {
                 Tick::Flipped(new) => {
                     *line = new;
                     found = true;

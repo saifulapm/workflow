@@ -326,6 +326,7 @@ of <project>.\" in the project's Claude Project; `mem project unset cloud` clear
             stdin,
             clear,
             tick,
+            untick,
             status,
         } => verbs::roadmap(
             &app,
@@ -334,6 +335,7 @@ of <project>.\" in the project's Claude Project; `mem project unset cloud` clear
                 stdin: *stdin,
                 clear: *clear,
                 tick: tick.as_deref(),
+                untick: untick.as_deref(),
                 status: status.as_ref().map(Option::as_deref),
             },
         ),
