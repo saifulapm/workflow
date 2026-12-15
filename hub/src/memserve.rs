@@ -43,9 +43,9 @@ const VERBS: &[&str] = &[
 /// the hub's cached reads.
 const READS: &[&str] = &["context", "search", "show", "projects", "questions"];
 
-/// The roadmap flags that replace, clear or approve it. A remote roadmap is
+/// The roadmap flags that replace, clear, approve or reopen it. A remote roadmap is
 /// read or ticked, nothing more.
-const ROADMAP_WRITES: &[&str] = &["--set", "--stdin", "--clear", "--status"];
+const ROADMAP_WRITES: &[&str] = &["--set", "--stdin", "--clear", "--status", "--untick"];
 
 /// Runs the argv in `body` through mem and replies `{code, stdout, stderr}`.
 pub fn cli(mem: &MemCli, body: &[u8]) -> Response {
@@ -318,6 +318,7 @@ mod tests {
             &["project", "set", "paused", "x"],
             &["roadmap", "--set-file", "/etc/passwd"],
             &["roadmap", "--status", "approved"],
+            &["roadmap", "--untick", "m1"],
             &["plan", "--set-file", "/root/.ssh/id_ed25519"],
             &["evidence", "add", "t1", "/etc/hosts"],
             &["ask", "q", "--attach", "/home/x/.config/hub/local.env"],
