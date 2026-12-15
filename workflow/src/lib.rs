@@ -40,6 +40,7 @@ pub mod route;
 mod scratch;
 pub mod shell;
 pub mod shopify;
+pub mod suite_hook;
 pub mod switch;
 pub mod wait;
 pub mod walked;

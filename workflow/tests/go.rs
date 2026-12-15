@@ -270,6 +270,38 @@ fn a_dry_run_prints_the_command_line_and_starts_nothing() {
 }
 
 #[test]
+fn a_dry_run_in_a_suite_hook_repo_tells_the_orchestrator_the_commit_practice() {
+    let world = World::new("go-dry-suite", "approved");
+    world
+        .work
+        .put("alpha-checkout/scripts/pre-commit", "pnpm run test\n");
+
+    let out = world.go(&["alpha", "--dry-run"]);
+
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    let goal = said(&out);
+    assert!(
+        goal.contains(
+            "commit with --no-verify after workflow hygiene --staged and the touched tests"
+        ),
+        "{goal}"
+    );
+    assert!(goal.contains("one full gate a wave"), "{goal}");
+}
+
+#[test]
+fn a_dry_run_in_a_repo_without_a_suite_hook_leaves_the_goal_alone() {
+    let world = World::new("go-dry-nosuite", "approved");
+
+    let out = world.go(&["alpha", "--dry-run"]);
+
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    let goal = said(&out);
+    assert!(!goal.contains("--no-verify"), "{goal}");
+    assert!(!goal.contains("one full gate a wave"), "{goal}");
+}
+
+#[test]
 fn a_dry_run_still_refuses_what_a_real_run_would() {
     let world = World::new("go-dry-refuse", "draft");
     let out = world.go(&["alpha", "--dry-run"]);

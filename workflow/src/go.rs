@@ -16,6 +16,7 @@ use serde::Deserialize;
 
 use crate::cloud;
 use crate::memcli::{self, Project, ProjectRow};
+use crate::suite_hook::runs_suite;
 use crate::{check, exit, machine, warn};
 
 pub const DEFAULT_MODEL: &str = "opus";
@@ -148,7 +149,13 @@ fn last_ticked(roadmap: &str) -> Option<String> {
 
 /// The goal the orchestrator is started on.
 pub fn task(project: &str, slug: &str) -> String {
-    format!(
+    task_in(project, slug, false)
+}
+
+/// The goal, with the commit practice added when the repo's pre-commit hook
+/// runs the whole suite, so a commit there skips it and the wave runs it once.
+pub fn task_in(project: &str, slug: &str, suite_hook: bool) -> String {
+    let goal = format!(
         "/goal Milestone {slug} of {project} is landed. Follow the orchestrate skill. \
 Done means this conversation shows: every task in `mem plan` ticked; \
 the project's test command passing on the trunk (the branch this checkout is on) after the last merge; \
@@ -159,7 +166,19 @@ If the milestone cannot continue without Saiful, done instead means a `mem ask` 
 the handoff naming it, and the work parked. Stop after 6 hours of active time: \
 the time between a `parked:` line and the next resume does not count. At that stop, \
 write a handoff starting `parked: 6-hour stop, <where you stopped>` and end the session with `amx stop --force $AMX_ID`."
-    )
+    );
+    if suite_hook {
+        format!(
+            "{goal} This repo's hook runs the whole suite: \
+commit with --no-verify after workflow hygiene --staged and the touched tests, \
+with the message checked by `workflow lint-msg --string`; \
+run one full gate a wave, the verify in the background on the trunk; \
+on a red gate rerun each failed file alone, \
+and the wave is green when the verify exits 0 or every failed file passes alone."
+        )
+    } else {
+        goal
+    }
 }
 
 /// A name amx accepts: lowercase letters, digits and `-`, starting and ending
@@ -525,7 +544,7 @@ one orchestrator per folder, so give {project} a worktree of its own (mem projec
         slug: slug.clone(),
         model: opts.model.to_string(),
         effort: opts.effort.to_string(),
-        task: task(&project, &slug),
+        task: task_in(&project, &slug, runs_suite(Path::new(&dir))),
         worktree: projects
             .iter()
             .find(|row| row.name == project)
