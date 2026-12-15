@@ -63,10 +63,82 @@ pub fn cmd_check_add(heading: &str) -> i32 {
         return exit::USAGE;
     }
     let n = held.len() + 1;
-    let mut text = plan.trim_end().to_string();
-    text.push_str(&format!("\n\n### {n}. {heading}\n{check}\nAfter: none\n"));
-    if let Err(e) = memcli::set_stored_plan(PROJECT, SLUG, &text) {
-        warn(format!("check add: mem refused the plan {SLUG}: {e}"));
+    let mut text = plan.clone();
+    append(&mut text, n, heading, check);
+    store(&text, n, "check add")
+}
+
+/// `workflow check refill`: a landed checks-next opens again, its plan the
+/// oldest unenforced Checks left on the lessons page, at most 5. Its
+/// orchestrator runs it after the tick, once the Checks it built read
+/// `Check: enforced by`.
+pub fn cmd_check_refill() -> i32 {
+    let _lock = match lock() {
+        Ok(file) => file,
+        Err(e) => {
+            warn(format!(
+                "check refill: cannot take the checks-next lock: {e}"
+            ));
+            return exit::FAILED;
+        }
+    };
+    let Some(roadmap) = memcli::roadmap(PROJECT) else {
+        warn("check refill: mem cannot read workflow's roadmap");
+        return exit::FAILED;
+    };
+    let line = roadmap.lines().find_map(|line| {
+        let (done, rest) = match line.strip_prefix("- [ ] ") {
+            Some(rest) => (false, rest),
+            None => (true, line.strip_prefix("- [x] ")?),
+        };
+        (rest.split_whitespace().next() == Some(SLUG)).then_some(done)
+    });
+    match line {
+        None => {
+            warn(format!(
+                "check refill: no {SLUG} line on workflow's roadmap"
+            ));
+            return exit::USAGE;
+        }
+        Some(false) => {
+            warn(format!(
+                "check refill: {SLUG} has not landed; tick it first, then refill"
+            ));
+            return exit::USAGE;
+        }
+        Some(true) => {}
+    }
+    let Some(lessons) = memcli::wiki(PROJECT, "lessons") else {
+        warn("check refill: mem cannot read workflow's lessons page");
+        return exit::FAILED;
+    };
+    // The page runs newest first, so the oldest are at its end.
+    let checks = unenforced(&lessons);
+    let mut text = HEAD.to_string();
+    let oldest = checks.iter().rev().take(FULL);
+    let n = oldest.len();
+    for (i, (heading, check)) in oldest.enumerate() {
+        append(&mut text, i + 1, heading, check);
+    }
+    if !memcli::untick_milestone(PROJECT, SLUG) {
+        warn(format!("check refill: mem would not open {SLUG} again"));
+        return exit::FAILED;
+    }
+    store(&text, n, "check refill")
+}
+
+/// `plan` with the behaviour `n`, a lesson's Check, after its last line.
+fn append(plan: &mut String, n: usize, heading: &str, check: &str) {
+    let kept = plan.trim_end().len();
+    plan.truncate(kept);
+    plan.push_str(&format!("\n\n### {n}. {heading}\n{check}\nAfter: none\n"));
+}
+
+/// Store checks-next's plan, holding `n` Checks, and say so; at 5 name the
+/// line that starts it.
+fn store(text: &str, n: usize, verb: &str) -> i32 {
+    if let Err(e) = memcli::set_stored_plan(PROJECT, SLUG, text) {
+        warn(format!("{verb}: mem refused the plan {SLUG}: {e}"));
         return exit::FAILED;
     }
     println!("{SLUG} holds {n}");
@@ -86,11 +158,27 @@ pub fn held(project: &str) -> Result<usize, String> {
 /// The `Check: unenforced` line of the lesson under `## <heading>`, or None
 /// when the page has no such lesson or its Check is enforced already.
 fn unenforced_check<'a>(lessons: &'a str, heading: &str) -> Option<&'a str> {
-    let mut lines = lessons.lines();
-    lines.find(|line| line.strip_prefix("## ").map(str::trim) == Some(heading))?;
-    lines
-        .take_while(|line| !line.starts_with("## "))
-        .find(|line| line.starts_with("Check: unenforced"))
+    unenforced(lessons)
+        .into_iter()
+        .find(|(h, _)| *h == heading)
+        .map(|(_, check)| check)
+}
+
+/// Each lesson whose Check is unenforced, as its heading and that Check
+/// line, in the page's order.
+fn unenforced(lessons: &str) -> Vec<(&str, &str)> {
+    let mut found = Vec::new();
+    let mut heading = None;
+    for line in lessons.lines() {
+        if let Some(rest) = line.strip_prefix("## ") {
+            heading = Some(rest.trim());
+        } else if line.starts_with("Check: unenforced")
+            && let Some(h) = heading.take()
+        {
+            found.push((h, line));
+        }
+    }
+    found
 }
 
 /// The headings a plan's behaviours carry, each `### <n>. <heading>`.

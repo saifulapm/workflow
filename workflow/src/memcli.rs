@@ -284,6 +284,12 @@ pub fn roadmap(project: &str) -> Option<String> {
     ok.then_some(out)
 }
 
+/// Open a ticked milestone of `project`'s roadmap again; false when mem
+/// cannot or will not.
+pub fn untick_milestone(project: &str, slug: &str) -> bool {
+    silent(&["roadmap", "--project", project, "--untick", slug])
+}
+
 /// A project's wiki page, verbatim. `None` when there is none or mem cannot
 /// say.
 pub fn wiki(project: &str, slug: &str) -> Option<String> {

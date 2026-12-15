@@ -73,6 +73,10 @@ case "$*" in
   "plan checks-next --project workflow")
     [ -e "$dir/plan.md" ] || { echo "mem: no stored plan 'checks-next'" >&2; exit 1; }
     cat "$dir/plan.md" ;;
+  "roadmap --project workflow")
+    [ -f "$dir/roadmap.md" ] && cat "$dir/roadmap.md" ;;
+  "roadmap --project workflow --untick checks-next")
+    sed -i 's/^- \[x\] checks-next /- [ ] checks-next /' "$dir/roadmap.md" ;;
   "plan checks-next --project workflow --stdin")
     cat >"$dir/incoming"; sleep 0.3; mv "$dir/incoming" "$dir/plan.md" ;;
   *) echo "fake mem: unexpected $*" >&2; exit 9 ;;
@@ -83,8 +87,12 @@ esac
 }
 
 fn command(w: &Scratch, heading: &str) -> Command {
+    workflow(w, &["check", "add", heading])
+}
+
+fn workflow(w: &Scratch, args: &[&str]) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_workflow"));
-    cmd.args(["check", "add", heading])
+    cmd.args(args)
         .env("WORKFLOW_MEM", w.at("mem"))
         .env("HOME", w.path())
         .env_remove("XDG_STATE_HOME");
@@ -219,4 +227,78 @@ fn a_mem_that_fails_to_read_the_plan_writes_nothing() {
     let out = add(&w, PLAN_VALUES);
     assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
     assert!(w.at("plan.md").is_dir());
+}
+
+fn refill(w: &Scratch) -> Output {
+    let _forking = FORKS.read().unwrap_or_else(|e| e.into_inner());
+    workflow(w, &["check", "refill"]).output().unwrap()
+}
+
+const LANDED: &str = "# roadmap: retro\n\n- [x] c3-walks Walks\n- [x] checks-next Checks\n";
+
+#[test]
+fn a_landed_checks_next_opens_again_with_the_oldest_five_checks() {
+    let w = world("check-refill");
+    w.put("roadmap.md", LANDED);
+    w.put(
+        "plan.md",
+        "# plan: checks-next\n\n### 1. built already\nCheck: x\n",
+    );
+    let out = refill(&w);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        stdout(&out),
+        "checks-next holds 5\nrun: workflow go workflow --milestone checks-next\n"
+    );
+    let roadmap = std::fs::read_to_string(w.at("roadmap.md")).unwrap();
+    assert!(roadmap.contains("- [ ] checks-next Checks"), "{roadmap}");
+    let oldest: Vec<String> = HEADINGS[1..]
+        .iter()
+        .rev()
+        .enumerate()
+        .map(|(n, h)| format!("### {}. {h}", n + 1))
+        .collect();
+    assert_eq!(behaviours(&w), oldest);
+}
+
+#[test]
+fn a_refill_with_two_checks_left_holds_two() {
+    let w = world("check-refill-two");
+    w.put("roadmap.md", LANDED);
+    let two: String = LESSONS
+        .split("\n## ")
+        .filter(|lesson| !lesson.contains("Check: unenforced") || lesson.starts_with("2026-12-13"))
+        .collect::<Vec<_>>()
+        .join("\n## ");
+    w.put("lessons.md", &two);
+    let out = refill(&w);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "checks-next holds 2\n");
+    assert_eq!(behaviours(&w).len(), 2);
+}
+
+#[test]
+fn a_checks_next_that_has_not_landed_is_not_refilled() {
+    let w = world("check-refill-open");
+    w.put(
+        "roadmap.md",
+        "# roadmap: retro\n\n- [ ] checks-next Checks\n",
+    );
+    let out = refill(&w);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        stderr(&out).contains("checks-next has not landed"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(!w.at("plan.md").exists());
+
+    w.put("roadmap.md", "# roadmap: retro\n\n- [x] c3-walks Walks\n");
+    let out = refill(&w);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        stderr(&out).contains("no checks-next line on workflow's roadmap"),
+        "{}",
+        stderr(&out)
+    );
 }

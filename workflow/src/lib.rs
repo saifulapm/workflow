@@ -177,6 +177,9 @@ pub fn run(cli: Cli) -> i32 {
         Command::Check {
             action: CheckAction::Add { heading },
         } => check::cmd_check_add(&heading),
+        Command::Check {
+            action: CheckAction::Refill,
+        } => check::cmd_check_refill(),
         Command::Release { milestone, dry_run } => release::cmd_release(&milestone, dry_run),
     }
 }

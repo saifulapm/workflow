@@ -456,6 +456,9 @@ pub enum CheckAction {
         /// The lesson's heading on workflow's lessons page, without `## `.
         heading: String,
     },
+    /// Open a landed checks-next again, its plan the oldest unenforced
+    /// Checks of the lessons page, at most 5.
+    Refill,
 }
 
 pub const USAGE: &str = "\
@@ -503,7 +506,8 @@ usage: workflow <command> [options]
       0 done · 1 the local hub refused or did not answer
   check add <heading>
       append a workflow lesson's Check to the standing milestone checks-next
-      0 added or already in · 1 mem failed · 2 no such Check, or full
+      0 added or already in · 1 mem failed · 2 no such Check, or full;
+      check refill opens a landed checks-next again with the oldest five
   release --milestone <slug> [--dry-run]
       push workflow main, pin it in the dotfiles and tell Saiful, for a
       checks milestone; --dry-run prints the steps and changes nothing
