@@ -60,7 +60,7 @@ fn release(slug: &str, dry_run: bool) -> Result<(), Stop> {
         .iter()
         .filter_map(|line| {
             let (milestone, rest) = line.title.strip_prefix("walked ")?.split_once(" at ")?;
-            Some((milestone, rest.split_whitespace().next()?))
+            Some((milestone, walk_sha(rest)?))
         })
         .collect();
     let walked_head = walks
@@ -93,6 +93,21 @@ fn release(slug: &str, dry_run: bool) -> Result<(), Stop> {
         if ancestor(&git, &sha, "HEAD") && !ancestor(&git, &sha, &origin_trunk) {
             return Err(Refused(format!("{m} is on the trunk and not pushed")));
         }
+    }
+    // A `no walk` line names no commit, so its time against origin's tip
+    // says whether its milestone may still be unpushed.
+    let tip_secs: i64 = git
+        .out(&["log", "-1", "--format=%ct", &origin_trunk])
+        .and_then(|ct| ct.parse().ok())
+        .ok_or_else(|| Failed(format!("cannot read the time of origin's {trunk}")))?;
+    let unpushed_no_walk = lines.iter().any(|line| {
+        line.title.starts_with("no walk")
+            && memcli::ulid_time(&line.id).is_none_or(|t| t.as_second() >= tip_secs)
+    });
+    if unpushed_no_walk {
+        return Err(Refused(format!(
+            "a milestone logged no walk since origin's {trunk} and is not pushed"
+        )));
     }
     if !ancestor(&git, &origin_trunk, "HEAD") {
         return Err(Refused(format!("origin/{trunk} has commits {trunk} lacks")));
@@ -370,6 +385,20 @@ fn key_value(line: &str) -> Option<(&str, &str)> {
     let (key, rest) = line.split_once('=')?;
     let value = rest.trim_start().strip_prefix('"')?;
     Some((key.trim(), value.split_once('"')?.0))
+}
+
+/// The sha a walk line names after `at `: a run of 7 to 40 hex digits that
+/// ends the line or comes before whitespace or `:`. A ref such as `HEAD` or
+/// `main` is no walk, since it names whatever commit is there now.
+fn walk_sha(rest: &str) -> Option<&str> {
+    let len = rest
+        .find(|c: char| !c.is_ascii_hexdigit())
+        .unwrap_or(rest.len());
+    let ends = rest[len..]
+        .chars()
+        .next()
+        .is_none_or(|c| c.is_whitespace() || c == ':');
+    ((7..=40).contains(&len) && ends).then(|| &rest[..len])
 }
 
 /// The full sha of the commit `sha` names, None when it names none here.

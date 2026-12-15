@@ -181,13 +181,18 @@ esac
 
     /// `text` in workflow's log, newest first, as mem lists it.
     fn log(&self, text: &str) {
-        let log: serde_json::Value = serde_json::from_str(&self.work.read("log.json")).unwrap();
-        let mut items = log["items"].as_array().unwrap().clone();
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_millis() as u64;
-        let id = ulid(now, items.len() as u64);
+        self.log_at(now, text);
+    }
+
+    /// `text` in workflow's log, its id made at `ms`.
+    fn log_at(&self, ms: u64, text: &str) {
+        let log: serde_json::Value = serde_json::from_str(&self.work.read("log.json")).unwrap();
+        let mut items = log["items"].as_array().unwrap().clone();
+        let id = ulid(ms, items.len() as u64);
         items.insert(
             0,
             serde_json::json!({"id": id, "kind": "log", "project": "workflow", "title": text}),
@@ -314,6 +319,90 @@ fn a_walked_milestone_that_still_asks_on_the_trunk_is_refused() {
         &w,
         &out,
         "release: refused: k2-rules is on the trunk and not pushed",
+    );
+}
+
+#[test]
+fn a_walk_line_naming_a_ref_is_no_walk() {
+    for (n, at) in ["HEAD", "main", "HEAD~0", "refs/heads/main", "4hex"]
+        .into_iter()
+        .enumerate()
+    {
+        let w = World::new(&format!("release-forged-{n}"));
+        let at = if at == "4hex" {
+            w.head()[..4].to_string()
+        } else {
+            at.to_string()
+        };
+        w.log(&format!("walked c1-gates at {at}"));
+        let out = w.release("c1-gates", true);
+        refused(&w, &out, "release: refused: no walk line for c1-gates");
+    }
+}
+
+#[test]
+fn a_walk_line_with_a_colon_after_its_sha_is_a_walk() {
+    let w = World::new("release-walk-colon");
+    w.log(&format!(
+        "walked c1-gates at {}: walked on the scratch hub",
+        w.head7()
+    ));
+    let out = w.release("c1-gates", true);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        stdout(&out),
+        stderr(&out)
+    );
+}
+
+#[test]
+fn a_walk_that_still_asks_with_a_colon_after_its_sha_is_refused() {
+    let w = World::new("release-unpushed-colon");
+    let rules = w.git(&w.clone_dir(), &["rev-parse", "--short=7", "HEAD~1"]);
+    w.log(&format!("walked k2-rules at {rules}: CLI run"));
+    w.walk();
+    let out = w.release("c1-gates", true);
+    refused(
+        &w,
+        &out,
+        "release: refused: k2-rules is on the trunk and not pushed",
+    );
+}
+
+#[test]
+fn a_no_walk_line_since_origins_tip_is_refused() {
+    let w = World::new("release-no-walk-line");
+    w.log("no walk: skills only");
+    w.walk();
+    let out = w.release("c1-gates", true);
+    refused(
+        &w,
+        &out,
+        "release: refused: a milestone logged no walk since origin's main and is not pushed",
+    );
+}
+
+#[test]
+fn a_no_walk_line_before_origins_tip_does_not_refuse() {
+    let w = World::new("release-old-no-walk");
+    let tip: u64 = w
+        .git(
+            &w.work.at("origin.git"),
+            &["log", "-1", "--format=%ct", "main"],
+        )
+        .parse()
+        .unwrap();
+    w.log_at((tip - 60) * 1000, "no walk: skills only");
+    w.walk();
+    let out = w.release("c1-gates", true);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        stdout(&out),
+        stderr(&out)
     );
 }
 
