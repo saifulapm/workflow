@@ -268,10 +268,6 @@ and a milestone with nothing to open logs `mem log "no walk: <why>"`:
 `workflow land` refuses a milestone with neither, and code changed after
 the walked sha. After fixes, the last walk logs the sha it walked.
 
-A step on claude.ai in Saiful's Chromium walks on whichever account that
-browser holds. Before you write its question or the brief,
-run `workflow walk-account` and name the account it prints in both.
-
 Brief the walker to append one line per step to
 `~/.cache/<project>-<milestone>/walk.log`, and watch that file with Monitor.
 A walk with no new line for 15 minutes has stalled: stop it and launch a
