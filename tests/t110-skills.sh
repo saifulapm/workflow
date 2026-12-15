@@ -300,3 +300,9 @@ like "$park" 'Carrying on after a park is a resume, and a session started after 
 like "$(section skills/orchestrate/SKILL.md '^- \*\*Flakes' '^- \*\*Never in a hook')" \
 	'file it with `mem finding add --milestone <slug> --step flake`' \
 	"orchestrate: an untouched file's flake is filed with the flags mem requires"
+
+# palmshop m52 threw away green 25-minute gates over one file that failed
+# under load and passed alone (#JRM9B14Y).
+cadence=$(section skills/orchestrate/SKILL.md '^## 3\.' '^## 4\.')
+like "$cadence" 'On a red gate, rerun each failed file alone: the wave is green when the verify exits 0, or when every failed file passes alone\.' \
+	"orchestrate: a red gate reruns its failed files alone"

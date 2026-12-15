@@ -186,12 +186,14 @@ Done when every task is ticked and landed on the trunk.
 - **Per task.** The test file the task touched, plus the typecheck. Seconds,
   not minutes.
 - **Per wave.** After a batch of merges, run the full suite once in the
-  background (`run_in_background: true`), with the runner's flag that
-  reports every failure (`cargo test --no-fail-fast`), and keep working.
-  After merging parallel slices, nothing else lands until that run is
-  green: slices that pass alone can fail together. A red suite stops new
-  work: find the commit, then follow the diagnose skill. A red that two
-  fixes did not turn green parks the milestone (§8).
+  background, with the runner's flag that reports every failure (`cargo
+  test --no-fail-fast`), and keep working. After merging parallel slices,
+  nothing else lands until that run is green: slices that pass alone can
+  fail together. On a red gate, rerun each failed file alone: the wave is
+  green when the verify exits 0, or when every failed file passes alone.
+  A file red alone stops new work: find the commit, then follow the
+  diagnose skill. A red that two fixes did not turn green parks the
+  milestone (§8).
 - **Flakes.** A test that fails, then passes on a rerun with no code
   change, is a flake: log it with `mem log "flake: <test file> failed then
   passed at <sha>"`. It gets never a sleep or a retry until green. A flake
@@ -359,6 +361,6 @@ stop, <where you stopped>`, then `amx stop --force "$AMX_ID"`.
 
 Nothing you write outside the product's code goes in the repo: no plan,
 notes, logs, screenshots or checklists. They go to mem, or to a `mktemp -d`
-directory while you work. Commit messages and comments follow the tdd skill's voice. The
-pre-commit hook runs `workflow hygiene --staged` on every commit. Fix what
-it names. Never use a way around it.
+directory while you work. Commit messages and comments follow the tdd skill's voice. Every
+commit passes `workflow hygiene --staged`: the hook runs it, or you do
+before a suite-hook repo's `--no-verify`. Fix what it names.
