@@ -15,8 +15,9 @@ use scratch::Scratch;
 const OLD: &str = "0123456789abcdef0123456789abcdef01234567";
 const OLD7: &str = "0123456";
 
-/// The archive's bytes.
+/// The archive's bytes, and their sha256 as `sha256sum` prints it.
 const ARCHIVE: &str = "workflow archive\n";
+const ARCHIVE_SHA256: &str = "05ef5145bc2d537ead5d1a510c0dafbd68dd53f726a9c2bc189417e6957cb40c";
 
 /// The versions.toml the dotfiles start with: the workflow pin between two
 /// others, whose own version and sha256 lines must not move.
@@ -376,6 +377,134 @@ fn a_dry_run_prints_the_three_steps_and_changes_neither_repo() {
     assert_eq!(
         w.versions_toml(),
         versions(&w.work.at("archives"), OLD, OLD_SHA256)
+    );
+    assert_eq!(w.tells(), 0);
+}
+
+#[test]
+fn a_release_pushes_the_trunk_and_pins_it_in_the_dotfiles() {
+    let w = World::new("release");
+    w.walk();
+    let out = w.release("c1-gates", false);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        stdout(&out),
+        stderr(&out)
+    );
+    let head = w.head();
+    assert_eq!(
+        last_line(&out),
+        format!(
+            "released c1-gates: workflow {} pinned, was {OLD7}",
+            w.head7()
+        )
+    );
+    assert_eq!(w.origin_main(), head);
+    assert_eq!(
+        w.versions_toml(),
+        versions(&w.work.at("archives"), &head, ARCHIVE_SHA256)
+    );
+    let dots = w.work.at("dots.git");
+    assert_eq!(
+        w.git(&dots, &["log", "-1", "--format=%s", "main"]),
+        "Pin workflow at c1-gates"
+    );
+    assert_eq!(
+        w.git(&dots, &["show", "--name-only", "--format=", "main"]),
+        "versions.toml"
+    );
+    assert_eq!(w.dots_head(), w.dots_origin_main());
+}
+
+#[test]
+fn the_pin_commit_leaves_other_changes_in_the_dotfiles_as_they_were() {
+    let w = World::new("release-dirty-dotfiles");
+    w.walk();
+    let dotfiles = w.dotfiles();
+    w.work.put("dotfiles/other.txt", "another session's\n");
+    w.work
+        .put("dotfiles/staged.txt", "staged by another session\n");
+    w.git(&dotfiles, &["add", "staged.txt"]);
+    let out = w.release("c1-gates", false);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        stdout(&out),
+        stderr(&out)
+    );
+    let dots = w.work.at("dots.git");
+    assert_eq!(
+        w.git(&dots, &["show", "--name-only", "--format=", "main"]),
+        "versions.toml"
+    );
+    assert_eq!(
+        w.git(&dotfiles, &["status", "--porcelain"]),
+        "M other.txt\nA  staged.txt"
+    );
+    assert_eq!(w.work.read("dotfiles/other.txt"), "another session's\n");
+}
+
+#[test]
+fn the_tell_names_the_pin_each_check_and_how_to_apply_it() {
+    let w = World::new("release-tell");
+    w.walk();
+    w.plan();
+    let out = w.release("c1-gates", false);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        stdout(&out),
+        stderr(&out)
+    );
+    assert_eq!(w.work.read("tells"), "--project workflow\n");
+    assert_eq!(
+        w.work.read("tell.txt"),
+        format!(
+            "workflow {} pinned, was {OLD7}\nSubject length\nOne full suite a machine\napply: dots update",
+            w.head7()
+        )
+    );
+}
+
+#[test]
+fn a_refused_dotfiles_push_puts_the_pin_back_and_tells_nobody() {
+    let w = World::new("release-dots-refused");
+    w.walk();
+    let dotfiles = w.dotfiles();
+    w.work
+        .put("dotfiles/staged.txt", "staged by another session\n");
+    w.git(&dotfiles, &["add", "staged.txt"]);
+    w.work.script(
+        "dots.git/hooks/pre-receive",
+        "echo 'main is protected' >&2\nexit 1\n",
+    );
+    let (dots_head, dots_origin) = (w.dots_head(), w.dots_origin_main());
+    let out = w.release("c1-gates", false);
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "{}{}",
+        stdout(&out),
+        stderr(&out)
+    );
+    assert!(
+        last_line(&out).starts_with("release: refused: the dotfiles' origin refused main"),
+        "{}",
+        stdout(&out)
+    );
+    assert_eq!(w.dots_head(), dots_head);
+    assert_eq!(w.dots_origin_main(), dots_origin);
+    assert_eq!(
+        w.versions_toml(),
+        versions(&w.work.at("archives"), OLD, OLD_SHA256)
+    );
+    assert_eq!(
+        w.git(&dotfiles, &["status", "--porcelain"]),
+        "A  staged.txt"
     );
     assert_eq!(w.tells(), 0);
 }

@@ -1,8 +1,9 @@
 //! `workflow release`: a landed checks milestone pushes workflow's trunk,
-//! pins it in the dotfiles and tells Saiful. Every refusal comes before the
-//! first push, so a refused release leaves both repos as they were.
+//! pins it in the dotfiles and tells Saiful. Every check comes before the
+//! first push, and a dotfiles push that is refused takes its pin commit back,
+//! so a refused release moves no pin and tells nobody.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::gitcmd::Git;
@@ -123,6 +124,9 @@ fn release(slug: &str, dry_run: bool) -> Result<(), Stop> {
             "the dotfiles' origin/{branch} has commits {branch} lacks"
         )));
     }
+    let dots_head = dgit
+        .out(&["rev-parse", "HEAD"])
+        .ok_or_else(|| Failed(format!("{} has no commit", dots.display())))?;
 
     let (old7, new7) = (short(&pin.version), short(&head));
     let text = message(slug, new7, old7);
@@ -134,7 +138,140 @@ fn release(slug: &str, dry_run: bool) -> Result<(), Stop> {
         println!("tell: {}", text.join("; "));
         return Ok(());
     }
-    Err(Failed("the release itself is not built yet".to_string()))
+
+    if let Err(why) = push(&top, &format!("HEAD:{trunk}")) {
+        warn(&why);
+        return Err(Refused(format!("origin refused {trunk}")));
+    }
+    let url = pin.url.replace("{version}", &head);
+    let sha256 = archive_sha256(&url).map_err(|why| {
+        Failed(format!(
+            "workflow {new7} is pushed and the pin is unchanged: {why}"
+        ))
+    })?;
+    let write = |text: &str| {
+        std::fs::write(&file, text)
+            .map_err(|err| Failed(format!("cannot write {}: {err}", file.display())))
+    };
+    write(&pinned(&old_text, &pin, &head, &sha256))?;
+    let subject = format!("Pin workflow at {slug}");
+    let committed = dgit.capture(&["commit", "-q", "-m", &subject, "--", "versions.toml"]);
+    if !committed.ok {
+        warn(String::from_utf8_lossy(&committed.stderr).trim());
+        write(&old_text)?;
+        return Err(Failed(format!(
+            "workflow {new7} is pushed; the pin commit failed, so the pin is unchanged"
+        )));
+    }
+    if let Err(why) = push(&dots, &format!("HEAD:{branch}")) {
+        warn(&why);
+        // Back to the dotfiles HEAD with the index kept, so a file another
+        // session staged stays staged; then versions.toml alone goes back.
+        let undone = dgit.quiet(&["reset", "-q", "--soft", &dots_head])
+            && write(&old_text).is_ok()
+            && dgit.quiet(&["reset", "-q", "--", "versions.toml"]);
+        if !undone {
+            return Err(Failed(format!(
+                "the dotfiles' origin refused {branch}, and the pin commit could not be undone"
+            )));
+        }
+        return Err(Refused(format!(
+            "the dotfiles' origin refused {branch}; workflow {new7} is pushed, the pin is unchanged"
+        )));
+    }
+    let told = Command::new(memcli::bin())
+        .args(["tell", "--project", PROJECT, &text.join("\n")])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !told {
+        return Err(Failed(format!(
+            "workflow {new7} is pinned and pushed, but mem tell failed"
+        )));
+    }
+    println!("released {slug}: workflow {new7} pinned, was {old7}");
+    Ok(())
+}
+
+/// `git push origin <refspec>`, never forced. The push hook lets it through
+/// on this variable: a checks milestone carries a standing yes. On a refusal
+/// it says git's reason.
+fn push(dir: &Path, refspec: &str) -> Result<(), String> {
+    let out = Command::new("git")
+        .args(["push", "-q", "origin", refspec])
+        .env("WORKFLOW_ALLOW_PUSH", "1")
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|err| format!("cannot run git: {err}"))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+    }
+}
+
+/// The sha256 of the archive at `url`. GitHub serves a commit's archive a
+/// moment after its push, so curl tries 5 more times, 2 seconds apart.
+fn archive_sha256(url: &str) -> Result<String, String> {
+    let path = std::env::temp_dir().join(format!("workflow-release-{}.tar.gz", std::process::id()));
+    let got = Command::new("curl")
+        .args([
+            "-fsSL",
+            "--retry",
+            "5",
+            "--retry-delay",
+            "2",
+            "--retry-all-errors",
+        ])
+        .arg(url)
+        .arg("-o")
+        .arg(&path)
+        .stdin(Stdio::null())
+        .output();
+    let summed = match got {
+        Ok(out) if out.status.success() => Command::new("sha256sum").arg(&path).output().ok(),
+        _ => None,
+    };
+    let _ = std::fs::remove_file(&path);
+    let summed = summed
+        .filter(|out| out.status.success())
+        .ok_or_else(|| format!("cannot download {url}"))?;
+    let sum = String::from_utf8_lossy(&summed.stdout);
+    let sum = sum.split_whitespace().next().unwrap_or("");
+    if sum.len() == 64 && sum.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(sum.to_string())
+    } else {
+        Err(format!("cannot hash the archive of {url}"))
+    }
+}
+
+/// `text` with the pin's version and sha256 set; every other byte stays.
+fn pinned(text: &str, pin: &Pin, version: &str, sha256: &str) -> String {
+    text.split_inclusive('\n')
+        .enumerate()
+        .map(|(i, line)| match i {
+            _ if i == pin.version_line => set_value(line, version),
+            _ if i == pin.sha256_line => set_value(line, sha256),
+            _ => line.to_string(),
+        })
+        .collect()
+}
+
+/// `line` with its first quoted value replaced, so a trailing comment stays.
+fn set_value(line: &str, value: &str) -> String {
+    let Some(open) = line.find('"') else {
+        return line.to_string();
+    };
+    let Some(len) = line[open + 1..].find('"') else {
+        return line.to_string();
+    };
+    format!(
+        "{}\"{value}\"{}",
+        &line[..open],
+        &line[open + 1 + len + 1..]
+    )
 }
 
 /// The tell's lines: the pin, one line a Check of the milestone's plan,
@@ -180,9 +317,13 @@ fn dotfiles() -> PathBuf {
     }
 }
 
-/// The workflow `[[pin]]` of versions.toml.
+/// The workflow `[[pin]]` of versions.toml: its version and url values, and
+/// the indexes of its version and sha256 lines among the file's lines.
 struct Pin {
     version: String,
+    url: String,
+    version_line: usize,
+    sha256_line: usize,
 }
 
 fn workflow_pin(text: &str) -> Option<Pin> {
@@ -195,17 +336,23 @@ fn workflow_pin(text: &str) -> Option<Pin> {
         if lines[pair[0]].trim_end() != "[[pin]]" {
             continue;
         }
-        let (mut name, mut version) = (None, None);
-        for line in &lines[pair[0] + 1..pair[1]] {
+        let (mut name, mut version, mut url, mut sha256) = (None, None, None, None);
+        for (i, line) in lines.iter().enumerate().take(pair[1]).skip(pair[0] + 1) {
             match key_value(line) {
                 Some(("name", v)) => name = Some(v),
-                Some(("version", v)) => version = Some(v),
+                Some(("version", v)) => version = Some((i, v)),
+                Some(("url", v)) => url = Some(v),
+                Some(("sha256", _)) => sha256 = Some(i),
                 _ => {}
             }
         }
         if name == Some(PROJECT) {
+            let (version_line, version) = version?;
             return Some(Pin {
-                version: version?.to_string(),
+                version: version.to_string(),
+                url: url?.to_string(),
+                version_line,
+                sha256_line: sha256?,
             });
         }
     }
