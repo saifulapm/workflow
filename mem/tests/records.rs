@@ -563,6 +563,63 @@ fn idea_records_an_idea() {
 
 /// 25 calls in 14 days guessed `mem finding list --milestone <slug>` and
 /// failed (audit-mem-2026-11-05).
+/// A polish finding Saiful did not accept closes `--by "not taken"`; the
+/// list printed it `fixed`, like one a commit fixed, so nobody reading it
+/// could tell the two apart.
+#[test]
+fn finding_list_prints_not_taken_for_a_finding_closed_as_not_taken() {
+    let w = World::new("records-finding-not-taken");
+    let repo = w.repo("thing", None);
+    registered(&w, &repo);
+    let mut ids = Vec::new();
+    for text in [
+        "polish: the card clips at 390 px",
+        "polish: focus skips Save",
+    ] {
+        let out = mem(
+            &w,
+            &repo,
+            &[
+                "finding",
+                "add",
+                "--milestone",
+                "m52",
+                "--step",
+                "polish",
+                text,
+                "--json",
+            ],
+        );
+        assert_eq!(code(&out), 0, "{}", stderr(&out));
+        ids.push(json(&out)["id"].as_str().unwrap().to_string());
+    }
+    let out = mem(&w, &repo, &["finding", "close", &ids[0], "--by", "4f2a9c1"]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let out = mem(
+        &w,
+        &repo,
+        &["finding", "close", &ids[1], "--by", "not taken"],
+    );
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+
+    let listed = stdout(&mem(&w, &repo, &["finding", "list"]));
+    let line = |text: &str| {
+        listed
+            .lines()
+            .find(|l| l.contains(text))
+            .unwrap_or_else(|| panic!("no {text} in {listed}"))
+            .to_string()
+    };
+    assert!(
+        line("focus skips Save").contains("  not-taken  m52  polish  "),
+        "{listed}"
+    );
+    assert!(
+        line("clips at 390 px").contains("  fixed  m52  polish  "),
+        "{listed}"
+    );
+}
+
 #[test]
 fn finding_list_narrows_to_one_milestone() {
     let w = World::new("records-finding-milestone");

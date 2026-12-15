@@ -182,10 +182,15 @@ pub fn finding_list(app: &App, open: bool, milestone: Option<&str>) -> Result<i3
         rows.retain(|(_, item)| item.meta.milestone.as_deref() == Some(milestone));
     }
     let print = |row: &Row, item: &Item| {
+        // A polish finding Saiful did not accept is closed, not fixed.
+        let status = match item.meta.fixed_by.as_deref() {
+            Some("not taken") => "not-taken",
+            _ => item.meta.status.as_deref().unwrap_or(""),
+        };
         format!(
             "#{}  {}  {}  {}  {}",
             row.short_id,
-            item.meta.status.as_deref().unwrap_or(""),
+            status,
             item.meta.milestone.as_deref().unwrap_or(""),
             item.meta.step.as_deref().unwrap_or(""),
             row.title
