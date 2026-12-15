@@ -216,8 +216,12 @@ These are pushing, deploying or publishing anything (but `workflow release`
 of a checks milestone, §7); real money or a real
 payment; deleting data; a message to a person; a security call (auth,
 permissions, secrets); and a taste call the plan and spec leave open, with
-no default to take. Ask, then keep working on everything that does not
-depend on the answer. Check `mem questions` between tasks.
+no default to take. A staging deploy runs without asking; a production
+deploy asks each time. An answer of Saiful's that gives a standing yes for
+a step in this project covers that step: cite the answer's id and do not
+ask again. A standing yes never covers a production deploy, and a push or
+a tag asks each time, but for `workflow release` (§7). Ask, then keep
+working on everything that does not depend on the answer. Check `mem questions` between tasks.
 
 A message with no tool call ends your turn, and an unattended run stops
 there. None of these is a reason to stop: a summary that announces your

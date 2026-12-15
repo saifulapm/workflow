@@ -250,3 +250,13 @@ like "$park" 'Started 05:32, parked 07:02 [(]`active: 90 min`[)], resumed 11:09:
 	"orchestrate: the active-time example"
 like "$park" 'write a handoff starting `parked: 6-hour stop, <where you stopped>`, then `amx stop --force "[$]AMX_ID"`' \
 	"orchestrate: the stop itself is unchanged"
+
+# palmshop m52 asked Saiful before each staging deploy, though the cloud page
+# and his standing yes both allowed it.
+asks=$(section skills/orchestrate/SKILL.md '^## 4\.' '^## 5\.')
+like "$asks" 'A staging deploy runs without asking; a production deploy asks each time\.' \
+	"orchestrate: a staging deploy asks nothing"
+like "$asks" "An answer of Saiful's that gives a standing yes for a step in this project covers that step: cite the answer's id and do not ask again\." \
+	"orchestrate: a standing yes covers its step, cited by id"
+like "$asks" 'A standing yes never covers a production deploy, and a push or a tag asks each time' \
+	"orchestrate: a standing yes covers no production deploy, push or tag"
