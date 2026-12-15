@@ -43,4 +43,29 @@ like "$polish" '4\. Each finding filed with a before image.*mem finding add --mi
 like "$(section skills/orchestrate/SKILL.md '^Spawn one `dogfooder`' '^Brief the walker')" "its .Polish:. line" \
 	"orchestrate: the walker's brief carries the plan's Polish line"
 
+# Behaviour 3: one question numbers the polish findings, and the milestone
+# lands without waiting on it.
+verdict=$(tr -s ' \n' ' ' < "$WF_ROOT/skills/orchestrate/polish.md")
+like "$verdict" 'send one question for the milestone, never one per finding\. Number the findings from 1' \
+	"polish: one question numbers the findings from 1"
+like "$verdict" 'mem ask --for saiful "<slug> polish' "polish: the question is Saiful's"
+like "$verdict" '--attach "[$]d/before-1\.png"' "polish: the question attaches each before image"
+like "$verdict" 'past 5 findings, attach the images of 1 to 5 and name each later finding.s id' \
+	"polish: a question past five findings still goes as one"
+like "$verdict" 'An answer of `1 3` means findings 1 and 3 are fixed in this milestone, .*each with an after image' \
+	"polish: an accepted number is fixed with an after image"
+like "$verdict" 'Every other one closes with `mem finding close <id> --by "not taken"`' \
+	"polish: every finding not accepted closes as not taken"
+like "$verdict" 'An answer of `none` closes them all as `not taken`.*with 4 findings the handoff reads `polish: 0 of 4`' \
+	"polish: none closes all four and still counts"
+like "$verdict" 'A pass that finds nothing asks nothing and logs `mem log "polish: 0 findings in <slug>"`' \
+	"polish: a pass with no findings asks nothing"
+like "$verdict" 'The milestone lands without the answer.*never wait on it' "polish: the milestone does not wait on the answer"
+like "$verdict" 'at its start [(]§0[)] an answered polish question whose findings are still open makes the accepted ones its first task' \
+	"polish: a late answer is the next milestone's first task"
+like "$(section skills/orchestrate/SKILL.md '^Read the project.s flake lines' '^When the handoff')" \
+	'polish:.*findings.*polish\.md' "orchestrate: the start reads a late polish answer through polish.md"
+like "$(section skills/orchestrate/SKILL.md '^Spawn one `dogfooder`' '^Brief the walker')" 'polish\.md' \
+	"orchestrate: a polish pass sends the orchestrator to polish.md"
+
 t_done

@@ -37,6 +37,8 @@ A red trunk is yours to fix first, with a failing test that names the cause.
 Read the project's flake lines, `mem log --limit 1000 | grep -F 'flake: '`:
 a test file with lines in two milestones and no fix since is your first
 task: fix its cause, or delete it with the reason written.
+An answered polish question whose `polish:` findings are still open is
+your first task, as polish.md in this folder says.
 Read code as the tdd skill does, and send a `scout` subagent for a wide
 read.
 
@@ -255,9 +257,9 @@ Spawn one `dogfooder` subagent. Give it the milestone's Show path (the
 roadmap line's `Show:` and the plan's behaviours, as numbered steps
 a user takes), the project's launch command, and the `verify` wiki page when
 the project has one, and the writes the plan lets one party cause (a form,
-a webhook, a message), for its forged-write check. Add the plan's `Artifacts:`
-links and its `Polish:` line. It walks the real product
-on an isolated surface and files each defect with `mem finding add`. A UI-free milestone, such as a
+a webhook, a message), for its forged-write check. Add the plan's
+`Artifacts:` links and its `Polish:` line. After a polish pass, follow
+polish.md. It walks the real product on an isolated surface and files each defect with `mem finding add`. A UI-free milestone, such as a
 library or an internal refactor, has its walk replaced by running its
 examples or CLI once yourself. A walk you run ends as the dogfooder's
 does, with `mem log "walked <milestone> at <sha>"` once every step passed,
