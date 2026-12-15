@@ -348,6 +348,21 @@ fn an_origin_that_moved_past_the_trunk_is_refused() {
 }
 
 #[test]
+fn dotfiles_commits_origin_lacks_are_refused() {
+    let w = World::new("release-dots-ahead");
+    w.walk();
+    let dotfiles = w.dotfiles();
+    w.work.put("dotfiles/other.txt", "unpushed\n");
+    w.git(&dotfiles, &["commit", "-q", "-am", "Change other.txt"]);
+    let out = w.release("c1-gates", false);
+    refused(
+        &w,
+        &out,
+        "release: refused: the dotfiles' main holds commits origin lacks; push them with a yes first",
+    );
+}
+
+#[test]
 fn a_dry_run_prints_the_three_steps_and_changes_neither_repo() {
     let w = World::new("release-dry-run");
     w.walk();

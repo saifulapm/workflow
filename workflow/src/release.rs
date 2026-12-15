@@ -124,6 +124,12 @@ fn release(slug: &str, dry_run: bool) -> Result<(), Stop> {
             "the dotfiles' origin/{branch} has commits {branch} lacks"
         )));
     }
+    // The pin's push would carry them out too, and they have no yes of their own.
+    if !ancestor(&dgit, "HEAD", &dots_origin) {
+        return Err(Refused(format!(
+            "the dotfiles' {branch} holds commits origin lacks; push them with a yes first"
+        )));
+    }
     let dots_head = dgit
         .out(&["rev-parse", "HEAD"])
         .ok_or_else(|| Failed(format!("{} has no commit", dots.display())))?;
