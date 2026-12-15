@@ -528,7 +528,12 @@ impl<F: Files> View<'_, F> {
         };
         let roadmap_text = read("roadmap.md");
         let mut roadmap = checkboxes(&roadmap_text, false);
-        place_checks_next(&mut roadmap, &read("plans/checks-next.md"));
+        let runner_milestone = p.declared("runner_milestone");
+        place_checks_next(
+            &mut roadmap,
+            &read("plans/checks-next.md"),
+            runner_milestone.as_deref(),
+        );
         let plan_text = read("plan.md");
         let plan = checkboxes(&plan_text, true);
         let plan_slug = plan_text
@@ -1109,17 +1114,22 @@ fn checkboxes(text: &str, indented: bool) -> Vec<(&str, bool)> {
 
 /// Places an unticked checks-next in the roadmap entries by its stored plan,
 /// as mem's summary does: left out under 5 `### ` behaviours, moved to the
-/// front at 5 or more so it is the first open entry.
-fn place_checks_next(roadmap: &mut Vec<(&str, bool)>, stored_plan: &str) {
+/// front at 5 or more so it is the first open entry, unless the runner is on
+/// another open line: then checks-next waits behind it.
+fn place_checks_next(roadmap: &mut Vec<(&str, bool)>, stored_plan: &str, runner: Option<&str>) {
     let held = stored_plan
         .lines()
         .filter(|l| l.starts_with("### "))
         .count();
+    let busy = runner.is_some_and(|m| {
+        m != "checks-next" && roadmap.iter().any(|(slug, done)| !done && *slug == m)
+    });
     if held < 5 {
         roadmap.retain(|(slug, done)| *done || *slug != "checks-next");
-    } else if let Some(at) = roadmap
-        .iter()
-        .position(|(slug, done)| !done && *slug == "checks-next")
+    } else if !busy
+        && let Some(at) = roadmap
+            .iter()
+            .position(|(slug, done)| !done && *slug == "checks-next")
     {
         let entry = roadmap.remove(at);
         roadmap.insert(0, entry);

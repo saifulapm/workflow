@@ -608,6 +608,34 @@ fn a_full_checks_next_is_the_milestone_before_other_open_lines() {
     let p = row(&w);
     assert_eq!(p["milestone"], "k2", "{p}");
     assert_eq!(p["milestones_total"], 2, "{p}");
+
+    // A runner on another open line is mid-milestone: checks-next waits
+    // behind it, so the hub matches that runner and reads it alive. A
+    // runner on a ticked line is a predecessor idling.
+    store_plan(5);
+    let set = |args: &[&str]| assert_eq!(code(&mem(&w, &repo, args)), 0, "{args:?}");
+    set(&[
+        "project",
+        "set",
+        "runner",
+        "mini",
+        "thing-k2",
+        "--milestone",
+        "k2",
+    ]);
+    let p = row(&w);
+    assert_eq!(p["milestone"], "k2", "{p}");
+    set(&[
+        "project",
+        "set",
+        "runner",
+        "mini",
+        "thing-a",
+        "--milestone",
+        "a",
+    ]);
+    let p = row(&w);
+    assert_eq!(p["milestone"], "checks-next", "{p}");
 }
 
 #[test]

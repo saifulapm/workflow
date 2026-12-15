@@ -362,6 +362,23 @@ fn the_projects_listing_runs_a_full_checks_next_before_other_open_lines() {
     let p = listed(&store);
     assert_eq!(p["milestone"], "k2", "{p}");
     assert_eq!(p["milestones_total"], 2, "{p}");
+
+    // As mem lists it: a runner on another open line keeps it the
+    // milestone, and one on a ticked line leaves checks-next first.
+    plan(&mut store, 5);
+    let runner = |store: &mut Store, milestone: &str| {
+        store.0.insert(
+            format!("projects/{ALPHA}/project.toml"),
+            format!(
+                "id = \"{ALPHA}\"\nname = \"alpha\"\ncreated = \"2026-10-01T09:00:00Z\"\n\
+runner = \"mini alpha-{milestone}\"\nrunner_milestone = \"{milestone}\"\n"
+            ),
+        );
+    };
+    runner(&mut store, "k2");
+    assert_eq!(listed(&store)["milestone"], "k2");
+    runner(&mut store, "a");
+    assert_eq!(listed(&store)["milestone"], "checks-next");
 }
 
 /// As mem lists it: when a cloud machine last made an item in the project,

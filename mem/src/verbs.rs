@@ -387,7 +387,8 @@ fn project_summary(
     let roadmap_text = read(app.store.roadmap_path(id));
     let mut roadmap = checkboxes(&roadmap_text, false);
     let checks_next = read(app.store.plan_slot(id, CHECKS_NEXT));
-    place_checks_next(&mut roadmap, &checks_next);
+    let runner_milestone = declared("runner_milestone");
+    place_checks_next(&mut roadmap, &checks_next, runner_milestone.as_deref());
     let plan_text = read(app.store.plan_path(id));
     let plan = checkboxes(&plan_text, true);
     let plan_slug = plan_text
@@ -489,17 +490,23 @@ const CHECKS_NEXT_FULL: usize = 5;
 /// Under 5 `### ` behaviours it is left out, so a roadmap whose only open line
 /// is that one reads as finished and the hub does not ring for it. At 5 or
 /// more it moves to the front: a full checks-next runs first, and the hub
-/// matches the orchestrator it started against the summary's milestone.
-fn place_checks_next(roadmap: &mut Vec<(&str, bool)>, stored_plan: &str) {
+/// matches the orchestrator it started against the summary's milestone. A
+/// runner on another open line is mid-milestone, and a full checks-next
+/// waits behind it, as `workflow go` makes it, so that runner reads alive.
+fn place_checks_next(roadmap: &mut Vec<(&str, bool)>, stored_plan: &str, runner: Option<&str>) {
     let held = stored_plan
         .lines()
         .filter(|l| l.starts_with("### "))
         .count();
+    let busy = runner.is_some_and(|m| {
+        m != CHECKS_NEXT && roadmap.iter().any(|(slug, done)| !done && *slug == m)
+    });
     if held < CHECKS_NEXT_FULL {
         roadmap.retain(|(slug, done)| *done || *slug != CHECKS_NEXT);
-    } else if let Some(at) = roadmap
-        .iter()
-        .position(|(slug, done)| !done && *slug == CHECKS_NEXT)
+    } else if !busy
+        && let Some(at) = roadmap
+            .iter()
+            .position(|(slug, done)| !done && *slug == CHECKS_NEXT)
     {
         let entry = roadmap.remove(at);
         roadmap.insert(0, entry);
