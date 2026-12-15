@@ -235,3 +235,18 @@ like "$land" 'then after the tick run `workflow check refill`' \
 	"orchestrate: a landed checks-next refills after its release"
 like "$(skill orchestrate | tr '\n' ' ' | tr -s ' ')" 'Never push, but for `workflow release` of a checks milestone' \
 	"orchestrate: the one push without asking is the checks release"
+
+# A section of a file with its line breaks folded to spaces, so a pinned
+# sentence matches however the file wraps it.
+section() { sed -n "/$2/,/$3/p" "$WF_ROOT/$1" | tr -s ' \n' ' '; }
+
+# palmshop m52's 6-hour stop counted the hours it sat parked on a question.
+park=$(section skills/orchestrate/SKILL.md '^## 8\.' '^## Hygiene')
+like "$park" 'The 6-hour stop counts active time: the sum of the spans from each start or resume to the next park' \
+	"orchestrate: the 6-hour stop counts active time"
+like "$park" 'Each parked handoff ends with `active: <n> min`' "orchestrate: a parked handoff states its active minutes"
+like "$park" 'so a run parked twice leaves both waits out' "orchestrate: every wait is left out"
+like "$park" 'Started 05:32, parked 07:02 [(]`active: 90 min`[)], resumed 11:09: at 11:19 the active time is 100 min, so no stop\.' \
+	"orchestrate: the active-time example"
+like "$park" 'write a handoff starting `parked: 6-hour stop, <where you stopped>`, then `amx stop --force "[$]AMX_ID"`' \
+	"orchestrate: the stop itself is unchanged"

@@ -336,7 +336,8 @@ Done when the goal's conditions all show in this conversation.
 
 When nothing is left that does not wait on Saiful, park the milestone. File
 the open question with `mem ask --for human`, write `mem handoff --set
-"parked: <where you stopped, the question id, how to resume>"` and `mem log
+"parked: <where you stopped, the question id, how to resume>; active: <n>
+min"` and `mem log
 "parked: <why>"`, and say so. The handoff must start with `parked:`: that
 word is how the hub tells a parked milestone from a stalled one, and a
 stalled one rings his phone. Just before you stop, run `mem questions`
@@ -349,6 +350,14 @@ could resume the milestone. The hub shows the question. Once he answers
 the last question this session asked, the hub has this machine `amx
 resume` this very session with his answers as its first message; if amx
 no longer has it, a fresh orchestrator starts from your handoff.
+
+The 6-hour stop counts active time: the sum of the spans from each start or
+resume to the next park, read with `date` at each. Each parked handoff ends
+with `active: <n> min`, the sum so far, and a resumed session adds its own
+span to it, so a run parked twice leaves both waits out. Started 05:32,
+parked 07:02 (`active: 90 min`), resumed 11:09: at 11:19 the active time is
+100 min, so no stop. At 360 min, write a handoff starting `parked: 6-hour
+stop, <where you stopped>`, then `amx stop --force "$AMX_ID"`.
 
 ## Hygiene
 
