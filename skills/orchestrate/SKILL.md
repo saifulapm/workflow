@@ -37,6 +37,9 @@ this skill says trunk. `git log --oneline -5` tells you where you are. Find the 
 with `mem project current --json` (the `verify` key) or the repo's own
 scripts, and run it once.
 A red trunk is yours to fix first, with a failing test that names the cause.
+Read the project's flake lines, `mem log --limit 1000 | grep -F 'flake: '`:
+a test file with lines in two milestones and no fix since is your first
+task: fix its cause, or delete it with the reason written.
 Read code the way the tdd skill does: an outline or a search first, then
 only the region. For a wide read, such as every use of a name or what a
 module does, send a `scout` subagent and read the lines it cites.
@@ -193,9 +196,10 @@ Done when every task is ticked and landed on the trunk.
   fixes did not turn green parks the milestone (§8).
 - **Flakes.** A test that fails, then passes on a rerun with no code
   change, is a flake: log it with `mem log "flake: <test file> failed then
-  passed at <sha>"`. It gets never a sleep or a retry until green. The
-  review reports it as a block until a commit fixes its cause, or deletes
-  the test and says why.
+  passed at <sha>"`. It gets never a sleep or a retry until green. A flake
+  in a file the milestone's diff touched blocks the review until a commit
+  fixes its cause, or deletes the test and says why. One in a file the diff
+  never touched is a finding: file it with `mem finding add`.
 - **Never in a hook.** The git hooks run only the hygiene check.
 
 A suite slower than about two minutes is a lesson to record, and splitting
