@@ -819,6 +819,82 @@ fn a_commit_passes_when_no_suite_runs() {
     assert!(passes(&out), "{out:?}");
 }
 
+/// A second Claude session: a copy of sleep named `claude`, its cwd in
+/// `cwd`. It dies with the test, panic or not.
+struct FakeClaude(std::process::Child);
+
+impl FakeClaude {
+    fn run(w: &Scratch, cwd: &Path) -> FakeClaude {
+        let bin = w.mkdir("bin").join("claude");
+        std::fs::copy("/bin/sleep", &bin).unwrap();
+        let child = std::process::Command::new(&bin)
+            .arg("30")
+            .current_dir(cwd)
+            .spawn()
+            .unwrap();
+        // Until exec, the child still carries the test binary's name.
+        let comm = format!("/proc/{}/comm", child.id());
+        while std::fs::read_to_string(&comm).unwrap_or_default() != "claude\n" {
+            std::thread::yield_now();
+        }
+        FakeClaude(child)
+    }
+}
+
+impl Drop for FakeClaude {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+const BARE: &str = r#"git commit -m "<message>" -- <paths>"#;
+
+#[test]
+fn a_bare_commit_in_a_checkout_another_session_uses_is_refused() {
+    let w = Scratch::new("guard-bash-bare-commit");
+    let repo = repo(&w);
+    {
+        let _claude = FakeClaude::run(&w, &repo);
+        for command in [r#"git commit -m "x""#, "git commit --amend --no-edit"] {
+            let out = guard(&repo, command);
+            assert!(refused(&out, BARE), "{command:?}: {out:?}");
+        }
+        let out = guard(&repo, r#"git commit -m "x" -- a.txt"#);
+        assert!(passes(&out), "{out:?}");
+    }
+    let out = guard(&repo, r#"git commit -m "x""#);
+    assert!(passes(&out), "{out:?}");
+}
+
+#[test]
+fn a_session_in_a_linked_worktree_does_not_hold_back_a_bare_commit_in_the_main_checkout() {
+    let w = Scratch::new("guard-bash-bare-commit-worktree");
+    let repo = repo(&w);
+    git(
+        &repo,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "init",
+        ],
+    );
+    let linked = repo.join(".claude/worktrees/w");
+    git(
+        &repo,
+        &["worktree", "add", "-q", linked.to_str().unwrap(), "-b", "w"],
+    );
+    let _claude = FakeClaude::run(&w, &linked);
+    let out = guard(&repo, r#"git commit -m "x""#);
+    assert!(passes(&out), "{out:?}");
+}
+
 /// A walker's `rm -rf tmp.??????????` took the orchestrator's scratch
 /// folders (m5-device-deploy): a subagent removes only its own folder, by
 /// its exact path, and the session's own agent is not held to it.

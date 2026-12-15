@@ -5,6 +5,7 @@
 //! the agent.
 
 mod attach;
+mod bare_commit;
 mod brief;
 pub(crate) mod by_path;
 mod cd;
@@ -60,6 +61,7 @@ const RULES: &[fn(&Call) -> Option<&'static str>] = &[
     rm::refusal,
     devserver::refusal,
     suite::refusal,
+    bare_commit::refusal,
     tick::refusal,
     mem_text::refusal,
 ];

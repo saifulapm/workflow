@@ -175,7 +175,7 @@ fn write_held(path: &Path) -> bool {
 }
 
 /// git's subcommand and the folder it runs in, past `-C <dir>` and `-c <kv>`.
-fn git_call<'a>(here: &Path, argv: &'a [String]) -> Option<(&'a str, PathBuf)> {
+pub(super) fn git_call<'a>(here: &Path, argv: &'a [String]) -> Option<(&'a str, PathBuf)> {
     let mut words = argv[1..].iter().map(String::as_str);
     let mut at = here.to_path_buf();
     while let Some(word) = words.next() {
@@ -193,7 +193,7 @@ fn git_call<'a>(here: &Path, argv: &'a [String]) -> Option<(&'a str, PathBuf)> {
 
 /// The nearest ancestor of `dir` holding a `.git` entry: a directory in a
 /// main checkout, a file in a linked worktree.
-fn checkout(dir: &Path) -> Option<PathBuf> {
+pub(super) fn checkout(dir: &Path) -> Option<PathBuf> {
     let dir = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
     dir.ancestors()
         .find(|d| d.join(".git").symlink_metadata().is_ok())
