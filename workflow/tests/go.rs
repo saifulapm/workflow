@@ -553,6 +553,22 @@ fn an_open_finding_of_the_last_milestone_starts_nothing() {
     assert!(world.new_calls().is_empty());
 }
 
+/// A polish finding waits on Saiful's verdict, which the next milestone
+/// reads at its start; refusing that start would leave the verdict unread.
+#[test]
+fn an_open_polish_finding_of_the_last_milestone_lets_the_next_start() {
+    let world = World::new("go-open-polish", "approved");
+    world.work.put(
+        "findings-skeleton.json",
+        r#"{"items":[{"short_id":"PL48PFRR","status":"open","milestone":"skeleton","title":"polish: the card clips at 390 px"}]}"#,
+    );
+
+    let out = world.go(&["alpha"]);
+
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    assert_eq!(world.new_calls().len(), 1);
+}
+
 #[test]
 fn amx_refusing_fails_with_its_words() {
     let world = World::new("go-amx-fails", "approved");

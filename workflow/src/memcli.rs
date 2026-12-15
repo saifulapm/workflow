@@ -353,11 +353,14 @@ struct FindingRows {
 #[derive(Debug, Deserialize)]
 struct FindingRow {
     short_id: String,
+    #[serde(default)]
+    title: String,
 }
 
 /// The ids, each with its `#`, of the findings of `project` filed against
-/// milestone `slug` that nothing has fixed. `Err` when mem cannot say, which
-/// is never an answer of none.
+/// milestone `slug` that nothing has fixed. A `polish:` finding is left out:
+/// it waits on Saiful's verdict, which the next milestone reads at its start.
+/// `Err` when mem cannot say, which is never an answer of none.
 pub fn open_findings(project: &str, slug: &str) -> Result<Vec<String>, String> {
     let args = [
         "finding",
@@ -378,6 +381,7 @@ pub fn open_findings(project: &str, slug: &str) -> Result<Vec<String>, String> {
     Ok(rows
         .items
         .into_iter()
+        .filter(|row| !row.title.starts_with("polish:"))
         .map(|row| format!("#{}", row.short_id))
         .collect())
 }
