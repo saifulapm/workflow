@@ -514,9 +514,24 @@ fn an_orchestrator_question_and_a_roadmap_review_ring_nowhere() {
 #[test]
 fn a_question_asked_offline_reaches_slack_once_the_network_returns() {
     let dir = TempDir::new("ring-offline-slack");
-    let port = {
-        let probe = TcpListener::bind("127.0.0.1:0").unwrap();
-        probe.local_addr().unwrap().port()
+    // The port stays bound the whole time: a free port handed back to the
+    // system and bound again later can be taken in between by another test.
+    // While Slack is away, each connection is cut as it arrives.
+    let cutter = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = cutter.local_addr().unwrap().port();
+    cutter.set_nonblocking(true).unwrap();
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let cutting = {
+        let stop = Arc::clone(&stop);
+        std::thread::spawn(move || {
+            while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                if let Ok((stream, _)) = cutter.accept() {
+                    drop(stream);
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            cutter
+        })
     };
     let api = format!("http://127.0.0.1:{port}/api");
     let away = Slack {
@@ -534,7 +549,10 @@ fn a_question_asked_offline_reaches_slack_once_the_network_returns() {
     );
     ask(&nuc);
     std::thread::sleep(Duration::from_millis(700));
-    let back = slack_on(TcpListener::bind(("127.0.0.1", port)).unwrap());
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    let listener = cutting.join().unwrap();
+    listener.set_nonblocking(false).unwrap();
+    let back = slack_on(listener);
     common::wait_for(
         "the post once Slack is back",
         Duration::from_secs(2),
