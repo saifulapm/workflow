@@ -156,7 +156,8 @@ the milestone review and the dogfood walk finished with their findings fixed or 
 `mem roadmap --tick {slug}` run; a `mem handoff` written; \
 and `workflow go {project}` run for the next milestone, or its output saying the roadmap is done, not approved, or paused. \
 If the milestone cannot continue without Saiful, done instead means a `mem ask` question filed, \
-the handoff naming it, and the work parked. Stop after 6 hours: at that stop, \
+the handoff naming it, and the work parked. Stop after 6 hours of active time: \
+the time between a `parked:` line and the next resume does not count. At that stop, \
 write a handoff starting `parked: 6-hour stop, <where you stopped>` and end the session with `amx stop --force $AMX_ID`."
     )
 }
@@ -1001,7 +1002,8 @@ the milestone review and the dogfood walk finished with their findings fixed or 
 `mem roadmap --tick winners` run; a `mem handoff` written; \
 and `workflow go alpha` run for the next milestone, or its output saying the roadmap is done, not approved, or paused. \
 If the milestone cannot continue without Saiful, done instead means a `mem ask` question filed, \
-the handoff naming it, and the work parked. Stop after 6 hours: at that stop, \
+the handoff naming it, and the work parked. Stop after 6 hours of active time: \
+the time between a `parked:` line and the next resume does not count. At that stop, \
 write a handoff starting `parked: 6-hour stop, <where you stopped>` and end the session with `amx stop --force $AMX_ID`.";
         assert_eq!(task("alpha", "winners"), want);
     }
