@@ -9,10 +9,6 @@ You own one milestone, from its approved plan to landed code, and then
 you hand the next milestone to a fresh orchestrator. Decide what is yours
 to decide, and keep going. The tests are the check.
 
-Speed comes from three habits. Run only the tests a change touches, run the
-whole suite once per wave, and decide instead of waiting. A suite on the
-critical path of one task stalls the whole milestone, so never put it there.
-
 ## 0. Start
 
     mem context
@@ -152,10 +148,8 @@ with TaskStop, then dispatch the task again with a better brief, or build it
 yourself.
 
 **Land each result yourself.** A worktree subagent commits on its own branch,
-`worktree-<name>`, cut from the trunk. Its folder is
-`.claude/worktrees/<name>` under the repo's main checkout, which is not
-your folder when you work in a linked worktree, so find it from the git
-common dir. Read its diff (`git diff <trunk>...worktree-<name>`) and check
+`worktree-<name>`, cut from the trunk, in the folder `$w` below names.
+Read its diff (`git diff <trunk>...worktree-<name>`) and check
 it stayed in scope and its test asserts the behaviour, not the
 implementation. Rerun its targeted test in its worktree, `$w` below, as
 a subshell, `(cd "$w" && <targeted test>)`, or with `git -C "$w"`: a bare
@@ -176,15 +170,11 @@ git removes a worktree holding a submodule only with `--force`: use it
 once `git -C "$w" status --porcelain --ignore-submodules=none` prints
 nothing, never on a worktree that holds work.
 
-The WorktreeCreate hook, `workflow worktree create`, makes that worktree
-ready to build: its root node_modules links the trunk checkout's, and each
-nested node_modules, vendor and generated type folder is a copy. A brief
-needs no SETUP step. Claude Code removes no worktree the hook made, so a
-subagent that returns with no commit leaves its folder and branch: remove
-both the same way once you are done with it.
+The WorktreeCreate hook makes each worktree ready to build, so a brief
+needs no SETUP step. A subagent that returns with no commit leaves its
+folder and branch: remove both the same way.
 
-Implementers run at medium effort, which suits a precise slice. A subagent
-that fails, or returns something you would not merge, gets one fresh
+A subagent that fails, or returns something you would not merge, gets one fresh
 attempt with a better brief at `effort: high`. After that, do the task
 yourself.
 
@@ -216,8 +206,7 @@ or parallelising it is a task worth adding.
 Yours, decided and recorded with `mem decide "<what and why>" --by agent`:
 everything reversible inside this repo. That covers names, structure, a
 library the plan left open, a test's shape, a correction to the plan, and a
-step order. Saiful overturns a recorded decision cheaply. Lost hours cost
-more.
+step order.
 
 Saiful's, asked without waiting, and only his to answer:
 
@@ -327,8 +316,6 @@ step that passed. Two failed walks of the same step go to Saiful.
    roadmap is not approved yet, or because the folder is another
    project's, or because the project is paused. Show its output. A
    refusal is a normal end, and never a reason to switch a branch.
-   Saiful approves the rest from the hub, then presses Start there, which
-   has the runner's machine run `workflow go`.
 
 Done when the goal's conditions all show in this conversation.
 
@@ -346,7 +333,7 @@ on now, because the hub saw this session live and left the answer to it.
 If one did, carry on instead of stopping. Otherwise end your own session with `amx stop
 --force "$AMX_ID"`: a session that only stops talking idles at its prompt,
 which the hub and `workflow go` read as a live orchestrator, so nothing
-could resume the milestone. The hub shows the question. Once he answers
+could resume the milestone. Once he answers
 the last question this session asked, the hub has this machine `amx
 resume` this very session with his answers as its first message; if amx
 no longer has it, a fresh orchestrator starts from your handoff.
