@@ -318,7 +318,7 @@ step that passed. Two failed walks of the same step go to Saiful.
    lands. When it prints `full`, the Check waits on the lessons page for
    the next refill.
 4. `mem handoff --set "Next: <next milestone>. <slug> landed at <sha>. <the
-   numbers>."`
+   numbers>."`, and for a `Polish: yes` milestone the lines polish.md names.
 5. `workflow go <project>`. It starts the next milestone's orchestrator in
    its own amx pane, or says the roadmap is done, or refuses because the
    roadmap is not approved yet, or because the folder is another

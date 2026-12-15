@@ -38,3 +38,18 @@ is the next milestone's: at its start (§0) an answered polish question
 whose findings are still open makes the accepted ones its first task,
 built and closed as above, and the rest close as `not taken`, with the
 log line naming the milestone that asked.
+
+## The handoff
+
+A `Polish: yes` milestone's handoff states its own count, `polish:
+<accepted> of <total>`: with 2 of 4 accepted it reads `polish: 2 of 4`,
+and with the answer still open `polish: answer #<id> open, <total>
+findings`. Then the project's total over its polish milestones, from the
+latest count line of each slug, counting only the answered ones and a `0
+findings` line as 0 of 0: `polish so far: 5 of 9 in 2 milestones`.
+
+    mem log --limit 1000 | grep -E '  polish: [0-9]+ (of|findings)'
+
+The trial ends at 2 answered polish milestones. Under half accepted, the
+handoff adds `polish trial: under half, remove`; at half or more, as at 5
+of 9, it adds `polish trial: keep`.

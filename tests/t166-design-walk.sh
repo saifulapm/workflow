@@ -68,4 +68,16 @@ like "$(section skills/orchestrate/SKILL.md '^Read the project.s flake lines' '^
 like "$(section skills/orchestrate/SKILL.md '^Spawn one `dogfooder`' '^Brief the walker')" 'polish\.md' \
 	"orchestrate: a polish pass sends the orchestrator to polish.md"
 
+# Behaviour 4: each polish milestone's handoff states its count, the
+# project's total and, after two, the trial's end.
+like "$verdict" 'handoff states its own count, `polish: <accepted> of <total>`: with 2 of 4 accepted it reads `polish: 2 of 4`' \
+	"polish: the handoff states the milestone's count"
+like "$verdict" '`polish so far: 5 of 9 in 2 milestones`' "polish: the handoff states the project's total"
+like "$verdict" 'mem log "polish: <accepted> of <total> in <slug>"' "polish: each count is logged for the next total"
+like "$verdict" 'Under half accepted, the handoff adds `polish trial: under half, remove`' \
+	"polish: under half at two milestones says remove"
+like "$verdict" 'at half or more, as at 5 of 9, it adds `polish trial: keep`' "polish: 5 of 9 says keep"
+like "$(section skills/orchestrate/SKILL.md '^4\. `mem handoff --set' '^5\. `workflow go')" 'Polish: yes.*polish\.md' \
+	"orchestrate: a polish milestone's handoff adds polish.md's lines"
+
 t_done
