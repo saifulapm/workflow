@@ -120,11 +120,20 @@ pub fn cmd_check_refill() -> i32 {
     for (i, (heading, check)) in oldest.enumerate() {
         append(&mut text, i + 1, heading, check);
     }
-    if !memcli::untick_milestone(PROJECT, SLUG) {
-        warn(format!("check refill: mem would not open {SLUG} again"));
+    // The new plan goes in before the line opens: an open line over the old
+    // plan, whose Checks are built, reads as full and would start again.
+    if let Err(e) = memcli::set_stored_plan(PROJECT, SLUG, &text) {
+        warn(format!("check refill: mem refused the plan {SLUG}: {e}"));
         return exit::FAILED;
     }
-    store(&text, n, "check refill")
+    if !memcli::untick_milestone(PROJECT, SLUG) {
+        warn(format!(
+            "check refill: the plan {SLUG} is stored, but mem would not open its line again"
+        ));
+        return exit::FAILED;
+    }
+    said(n);
+    exit::OK
 }
 
 /// `plan` with the behaviour `n`, a lesson's Check, after its last line.
@@ -141,11 +150,16 @@ fn store(text: &str, n: usize, verb: &str) -> i32 {
         warn(format!("{verb}: mem refused the plan {SLUG}: {e}"));
         return exit::FAILED;
     }
+    said(n);
+    exit::OK
+}
+
+/// How many Checks checks-next holds; at 5, the line that starts it.
+fn said(n: usize) {
     println!("{SLUG} holds {n}");
     if n == FULL {
         println!("run: workflow go {PROJECT} --milestone {SLUG}");
     }
-    exit::OK
 }
 
 /// How many Checks `project`'s checks-next holds: 0 with no stored plan,

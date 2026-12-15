@@ -78,6 +78,7 @@ case "$*" in
   "roadmap --project workflow --untick checks-next")
     sed -i 's/^- \[x\] checks-next /- [ ] checks-next /' "$dir/roadmap.md" ;;
   "plan checks-next --project workflow --stdin")
+    [ -f "$dir/plan-refused" ] && { echo "mem: refused" >&2; exit 2; }
     cat >"$dir/incoming"; sleep 0.3; mv "$dir/incoming" "$dir/plan.md" ;;
   *) echo "fake mem: unexpected $*" >&2; exit 9 ;;
 esac
@@ -301,4 +302,17 @@ fn a_checks_next_that_has_not_landed_is_not_refilled() {
         "{}",
         stderr(&out)
     );
+}
+
+/// An open line over the old plan, whose Checks are built, reads as full and
+/// would start again: a plan mem refuses leaves the line ticked.
+#[test]
+fn a_refill_whose_plan_is_refused_leaves_the_line_ticked() {
+    let w = world("check-refill-refused");
+    w.put("roadmap.md", LANDED);
+    w.put("plan-refused", "");
+    let out = refill(&w);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    let roadmap = std::fs::read_to_string(w.at("roadmap.md")).unwrap();
+    assert!(roadmap.contains("- [x] checks-next Checks"), "{roadmap}");
 }
