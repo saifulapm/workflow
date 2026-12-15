@@ -1391,3 +1391,49 @@ fn a_guard_agent_refusal_logs_the_calls_description() {
         )]
     );
 }
+
+#[test]
+fn a_commit_subject_over_72_characters_is_refused_before_any_hook() {
+    let w = Scratch::new("guard-bash-subject");
+    let repo = repo(&w);
+    let s73 = "a".repeat(73);
+    let s82 = "b".repeat(82);
+    std::fs::write(repo.join("msg.txt"), format!("{s82}\n\nWhy it changed.\n")).unwrap();
+    let out = guard(&repo, &format!("git commit -m \"{s73}\""));
+    assert!(refused(&out, "73 characters, 72 at most"), "{out:?}");
+    for command in [
+        "git commit -F msg.txt".to_string(),
+        format!("git commit -q -F - <<'EOF'\n{s82}\n\nWhy it changed.\nEOF"),
+        format!("git commit -am '{s82}' -- a.txt"),
+        format!("git commit --message={s82}"),
+        format!("git -C {} commit -F msg.txt", repo.display()),
+        format!("git commit -m \"$(cat <<'EOF'\n{s82}\n\nWhy.\nEOF\n)\""),
+    ] {
+        let out = guard(&repo, &command);
+        assert!(
+            refused(&out, "82 characters, 72 at most"),
+            "{command:?}: {out:?}"
+        );
+    }
+}
+
+#[test]
+fn a_commit_subject_of_72_characters_or_none_given_passes() {
+    let w = Scratch::new("guard-bash-subject-ok");
+    let repo = repo(&w);
+    let s72 = "a".repeat(72);
+    let long = "c".repeat(90);
+    for command in [
+        format!("git commit -m \"{s72}\""),
+        format!("git commit -m \"{s72}\" -m \"{long}\""),
+        format!("git commit -q -F - <<'EOF'\nKeep the cart\n\n{long}\nEOF"),
+        format!("git commit -m \"$(cat <<'EOF'\nKeep the cart\n\n{long}\nEOF\n)\""),
+        "git commit".to_string(),
+        "git commit --amend --no-edit".to_string(),
+        "git commit -F missing.txt".to_string(),
+        format!("echo '{long}' | git commit -F -"),
+    ] {
+        let out = guard(&repo, &command);
+        assert!(passes(&out), "{command:?}: {out:?}");
+    }
+}

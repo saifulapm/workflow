@@ -17,6 +17,7 @@ mod playwright;
 mod pnpm;
 mod rm;
 mod snapshot;
+mod subject;
 mod suite;
 mod tick;
 mod tmp;
@@ -48,8 +49,8 @@ pub struct Call<'a> {
 }
 
 /// Each rule's refusal for a call, or None. The first refusal is the one
-/// the agent reads; pnpm's, whose message names the command to run instead,
-/// comes last.
+/// the agent reads; those whose message counts or names something come
+/// after, pnpm's, which names the command to run instead, last.
 const RULES: &[fn(&Call) -> Option<&'static str>] = &[
     chain::refusal,
     pkill::refusal,
@@ -92,6 +93,7 @@ pub fn cmd_guard_bash() -> i32 {
         .iter()
         .find_map(|rule| rule(&call))
         .map(String::from)
+        .or_else(|| subject::refusal(&call))
         .or_else(|| pnpm::refusal(&call));
     match refusal {
         Some(reason) => {

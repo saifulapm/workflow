@@ -31,6 +31,8 @@ pub struct Simple {
     /// How many subshells it runs inside: `( )`, `$( )` and backticks.
     pub depth: usize,
     pub then: Op,
+    /// The body of its last heredoc, which bash gives it as stdin.
+    pub heredoc: Option<String>,
 }
 
 /// The simple commands of `line` in order, or None when it is no command
@@ -143,8 +145,8 @@ pub fn commands(line: &str) -> Option<Vec<Simple>> {
                     i += 1;
                 }
                 // The command being read is pushed at this index when it ends.
-                let owner = (!quoted).then_some(lexer.out.len());
-                lexer.heredocs.push((delimiter, strip_tabs, owner));
+                let owner = lexer.out.len();
+                lexer.heredocs.push((delimiter, strip_tabs, owner, quoted));
             }
             '(' => {
                 // `$(` opens a subshell as `(` does; `$((` an arithmetic one,
@@ -195,9 +197,10 @@ struct Lexer {
     depth: usize,
     in_tick: bool,
     /// The heredocs opened on this line, whose bodies start at its end: the
-    /// delimiter, whether `<<-` strips tabs, and for an unquoted delimiter,
-    /// which bash expands the body of, the index in `out` of its command.
-    heredocs: Vec<(String, bool, Option<usize>)>,
+    /// delimiter, whether `<<-` strips tabs, the index in `out` of its
+    /// command, and whether the delimiter is quoted, so bash expands nothing
+    /// in the body.
+    heredocs: Vec<(String, bool, usize, bool)>,
 }
 
 impl Lexer {
@@ -229,13 +232,15 @@ impl Lexer {
             substitutes,
             depth: self.depth,
             then,
+            heredoc: None,
         });
     }
 
     /// Past the bodies of the heredocs opened on the line that ended at
     /// `i`: each runs to a line that is its delimiter alone.
     fn skip_heredocs(&mut self, chars: &[char], mut i: usize) -> usize {
-        for (delimiter, strip_tabs, owner) in std::mem::take(&mut self.heredocs) {
+        for (delimiter, strip_tabs, owner, quoted) in std::mem::take(&mut self.heredocs) {
+            let mut body = String::new();
             while i < chars.len() {
                 let end = chars[i..]
                     .iter()
@@ -251,11 +256,17 @@ impl Lexer {
                 if line == delimiter {
                     break;
                 }
-                if let Some(command) = owner.and_then(|n| self.out.get_mut(n))
+                body.push_str(line);
+                body.push('\n');
+                if let Some(command) = self.out.get_mut(owner)
+                    && !quoted
                     && substitutes(line)
                 {
                     command.substitutes = true;
                 }
+            }
+            if let Some(command) = self.out.get_mut(owner) {
+                command.heredoc = Some(body);
             }
         }
         i

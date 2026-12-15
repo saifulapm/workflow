@@ -49,7 +49,7 @@ const EXEMPT_FILES: &[&str] = &[".mem-outbox.json"];
 const SWEEP_COMMITS: usize = 200;
 
 /// Past this a subject wraps in `git log --oneline` and most review tools.
-const SUBJECT_MAX: usize = 72;
+pub(crate) const SUBJECT_MAX: usize = 72;
 
 /// Excerpts are cut here so a minified line does not flood the report.
 const EXCERPT_MAX: usize = 120;
