@@ -206,6 +206,10 @@ fn the_edit_entry_refuses_an_edit_while_the_suite_runs_and_passes_an_old_workflo
 }
 
 fn guard_agent(subagent: &str, prompt: &str) -> Output {
+    guard_agent_in("/repo", subagent, prompt)
+}
+
+fn guard_agent_in(cwd: &str, subagent: &str, prompt: &str) -> Output {
     let input = serde_json::json!({
         "hook_event_name": "PreToolUse",
         "tool_name": "Agent",
@@ -214,7 +218,7 @@ fn guard_agent(subagent: &str, prompt: &str) -> Output {
             "subagent_type": subagent,
             "prompt": prompt,
         },
-        "cwd": "/repo",
+        "cwd": cwd,
     })
     .to_string();
     let mut command = Command::new(env!("CARGO_BIN_EXE_workflow"));
@@ -353,4 +357,53 @@ fn the_agent_entry_refuses_a_brief_without_lint_and_passes_an_old_workflow() {
     );
     let old = run(&w.at("old"));
     assert_eq!(old.status.code(), Some(0), "{old:?}");
+}
+
+const LINTED: &str = "node_modules/.bin/oxlint app";
+
+/// A checkout whose pre-commit hook runs the whole suite.
+fn suite_repo(tag: &str) -> Scratch {
+    let work = Scratch::new(tag);
+    work.mkdir(".git");
+    work.put("scripts/pre-commit", "#!/bin/sh\npnpm run test\n");
+    work
+}
+
+fn guard_brief_in(work: &Scratch, subagent: &str, extra: &str) -> Output {
+    let prompt = format!("{}{extra}\n", brief(LINTED));
+    guard_agent_in(work.path().to_str().unwrap(), subagent, &prompt)
+}
+
+/// A suite-hook repo's commit runs the whole suite, so a brief that says
+/// "commit" with no `--no-verify` sends every implementer through it.
+#[test]
+fn in_a_suite_hook_repo_a_brief_must_skip_the_hook_or_not_commit() {
+    let work = suite_repo("brief-suite");
+    let refused = guard_brief_in(&work, "implementer", "Then commit.");
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("this repo's hook runs the whole suite"),
+        "{refused:?}"
+    );
+    let silent = guard_brief_in(&work, "implementer", "");
+    assert_eq!(silent.status.code(), Some(2), "{silent:?}");
+    let half = guard_brief_in(&work, "implementer", "Then git commit --no-verify.");
+    assert_eq!(half.status.code(), Some(2), "{half:?}");
+    for extra in [
+        "Run workflow hygiene --staged, then git commit --no-verify.",
+        "Stage your change and do not commit.",
+    ] {
+        let out = guard_brief_in(&work, "implementer", extra);
+        assert_eq!(out.status.code(), Some(0), "{extra}: {out:?}");
+    }
+    let scout = guard_brief_in(&work, "scout", "Then commit.");
+    assert_eq!(scout.status.code(), Some(0), "{scout:?}");
+}
+
+#[test]
+fn outside_a_suite_hook_repo_a_commit_brief_passes() {
+    let work = Scratch::new("brief-plain");
+    work.mkdir(".git");
+    let out = guard_brief_in(&work, "implementer", "Then commit.");
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
 }

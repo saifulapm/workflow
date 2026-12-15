@@ -78,6 +78,35 @@ pub fn verify_names_a_lint(prompt: &str) -> bool {
     })
 }
 
+/// The phrases that tell an implementer not to commit.
+const NO_COMMIT: &[&str] = &[
+    "do not commit",
+    "don't commit",
+    "never commit",
+    "no commit",
+    "not commit",
+];
+
+/// The refusal of `prompt`, an implementer's brief written in `cwd`, when
+/// `cwd` is a repo whose hook runs the whole suite and the brief neither
+/// names `workflow hygiene --staged` with `--no-verify` nor says not to
+/// commit. The implementer commits by default, and that commit runs the suite.
+pub fn suite_hook_refusal(prompt: &str, cwd: &Path) -> Option<String> {
+    if !crate::suite_hook::runs_suite(cwd) {
+        return None;
+    }
+    let text = prompt.to_lowercase();
+    let skips_hook = text.contains("workflow hygiene --staged") && text.contains("--no-verify");
+    if skips_hook || NO_COMMIT.iter().any(|phrase| text.contains(phrase)) {
+        return None;
+    }
+    Some(
+        "workflow guard refused this on purpose: this repo's hook runs the whole suite, and this brief lets the implementer commit through it.\n\
+         Brief it to run workflow hygiene --staged and the touched tests, then git commit --no-verify; or to stage and not commit."
+            .to_string(),
+    )
+}
+
 pub const RUNS_PNPM: &str = "workflow guard refused this on purpose: this implementer brief's VERIFY runs pnpm, which its worktree's linked node_modules refuses.";
 
 /// The refusal of `prompt`, an implementer's brief written in `cwd`, when
