@@ -240,8 +240,9 @@ Never weaken, skip or delete a test to make it pass. Never push, but for
 
 ## 5. Review once
 
-When every task has landed and the suite is green, spawn one `reviewer`
-subagent. Give it the commit range of this milestone, the plan slug, the
+Before the review, run every check the plan's own sections name, not only
+the tasks' checks, and fix what fails. When every task has landed and the
+suite is green, spawn one `reviewer` subagent. Give it the commit range of this milestone, the plan slug, the
 spec sections and the plan's review focus, word for word, and each
 correction to the plan you recorded with `mem decide`. It returns
 findings marked `[blocks]` or `[later]`.

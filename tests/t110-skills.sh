@@ -276,3 +276,16 @@ like "$cadence" 'One in a file the diff never touched is a finding: file it with
 start=$(section skills/orchestrate/SKILL.md '^## 0\.' '^## 1\.')
 like "$start" "Read the project's flake lines, .mem log --limit 1000 [|] grep -F 'flake: '.: a test file with lines in two milestones and no fix since is your first task: fix its cause, or delete it with the reason written\." \
 	"orchestrate: a file that flaked in two milestones is the first task"
+
+# A mock written from memory passed while the real API answered otherwise,
+# and a test of a two-guard behaviour stayed green with either guard gone.
+red=$(section skills/tdd/SKILL.md '^## 2\. Red' '^## 3\. Green')
+like "$red" 'A mock at a boundary takes its behaviour from a source outside the test: a recorded response, the dependency.s docs or types, or a contract test\.' \
+	"tdd: a mock takes its behaviour from outside the test"
+like "$red" 'mock drift' "tdd: it names mock drift"
+green=$(section skills/tdd/SKILL.md '^## 3\. Green' '^## 4\. Commit')
+like "$green" 'When a behaviour rests on more than one guard, break each guard alone: the test fails each time\.' \
+	"tdd: each guard alone is proved"
+review=$(section skills/orchestrate/SKILL.md '^## 5\.' '^## 6\.')
+like "$review" "Before the review, run every check the plan's own sections name, not only the tasks' checks" \
+	"orchestrate: the plan's own checks run before the review"

@@ -46,6 +46,11 @@ data the test built while the subject never runs. Rewrite such a test to call
 the subject with one concrete input and assert the literal output, or the
 effect a user sees.
 
+A mock at a boundary takes its behaviour from a source outside the test: a
+recorded response, the dependency's docs or types, or a contract test. A
+mock written from memory drifts from the real dependency (mock drift), and
+the test then passes against a dependency that answers otherwise.
+
 ## 3. Green
 
 Write the smallest code that turns the test green. No speculative options,
@@ -63,7 +68,8 @@ skipping or deleting the test.
 
 Then break the code once: change the line behind the expected value (flip
 the condition, return the old value), watch your test fail, and revert. A
-test that stays green on broken code tests nothing.
+test that stays green on broken code tests nothing. When a behaviour rests
+on more than one guard, break each guard alone: the test fails each time.
 
 The same error twice: stop guessing. Follow the diagnose skill from its
 tight loop, and ask the advisor tool when Claude Code offers it.
