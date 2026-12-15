@@ -16,7 +16,8 @@ filed them, and attach each before image (`mem evidence cat <finding id> >
 
 A question carries at most 5 files: past 5 findings, attach the images of
 1 to 5 and name each later finding's id, whose image the hub's evidence
-page shows. A pass that finds nothing asks nothing and logs `mem log
+page shows. A re-walk's brief leaves the `Polish:` line out, so a
+milestone asks one question. A pass that finds nothing asks nothing and logs `mem log
 "polish: 0 findings in <slug>"`.
 
 ## The answer
@@ -35,7 +36,8 @@ The milestone lands without the answer: build, review and land as the
 skill says, and never wait on it. An answer in before §7 is this
 milestone's. An answer that comes after the landing
 is the next milestone's: at its start (§0) an answered polish question
-whose findings are still open makes the accepted ones its first task,
+(`mem questions`; `mem show <id>` gives its full text, each number with
+its finding id) whose findings are still open makes the accepted ones its first task,
 built and closed as above, and the rest close as `not taken`, with the
 log line naming the milestone that asked.
 
@@ -52,4 +54,6 @@ findings` line as 0 of 0: `polish so far: 5 of 9 in 2 milestones`.
 
 The trial ends at 2 answered polish milestones. Under half accepted, the
 handoff adds `polish trial: under half, remove`; at half or more, as at 5
-of 9, it adds `polish trial: keep`.
+of 9, it adds `polish trial: keep`; 0 of 0 is under half. A milestone
+that closes an earlier milestone's polish findings writes these lines too,
+so a late second answer still ends the trial.

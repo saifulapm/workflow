@@ -257,9 +257,8 @@ Spawn one `dogfooder` subagent. Give it the milestone's Show path (the
 roadmap line's `Show:` and the plan's behaviours, as numbered steps
 a user takes), the project's launch command, and the `verify` wiki page when
 the project has one, and the writes the plan lets one party cause (a form,
-a webhook, a message), for its forged-write check. Add the plan's
-`Artifacts:` links and its `Polish:` line. After a polish pass, follow
-polish.md. It walks the real product on an isolated surface and files each defect with `mem finding add`. A UI-free milestone, such as a
+a webhook, a message), for its forged-write check, and the plan's
+`Artifacts:` links and `Polish:` line. It walks the real product on an isolated surface and files each defect with `mem finding add`. A UI-free milestone, such as a
 library or an internal refactor, has its walk replaced by running its
 examples or CLI once yourself. A walk you run ends as the dogfooder's
 does, with `mem log "walked <milestone> at <sha>"` once every step passed,
@@ -272,7 +271,8 @@ Brief the walker to append one line per step to
 A walk with no new line for 15 minutes has stalled: stop it and launch a
 fresh walker that starts from the last step the file shows.
 
-Fix each finding (`mem finding list --open`) with the diagnose skill. Its
+Fix each finding (`mem finding list --open`) with the diagnose skill, but
+a `polish:` one: follow polish.md. Its
 tight loop starts from the finding's evidence, and the fix closes it with
 `mem finding close <id> --by <commit>`. A finding no tight loop reproduces
 closes with `--by "not reproduced: <what you ran>"`. A taste call goes to

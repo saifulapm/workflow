@@ -12,7 +12,7 @@ mock=$(section skills/dogfood/SKILL.md '^### Mockup images' '^### The polish pas
 like "$mock" '^### Mockup images This applies only when the brief gives the plan.s `Artifacts:` links\. A plan with no such line gets none of these steps\.' \
 	"dogfood: the mockup image starts by saying it needs an Artifacts line"
 like "$mock" "in Saiful's Chromium" "dogfood: the artifact is shot in Saiful's Chromium"
-like "$mock" "resize to the Show path's viewport [(]1280 px wide when the plan names none[)]" \
+like "$mock" "resize to the Show path's viewport [(]1280 px wide when the plan names none[)], 800 px high unless it names a height" \
 	"dogfood: both shots take the Show path's viewport, 1280 px by default"
 like "$mock" 'ffmpeg -y -i mockup\.png -i built\.png -filter_complex hstack=inputs=2 mockup-<n>\.png' \
 	"dogfood: the two shots join mockup left with ffmpeg's hstack"
@@ -40,7 +40,7 @@ like "$polish" "Network.emulateNetworkConditions.*Network.setCacheDisabled|Netwo
 like "$polish" "observe[(][{]type: 'layout-shift', buffered: true[}][)]" "dogfood: the layout shifts are read with a buffered observer"
 like "$polish" '4\. Each finding filed with a before image.*mem finding add --milestone <slug> --step polish "polish: <what is wrong, and where>" --evidence before-<n>\.png' \
 	"dogfood: polish step 4 files each finding with its before image"
-like "$(section skills/orchestrate/SKILL.md '^Spawn one `dogfooder`' '^Brief the walker')" "its .Polish:. line" \
+like "$(section skills/orchestrate/SKILL.md '^Spawn one `dogfooder`' '^Brief the walker')" "and .Polish:. line" \
 	"orchestrate: the walker's brief carries the plan's Polish line"
 
 # Behaviour 3: one question numbers the polish findings, and the milestone
@@ -61,12 +61,12 @@ like "$verdict" 'An answer of `none` closes them all as `not taken`.*with 4 find
 like "$verdict" 'A pass that finds nothing asks nothing and logs `mem log "polish: 0 findings in <slug>"`' \
 	"polish: a pass with no findings asks nothing"
 like "$verdict" 'The milestone lands without the answer.*never wait on it' "polish: the milestone does not wait on the answer"
-like "$verdict" 'at its start [(]§0[)] an answered polish question whose findings are still open makes the accepted ones its first task' \
+like "$verdict" 'at its start [(]§0[)] an answered polish question [(][^)]*[)] whose findings are still open makes the accepted ones its first task' \
 	"polish: a late answer is the next milestone's first task"
 like "$(section skills/orchestrate/SKILL.md '^Read the project.s flake lines' '^When the handoff')" \
 	'polish:.*findings.*polish\.md' "orchestrate: the start reads a late polish answer through polish.md"
-like "$(section skills/orchestrate/SKILL.md '^Spawn one `dogfooder`' '^Brief the walker')" 'polish\.md' \
-	"orchestrate: a polish pass sends the orchestrator to polish.md"
+like "$(section skills/orchestrate/SKILL.md '^Fix each finding' '^## 7')" 'with the diagnose skill, but a .polish:. one: follow polish\.md' \
+	"orchestrate: a polish finding waits on Saiful's verdict, not the fix loop"
 
 # Behaviour 4: each polish milestone's handoff states its count, the
 # project's total and, after two, the trial's end.
@@ -79,5 +79,14 @@ like "$verdict" 'Under half accepted, the handoff adds `polish trial: under half
 like "$verdict" 'at half or more, as at 5 of 9, it adds `polish trial: keep`' "polish: 5 of 9 says keep"
 like "$(section skills/orchestrate/SKILL.md '^4\. `mem handoff --set' '^5\. `workflow go')" 'Polish: yes.*polish\.md' \
 	"orchestrate: a polish milestone's handoff adds polish.md's lines"
+
+# The review of d1-design: the trial's end, a late answer, a re-walk.
+like "$verdict" 'The trial ends at 2 answered polish milestones\.' "polish: the trial verdict waits for two milestones"
+like "$verdict" 'A milestone that closes an earlier milestone.s polish findings writes these lines too' \
+	"polish: a late second answer still ends the trial"
+like "$verdict" 'A re-walk.s brief leaves the `Polish:` line out' "polish: a re-walk asks no second question"
+like "$verdict" 'mem questions.*mem show <id>' "polish: the start finds a late answer with mem questions"
+like "$polish" 'Append a line to the progress file as each polish step ends' "dogfood: the polish pass keeps the walk log moving"
+like "$mock" 'a Chromium that does not attach' "dogfood: a Chromium that will not attach is a link that cannot open"
 
 t_done

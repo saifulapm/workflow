@@ -561,8 +561,6 @@ fn idea_records_an_idea() {
     );
 }
 
-/// 25 calls in 14 days guessed `mem finding list --milestone <slug>` and
-/// failed (audit-mem-2026-11-05).
 /// A polish finding Saiful did not accept closes `--by "not taken"`; the
 /// list printed it `fixed`, like one a commit fixed, so nobody reading it
 /// could tell the two apart.
@@ -620,6 +618,8 @@ fn finding_list_prints_not_taken_for_a_finding_closed_as_not_taken() {
     );
 }
 
+/// 25 calls in 14 days guessed `mem finding list --milestone <slug>` and
+/// failed (audit-mem-2026-11-05).
 #[test]
 fn finding_list_narrows_to_one_milestone() {
     let w = World::new("records-finding-milestone");

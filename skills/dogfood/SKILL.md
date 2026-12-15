@@ -148,7 +148,7 @@ This applies only when the brief gives the plan's `Artifacts:` links. A
 plan with no such line gets none of these steps. For each link, numbered
 from 1, in Saiful's Chromium (attached as in §1): open the link in a tab
 of your own, resize to the Show path's viewport (1280 px wide when the
-plan names none), and shoot the viewport, not the full page, as
+plan names none), 800 px high unless it names a height, and shoot the viewport, not the full page, as
 `mockup.png`. Shoot the screen the walk built for it at the same size as
 `built.png`, then join them, the mockup on the left:
 
@@ -157,7 +157,7 @@ plan names none), and shoot the viewport, not the full page, as
 
 Two shots of 1280 by 800 give one image of 2560 by 800. When a link
 cannot be opened (a login wall, a page that says it cannot be found, a
-cloud walk, where `device browser` takes no screenshot), log `mem log "no
+Chromium that does not attach, a cloud walk, where `device browser` takes no screenshot), log `mem log "no
 mockup image: <link>: <why>"` and go on: it fails no step and files no
 finding. Your report lists each image and says nothing about which side
 is better. Saiful judges.
@@ -166,7 +166,7 @@ is better. Saiful judges.
 
 This runs only when the brief gives the plan's line `Polish: yes`, and
 only after every step of the Show path passed. Each finding's text starts
-`polish:`.
+`polish:`. Append a line to the progress file as each polish step ends.
 
 1. Each screen of the Show path at 390 px and at 1440 px wide.
 2. Each flow of the Show path with the keyboard only: Tab, Shift+Tab,
