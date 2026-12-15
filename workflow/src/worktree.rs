@@ -13,6 +13,8 @@
 //! copied with `cp -a`. A linked nested node_modules resolves a workspace sibling to the
 //! trunk's source through its relative links, and a linked vendor broke Pest.
 //! A copy that fails is reported and skipped: the worktree still comes up.
+//! It also gets each ignored file of the trunk that sits beside a tracked
+//! file and is under 20 MB, so a test that loads a `.wasm` or `.dev.vars` runs.
 //!
 //! Removing one keeps any work: git refuses a worktree with uncommitted or
 //! untracked files, and the branch stays when it holds a commit no other
@@ -73,6 +75,7 @@ pub fn cmd_worktree_create() -> i32 {
         return exit::FAILED;
     }
     bring_installs(&trunk, &dir);
+    bring_ignored(&trunk, &dir);
     bring_submodules(&trunk, &dir);
     println!("{}", dir.display());
     exit::OK
@@ -149,6 +152,57 @@ fn bring_installs(trunk: &Path, dir: &Path) {
                 &dir.join(&package).join(name),
             );
         }
+    }
+}
+
+/// The largest ignored file `bring_ignored` copies.
+const IGNORED_LIMIT: u64 = 20 * 1024 * 1024;
+
+/// Copy each ignored, untracked file of the trunk whose own folder holds a
+/// tracked file, such as a wasm codec or a `.dev.vars` a test reads. A wholly
+/// ignored folder (a build output, an install) is never walked or copied, and
+/// a file of 20 MB or more is left out with a note.
+fn bring_ignored(trunk: &Path, dir: &Path) {
+    let git = Git::at(trunk);
+    let tracked: std::collections::BTreeSet<PathBuf> = git
+        .bytes(&["ls-files", "-z"])
+        .split(|&b| b == 0)
+        .filter(|path| !path.is_empty())
+        .filter_map(|path| Path::new(std::str::from_utf8(path).ok()?).parent())
+        .map(Path::to_path_buf)
+        .collect();
+    let listed = git.bytes(&[
+        "ls-files",
+        "-z",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+        "--directory",
+    ]);
+    for path in listed.split(|&b| b == 0) {
+        let Ok(path) = std::str::from_utf8(path) else {
+            continue;
+        };
+        let path = Path::new(path);
+        // `--directory` shows a wholly ignored folder as `folder/`.
+        if path.as_os_str().is_empty() || path.to_string_lossy().ends_with('/') {
+            continue;
+        }
+        if !path.parent().is_some_and(|folder| tracked.contains(folder)) {
+            continue;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(trunk.join(path)) else {
+            continue;
+        };
+        if meta.is_file() && meta.len() >= IGNORED_LIMIT {
+            warn(format!(
+                "worktree create: left out {}, {} MB, over 20 MB",
+                path.display(),
+                meta.len() / (1024 * 1024)
+            ));
+            continue;
+        }
+        copy(&trunk.join(path), &dir.join(path));
     }
 }
 

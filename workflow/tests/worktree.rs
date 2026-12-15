@@ -319,6 +319,76 @@ fn a_tracked_file_of_the_same_name_is_never_overwritten() {
     );
 }
 
+/// A trunk whose ignored files sit beside tracked ones in `apps/api/src/media`
+/// and at the root, plus a wholly ignored `data/target` folder.
+fn ignored_repo(w: &Scratch) -> PathBuf {
+    let main = pnpm_repo(w, "repo");
+    w.put(
+        "repo/.gitignore",
+        "node_modules\nvendor\n*.wasm\n.dev.vars\ndata/target/\n*.bin\n",
+    );
+    w.put("repo/apps/api/src/media/a.ts", "export {}\n");
+    w.put("repo/data/keep.txt", "k\n");
+    git(&main, &["add", "."]);
+    git(&main, &["commit", "-qm", "Media"]);
+    main
+}
+
+#[test]
+fn an_ignored_file_beside_a_tracked_one_comes_with_the_trunks_bytes() {
+    let w = Scratch::new("wt-ignored");
+    let main = ignored_repo(&w);
+    let wasm: &[u8] = &[0, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 0xff];
+    std::fs::write(main.join("apps/api/src/media/codec.wasm"), wasm).unwrap();
+    w.put("repo/.dev.vars", "KEY=1\n");
+    let out = create(&main);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let dir = printed(&out);
+    assert_eq!(
+        std::fs::read(dir.join("apps/api/src/media/codec.wasm")).unwrap(),
+        wasm
+    );
+    assert_eq!(
+        std::fs::read_link(dir.join("node_modules")).unwrap(),
+        main.join("node_modules")
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join(".dev.vars")).unwrap(),
+        "KEY=1\n"
+    );
+    for other in ["apps/api", "apps/api/src", "apps/api/src/media", "apps/web"] {
+        assert!(!dir.join(other).join(".dev.vars").exists(), "{other}");
+    }
+}
+
+#[test]
+fn a_wholly_ignored_folder_is_left_out() {
+    let w = Scratch::new("wt-ignored-folder");
+    let main = ignored_repo(&w);
+    w.put("repo/data/target/x.bin", "x\n");
+    // `apps` holds tracked folders, but no tracked file of its own.
+    w.put("repo/apps/stray.bin", "x\n");
+    let out = create(&main);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let dir = printed(&out);
+    assert!(!dir.join("data/target").exists());
+    assert!(!dir.join("apps/stray.bin").exists());
+}
+
+#[test]
+fn an_ignored_file_of_21_mb_is_left_out_and_named_on_stderr() {
+    let w = Scratch::new("wt-ignored-big");
+    let main = ignored_repo(&w);
+    std::fs::write(main.join("data/big.bin"), vec![0u8; 21 * 1024 * 1024]).unwrap();
+    let out = create(&main);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let dir = printed(&out);
+    assert!(!dir.join("data/big.bin").exists());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("data/big.bin"), "{err}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout).lines().count(), 1);
+}
+
 fn remove(dir: &Path) -> Output {
     let input = serde_json::json!({
         "hook_event_name": "WorktreeRemove",
