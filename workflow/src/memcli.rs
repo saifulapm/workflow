@@ -284,6 +284,54 @@ pub fn roadmap(project: &str) -> Option<String> {
     ok.then_some(out)
 }
 
+/// A project's wiki page, verbatim. `None` when there is none or mem cannot
+/// say.
+pub fn wiki(project: &str, slug: &str) -> Option<String> {
+    let (ok, out) = capture(&["wiki", slug, "--project", project])?;
+    ok.then_some(out)
+}
+
+/// A milestone's stored plan: `Ok(None)` when mem has none, `Err` with mem's
+/// words when it cannot say, so a caller never takes a failed read for an
+/// empty plan and writes over the real one.
+pub fn stored_plan(project: &str, slug: &str) -> Result<Option<String>, String> {
+    let out = Command::new(bin())
+        .args(["plan", slug, "--project", project])
+        .output()
+        .map_err(|e| format!("cannot run {}: {e}", bin()))?;
+    let err = String::from_utf8_lossy(&out.stderr);
+    if out.status.success() {
+        Ok(Some(String::from_utf8_lossy(&out.stdout).into_owned()))
+    } else if err.contains("no stored plan") {
+        Ok(None)
+    } else {
+        Err(err.trim().to_string())
+    }
+}
+
+/// Store `text` as a milestone's plan; `Err` with mem's words on a refusal.
+pub fn set_stored_plan(project: &str, slug: &str, text: &str) -> Result<(), String> {
+    use std::io::Write;
+    let mut child = Command::new(bin())
+        .args(["plan", slug, "--project", project, "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("cannot run {}: {e}", bin()))?;
+    let wrote = child
+        .stdin
+        .take()
+        .map(|mut stdin| stdin.write_all(text.as_bytes()));
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("mem plan: {e}"))?;
+    match wrote {
+        Some(Ok(())) if out.status.success() => Ok(()),
+        _ => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
+    }
+}
+
 /// A project's latest handoff, verbatim. `None` when there is none or mem
 /// cannot say.
 pub fn handoff(project: &str) -> Option<String> {

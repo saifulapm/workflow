@@ -1,0 +1,222 @@
+//! `workflow check add <heading>` through the real binary, with a script in
+//! the place of mem (`$WORKFLOW_MEM`): `wiki lessons` prints the lessons
+//! page, and `plan checks-next` reads and, with --stdin, writes the stored
+//! plan in a file, the way mem refuses a missing one (exit 1, "no stored
+//! plan"). The write waits a little, so two adds started together overlap.
+
+#[path = "../src/scratch.rs"]
+mod scratch;
+
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::RwLock;
+
+use scratch::Scratch;
+
+/// A child forked while another test's fake mem is still open for writing
+/// holds that file open, and its exec then fails with "Text file busy".
+static FORKS: RwLock<()> = RwLock::new(());
+
+const PLAN_VALUES: &str =
+    "2026-12-14: a plan named values the API does not take (ebdfy-admin m57, again)";
+
+/// A lessons page with six unenforced Checks, one enforced and one judgement.
+const LESSONS: &str = "# Lessons
+
+Read at start.
+
+## 2026-12-15: a parked handoff named the resuming task itself
+Judgement: a parked handoff's resume test names only outside events.
+
+## 2026-12-15: a commit subject over 72 characters cost a gate
+Check: unenforced, so a task: `workflow guard` refuses a long subject.
+
+## 2026-12-14: a rebase resolution committed git's diff3 base marker
+Check: unenforced, so a task: hygiene refuses a staged `|||||||` line.
+
+## 2026-12-14: a plan named values the API does not take (ebdfy-admin m57, again)
+Check: unenforced, so a task: the plan skill checks each value a plan's Decisions list against the API schema.
+
+## 2026-12-14: an orchestrator's cleanup deleted a walk's cited screenshots
+Check: unenforced, so a task: `workflow guard` refuses an `rm -rf` of a cited folder.
+
+## 2026-12-13: a worktree lacked codec.wasm, a sixth time
+Check: unenforced, so a task: `workflow worktree create` copies ignored files a test loads.
+
+## 2026-12-13: a lint check cut by head hid errors
+Check: unenforced, so a task: `workflow guard` refuses a lint piped into head.
+
+## 2026-12-11: a reaped wave suite parked a finished milestone
+Check: enforced by workflow/src/guard_bash/suite.rs
+";
+
+/// Every unenforced heading of [`LESSONS`], oldest last as the page has them.
+const HEADINGS: [&str; 6] = [
+    "2026-12-15: a commit subject over 72 characters cost a gate",
+    "2026-12-14: a rebase resolution committed git's diff3 base marker",
+    PLAN_VALUES,
+    "2026-12-14: an orchestrator's cleanup deleted a walk's cited screenshots",
+    "2026-12-13: a worktree lacked codec.wasm, a sixth time",
+    "2026-12-13: a lint check cut by head hid errors",
+];
+
+fn world(tag: &str) -> Scratch {
+    let w = Scratch::new(tag);
+    w.put("lessons.md", LESSONS);
+    let _writing = FORKS.write().unwrap_or_else(|e| e.into_inner());
+    w.script(
+        "mem",
+        r#"
+dir=$(dirname "$0")
+echo "$*" >>"$dir/mem.log"
+case "$*" in
+  "wiki lessons --project workflow") cat "$dir/lessons.md" ;;
+  "plan checks-next --project workflow")
+    [ -e "$dir/plan.md" ] || { echo "mem: no stored plan 'checks-next'" >&2; exit 1; }
+    cat "$dir/plan.md" ;;
+  "plan checks-next --project workflow --stdin")
+    cat >"$dir/incoming"; sleep 0.3; mv "$dir/incoming" "$dir/plan.md" ;;
+  *) echo "fake mem: unexpected $*" >&2; exit 9 ;;
+esac
+"#,
+    );
+    w
+}
+
+fn command(w: &Scratch, heading: &str) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_workflow"));
+    cmd.args(["check", "add", heading])
+        .env("WORKFLOW_MEM", w.at("mem"))
+        .env("HOME", w.path())
+        .env_remove("XDG_STATE_HOME");
+    cmd
+}
+
+fn add(w: &Scratch, heading: &str) -> Output {
+    let _forking = FORKS.read().unwrap_or_else(|e| e.into_inner());
+    command(w, heading).output().unwrap()
+}
+
+fn spawn(w: &Scratch, heading: &str) -> Child {
+    let _forking = FORKS.read().unwrap_or_else(|e| e.into_inner());
+    command(w, heading)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+fn stdout(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn stderr(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+/// The stored plan's behaviour headings, as `### N. <heading>` lines.
+fn behaviours(w: &Scratch) -> Vec<String> {
+    std::fs::read_to_string(w.at("plan.md"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| line.starts_with("### "))
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn the_first_add_stores_the_plan_with_the_lessons_check() {
+    let w = world("check-first");
+    let out = add(&w, PLAN_VALUES);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "checks-next holds 1\n");
+    let plan = std::fs::read_to_string(w.at("plan.md")).unwrap();
+    assert!(plan.starts_with("# plan: checks-next\n"), "{plan}");
+    assert_eq!(behaviours(&w), [format!("### 1. {PLAN_VALUES}")]);
+    assert!(
+        plan.contains(
+            "Check: unenforced, so a task: the plan skill checks each value a plan's Decisions list against the API schema."
+        ),
+        "{plan}"
+    );
+}
+
+#[test]
+fn a_heading_without_an_unenforced_check_is_refused() {
+    let w = world("check-unknown");
+    for heading in [
+        "2026-12-11: a reaped wave suite parked a finished milestone",
+        "2026-12-15: a parked handoff named the resuming task itself",
+        "2026-12-01: no such lesson",
+    ] {
+        let out = add(&w, heading);
+        assert_eq!(out.status.code(), Some(2), "{heading}");
+        assert!(
+            stderr(&out).contains("no unenforced Check with that heading"),
+            "{heading}: {}",
+            stderr(&out)
+        );
+    }
+    assert!(!w.at("plan.md").exists());
+}
+
+#[test]
+fn the_same_heading_twice_is_kept_once() {
+    let w = world("check-twice");
+    assert_eq!(add(&w, PLAN_VALUES).status.code(), Some(0));
+    let out = add(&w, PLAN_VALUES);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "already in checks-next\n");
+    assert_eq!(behaviours(&w).len(), 1);
+}
+
+#[test]
+fn the_fifth_add_names_the_line_to_run_and_a_sixth_is_refused() {
+    let w = world("check-fifth");
+    for (n, heading) in HEADINGS[..4].iter().enumerate() {
+        let out = add(&w, heading);
+        assert_eq!(stdout(&out), format!("checks-next holds {}\n", n + 1));
+    }
+    let fifth = add(&w, HEADINGS[4]);
+    assert_eq!(fifth.status.code(), Some(0));
+    assert_eq!(
+        stdout(&fifth),
+        "checks-next holds 5\nrun: workflow go workflow --milestone checks-next\n"
+    );
+    let sixth = add(&w, HEADINGS[5]);
+    assert_eq!(sixth.status.code(), Some(2));
+    assert!(
+        stderr(&sixth).contains("checks-next is full (5); it runs first"),
+        "{}",
+        stderr(&sixth)
+    );
+    let held = behaviours(&w);
+    assert_eq!(held.len(), 5);
+    for (n, heading) in HEADINGS[..5].iter().enumerate() {
+        assert_eq!(held[n], format!("### {}. {heading}", n + 1));
+    }
+}
+
+#[test]
+fn two_adds_at_once_both_keep_their_lines() {
+    let w = world("check-race");
+    let one = spawn(&w, HEADINGS[0]);
+    let two = spawn(&w, HEADINGS[1]);
+    let one = one.wait_with_output().unwrap();
+    let two = two.wait_with_output().unwrap();
+    assert_eq!(one.status.code(), Some(0), "{}", stderr(&one));
+    assert_eq!(two.status.code(), Some(0), "{}", stderr(&two));
+    let mut said = [stdout(&one), stdout(&two)];
+    said.sort();
+    assert_eq!(said, ["checks-next holds 1\n", "checks-next holds 2\n"]);
+    assert_eq!(behaviours(&w).len(), 2);
+}
+
+#[test]
+fn a_mem_that_fails_to_read_the_plan_writes_nothing() {
+    let w = world("check-memfail");
+    // A plan mem cannot read for another reason than its absence.
+    std::fs::create_dir(w.at("plan.md")).unwrap();
+    let out = add(&w, PLAN_VALUES);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(w.at("plan.md").is_dir());
+}
