@@ -221,6 +221,53 @@ fn folder(project: Project) -> Option<String> {
     })
 }
 
+/// The milestone an orchestrator's goal names: `task` starts it on
+/// "Milestone <slug> of <project> is landed."
+fn goal_slug(goal: &str) -> Option<&str> {
+    let rest = goal.strip_prefix("/goal Milestone ")?;
+    rest.split_once(" of ").map(|(slug, _)| slug)
+}
+
+/// The roadmap with its open checks-next line, and the lines indented under
+/// it, moved before every other open line when it is full, or taken out
+/// while it waits for its fifth Check: a full one runs first.
+fn place_checks_next(roadmap: &str, full: bool) -> String {
+    let lines: Vec<&str> = roadmap.lines().collect();
+    let is_checks = |line: &str| {
+        line.strip_prefix("- [ ] ")
+            .and_then(|rest| rest.split_whitespace().next())
+            == Some(check::SLUG)
+    };
+    let Some(at) = lines.iter().position(|line| is_checks(line)) else {
+        return roadmap.to_string();
+    };
+    let end = at
+        + 1
+        + lines[at + 1..]
+            .iter()
+            .take_while(|line| line.starts_with(char::is_whitespace) && !line.trim().is_empty())
+            .count();
+    let block = &lines[at..end];
+    let mut rest: Vec<&str> = lines[..at].iter().chain(&lines[end..]).copied().collect();
+    if full {
+        let first = rest
+            .iter()
+            .position(|line| line.starts_with("- [ ] "))
+            .unwrap_or(rest.len());
+        rest.splice(first..first, block.iter().copied());
+    }
+    rest.iter().map(|line| format!("{line}\n")).collect()
+}
+
+/// Whether the roadmap holds `slug` as an open line.
+fn open(roadmap: &str, slug: &str) -> bool {
+    roadmap.lines().any(|line| {
+        line.strip_prefix("- [ ] ")
+            .and_then(|rest| rest.split_whitespace().next())
+            == Some(slug)
+    })
+}
+
 /// The project an agent's goal orchestrates: `task` starts it on "Milestone
 /// <slug> of <project> is landed."
 fn orchestrates(goal: &str) -> Option<&str> {
@@ -373,6 +420,8 @@ pub fn decide(
 
     // The milestone the roadmap picks leaves its predecessor to check.
     let mut last = None;
+    let mut roadmap = Some(roadmap);
+    let mut known = None;
     let slug = match opts.milestone {
         Some(slug) => slug.to_string(),
         None => {
@@ -386,13 +435,14 @@ pub fn decide(
                     status.unwrap_or("none")
                 ));
             }
-            let Some(text) = roadmap(&project) else {
+            let Some(text) = roadmap.take().and_then(|read| read(&project)) else {
                 return Decision::Fail(format!("cannot read the roadmap of {project}"));
             };
             let Some(next) = next_milestone(&text) else {
                 return Decision::Done(project);
             };
             last = last_ticked(&text);
+            known = Some(text);
             next
         }
     };
@@ -428,6 +478,34 @@ it with mem finding close <id> --by <commit>, then run workflow go again",
                 return Decision::Refuse(format!(
                     "{project} already has an orchestrator running: {id}"
                 ));
+            }
+            // Another orchestrator of this project, on a milestone still
+            // open, works in the same folder and on the same roadmap. One
+            // whose milestone is ticked is a predecessor idling after it
+            // started this one.
+            let busy: Vec<(&AmxRow, &str)> = rows
+                .iter()
+                .filter(|row| me != Some(row.id.as_str()) && live(row))
+                .filter_map(|row| {
+                    let goal = row.task.as_deref()?;
+                    (orchestrates(goal)? == project).then_some((row, goal_slug(goal)?))
+                })
+                .filter(|(_, other)| *other != slug)
+                .collect();
+            if !busy.is_empty() {
+                let text = known
+                    .take()
+                    .or_else(|| roadmap.take().and_then(|read| read(&project)));
+                let Some(text) = text else {
+                    return Decision::Fail(format!("cannot read the roadmap of {project}"));
+                };
+                if let Some((row, other)) = busy.into_iter().find(|(_, other)| open(&text, other)) {
+                    return Decision::Refuse(format!(
+                        "{} runs {project}'s {other}; one orchestrator a project at a time, \
+so {slug} starts once {other} lands",
+                        row.id
+                    ));
+                }
             }
             if let Some((row, there)) = crowding(&rows, &project, &dir) {
                 let other = row.task.as_deref().and_then(orchestrates).unwrap_or("");
@@ -629,21 +707,14 @@ pub fn cmd_go(opts: &Options, dry_run: bool) -> i32 {
     let mut waiting = None;
     let roadmap = |project: &str| {
         let text = memcli::roadmap(project)?;
-        if next_milestone(&text).as_deref() != Some(check::SLUG) {
+        if !open(&text, check::SLUG) {
             return Some(text);
         }
         let held = check::held(project).ok()?;
-        if held >= check::FULL {
-            return Some(text);
+        if held < check::FULL {
+            waiting = Some(held);
         }
-        waiting = Some(held);
-        let open = format!("- [ ] {} ", check::SLUG);
-        Some(
-            text.lines()
-                .filter(|line| !line.starts_with(&open) && line.trim_end() != open.trim_end())
-                .map(|line| format!("{line}\n"))
-                .collect(),
-        )
+        Some(place_checks_next(&text, held >= check::FULL))
     };
 
     match decide(
@@ -1431,6 +1502,72 @@ one orchestrator per folder, so give alpha a worktree of its own (mem project wo
             }],
         ] {
             assert!(matches!(ask(rows.clone()), Decision::Start(_)), "{rows:?}");
+        }
+    }
+
+    #[test]
+    fn a_full_checks_next_moves_first_and_a_waiting_one_leaves() {
+        let roadmap =
+            "# r\n\n- [x] a A\n- [ ] b B\n      Show: b\n- [ ] checks-next C\n      Show: c\n";
+        assert_eq!(
+            place_checks_next(roadmap, true),
+            "# r\n\n- [x] a A\n- [ ] checks-next C\n      Show: c\n- [ ] b B\n      Show: b\n"
+        );
+        assert_eq!(
+            place_checks_next(roadmap, false),
+            "# r\n\n- [x] a A\n- [ ] b B\n      Show: b\n"
+        );
+    }
+
+    #[test]
+    fn a_second_orchestrator_of_the_project_waits_for_the_first() {
+        // catalog is open and its orchestrator runs; a full checks-next, or
+        // any other milestone, starts once catalog lands. winners is ticked,
+        // so its orchestrator idling after it started catalog is no one.
+        let work = Scratch::new("go-one-at-a-time");
+        let dir = work.mkdir("c");
+        let projects = [row("alpha", Some("approved"), &[&dir])];
+        let ask = |milestone: Option<&'static str>, rows: Vec<AmxRow>, me: Option<&str>| {
+            decide(
+                &opts(Some("alpha"), milestone),
+                &projects,
+                None,
+                |_| Some(ROADMAP.to_string()),
+                |_| panic!("the handoff is not read"),
+                |_, _| Ok(Vec::new()),
+                || Ok(rows),
+                me,
+            )
+        };
+        let catalog = || orchestrator("alpha", "catalog", "working", &dir);
+        for milestone in [Some("checks-next"), Some("orders")] {
+            let Decision::Refuse(why) = ask(milestone, vec![catalog()], None) else {
+                panic!("{milestone:?} started beside catalog's orchestrator");
+            };
+            assert_eq!(
+                why,
+                format!(
+                    "alpha-catalog runs alpha's catalog; one orchestrator a project at a time, \
+so {} starts once catalog lands",
+                    milestone.unwrap()
+                )
+            );
+        }
+        for (rows, me) in [
+            (vec![orchestrator("alpha", "winners", "idle", &dir)], None),
+            (vec![catalog()], Some("alpha-catalog")),
+            (
+                vec![orchestrator("beta", "orders", "working", &work.mkdir("b"))],
+                None,
+            ),
+        ] {
+            assert!(
+                matches!(
+                    ask(Some("checks-next"), rows.clone(), me),
+                    Decision::Start(_)
+                ),
+                "{rows:?}"
+            );
         }
     }
 

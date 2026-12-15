@@ -517,6 +517,24 @@ fn a_full_checks_next_starts() {
 }
 
 #[test]
+fn a_full_checks_next_runs_before_the_next_open_line() {
+    let world = World::new("go-checks-first", "approved");
+    world.work.put(
+        "roadmap-alpha.md",
+        "# roadmap: alpha\n\n- [x] skeleton One\n- [ ] winners Two\n- [ ] checks-next Checks\n",
+    );
+    world.work.put("plan-checks-next-alpha.md", &checks(5));
+    let out = world.go(&["alpha"]);
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    assert_eq!(said(&out), "alpha-checks-next\n");
+
+    world.work.put("plan-checks-next-alpha.md", &checks(4));
+    let out = world.go(&["alpha", "--dry-run"]);
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    assert!(said(&out).contains("alpha-winners"), "{}", said(&out));
+}
+
+#[test]
 fn an_open_finding_of_the_last_milestone_starts_nothing() {
     let world = World::new("go-open-finding", "approved");
     world.work.put(
