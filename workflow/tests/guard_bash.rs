@@ -18,6 +18,20 @@ fn guard(cwd: &Path, command: &str) -> Output {
 }
 
 fn guard_home(cwd: &Path, home: &Path, command: &str) -> Output {
+    guard_machine(
+        cwd,
+        home,
+        Path::new("/nonexistent"),
+        Path::new("true"),
+        command,
+    )
+}
+
+/// The guard on a machine whose /proc is `proc` and whose df is `df`. A
+/// proc folder that is not there and a df that prints nothing are a machine
+/// the whole-suite rule knows nothing of, so it refuses nothing: the other
+/// tests never read the machine they run on.
+fn guard_machine(cwd: &Path, home: &Path, proc: &Path, df: &Path, command: &str) -> Output {
     let input = json!({
         "hook_event_name": "PreToolUse",
         "tool_name": "Bash",
@@ -28,6 +42,8 @@ fn guard_home(cwd: &Path, home: &Path, command: &str) -> Output {
         .args(["guard", "bash"])
         .env("WORKFLOW_MEM", "/nonexistent/mem")
         .env("HOME", home)
+        .env("WORKFLOW_PROC", proc)
+        .env("WORKFLOW_DF", df)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -599,6 +615,8 @@ fn guard_as(cwd: &Path, agent: &str, command: &str) -> Output {
         .args(["guard", "bash"])
         .env("WORKFLOW_MEM", "/nonexistent/mem")
         .env("HOME", cwd)
+        .env("WORKFLOW_PROC", "/nonexistent")
+        .env("WORKFLOW_DF", "true")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1285,6 +1303,8 @@ fn guard_with_mem(check: &str, input: serde_json::Value, mem: &Path) -> Output {
         .args(["guard", check])
         .env("WORKFLOW_MEM", mem)
         .env("HOME", "/nonexistent")
+        .env("WORKFLOW_PROC", "/nonexistent")
+        .env("WORKFLOW_DF", "true")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1516,6 +1536,131 @@ fn head_moves_with_no_check_here_or_only_a_watcher() {
     let _watch = Checker::run(&w, "repo/node_modules/.bin/vitest", &["--watch"], &repo);
     for command in MOVES_HEAD {
         let out = guard(&repo, command);
+        assert!(passes(&out), "{command:?}: {out:?}");
+    }
+}
+
+/// A machine as the whole-suite rule reads it, under `w`: `proc` stands in
+/// for /proc with `mem_kb` of memory available, and `bin/df` says `tmp_kb`
+/// are free in /tmp.
+fn machine(w: &Scratch, mem_kb: u64, tmp_kb: u64) {
+    w.put(
+        "proc/meminfo",
+        &format!("MemTotal: 16000000 kB\nMemFree: 1000 kB\nMemAvailable: {mem_kb} kB\n"),
+    );
+    w.script(
+        "bin/df",
+        &format!(
+            "#!/bin/sh\nprintf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\ntmpfs 99999999 1 {tmp_kb} 1%% /tmp\\n'\n"
+        ),
+    );
+}
+
+fn on(w: &Scratch, cwd: &Path, command: &str) -> Output {
+    guard_machine(cwd, &w.at("home"), &w.at("proc"), &w.at("bin/df"), command)
+}
+
+/// A gigabyte in the kB that /proc/meminfo and df count in.
+const GB: u64 = 1024 * 1024;
+
+const WHOLE: [&str; 5] = [
+    "pnpm run test",
+    "bash tests/run.sh",
+    "pnpm turbo run test lint typecheck fmt:check",
+    "node_modules/.bin/vitest run",
+    "composer test",
+];
+
+const TARGETED: [&str; 4] = [
+    "node_modules/.bin/vitest run a.test.ts",
+    "pnpm test src/a.test.ts",
+    "bash tests/run.sh t143",
+    "node_modules/.bin/vitest run -t 'keeps the cart'",
+];
+
+/// A machine's state by name, how to make it, and what its refusal says.
+type State<'a> = (&'a str, Box<dyn Fn() + 'a>, String);
+
+/// Each state of the machine the lessons of 2026-11-21, 12-06, 12-08 and
+/// 12-11 met a whole suite in, and what the refusal must name.
+#[test]
+fn a_whole_suite_waits_for_a_quiet_machine_and_a_targeted_run_does_not() {
+    let w = Scratch::new("guard-bash-whole");
+    let repo = repo(&w);
+    let other = w.mkdir("other");
+    let walk = w.at("home/.cache/palmshop-m52/walk.log");
+    let states: [State; 4] = [
+        (
+            "another suite",
+            Box::new(|| {
+                machine(&w, 8 * GB, 8 * GB);
+                w.put(
+                    "proc/4242/cmdline",
+                    "node\0/usr/lib/node_modules/pnpm/bin/pnpm.cjs\0run\0test\0",
+                );
+                std::os::unix::fs::symlink(&other, w.at("proc/4242/cwd")).unwrap();
+            }),
+            format!("pid 4242 in {}", other.display()),
+        ),
+        (
+            "memory",
+            Box::new(|| machine(&w, 2_202_010, 8 * GB)),
+            "2.1 GB available, 3 GB needed".to_string(),
+        ),
+        (
+            "/tmp",
+            Box::new(|| machine(&w, 8 * GB, 1_572_864)),
+            "1.5 GB free in /tmp, 2 GB needed".to_string(),
+        ),
+        (
+            "a walk",
+            Box::new(|| {
+                machine(&w, 8 * GB, 8 * GB);
+                w.put("home/.cache/palmshop-m52/walk.log", "step 1: passed\n");
+            }),
+            walk.display().to_string(),
+        ),
+    ];
+    for (state, make, says) in states {
+        let _ = std::fs::remove_dir_all(w.at("proc"));
+        let _ = std::fs::remove_dir_all(w.at("home"));
+        make();
+        for command in WHOLE {
+            let out = on(&w, &repo, command);
+            assert!(refused(&out, &says), "{state} {command:?}: {out:?}");
+        }
+        for command in TARGETED {
+            let out = on(&w, &repo, command);
+            assert!(passes(&out), "{state} {command:?}: {out:?}");
+        }
+    }
+}
+
+#[test]
+fn a_whole_suite_runs_on_a_quiet_machine_and_beside_an_old_walk() {
+    let w = Scratch::new("guard-bash-whole-quiet");
+    let repo = repo(&w);
+    machine(&w, 8 * GB, 8 * GB);
+    w.put("home/.cache/palmshop-m52/walk.log", "step 7: passed\n");
+    let touched = std::process::Command::new("touch")
+        .args(["-d", "11 minutes ago"])
+        .arg(w.at("home/.cache/palmshop-m52/walk.log"))
+        .status()
+        .unwrap();
+    assert!(touched.success());
+    // A targeted run and a watcher are no whole suite.
+    w.put(
+        "proc/77/cmdline",
+        "node\0/r/node_modules/vitest/vitest.mjs\0run\0a.test.ts\0",
+    );
+    std::os::unix::fs::symlink(&repo, w.at("proc/77/cwd")).unwrap();
+    w.put(
+        "proc/78/cmdline",
+        "node\0/r/node_modules/vitest/vitest.mjs\0--watch\0",
+    );
+    std::os::unix::fs::symlink(&repo, w.at("proc/78/cwd")).unwrap();
+    for command in WHOLE {
+        let out = on(&w, &repo, command);
         assert!(passes(&out), "{command:?}: {out:?}");
     }
 }

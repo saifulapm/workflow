@@ -45,6 +45,8 @@ fn hook(check: &str, cwd: &Path, input: serde_json::Value) -> Output {
         .args(["guard", check])
         .env("WORKFLOW_MEM", "/nonexistent/mem")
         .env("HOME", cwd)
+        .env("WORKFLOW_PROC", "/nonexistent")
+        .env("WORKFLOW_DF", "true")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

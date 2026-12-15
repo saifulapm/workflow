@@ -92,6 +92,49 @@ pub fn is_check(argv: &[String]) -> bool {
     }
 }
 
+/// The flags that narrow a run to some of its tests.
+const NARROWING: &[&str] = &[
+    "--test",
+    "--lib",
+    "--bin",
+    "--example",
+    "--bench",
+    "--doc",
+    "-t",
+    "--testNamePattern",
+];
+
+/// Whether `argv` runs a whole suite: a package manager's, turbo's or
+/// composer's test with no path, `cargo test` with no filter or target,
+/// `tests/run.sh` with no argument, or a test runner with no file.
+pub fn is_whole_suite(argv: &[String]) -> bool {
+    let Some((program, args)) = program(argv) else {
+        return false;
+    };
+    if args.iter().any(|a| {
+        WATCHING.contains(&a.as_str())
+            || NARROWING.contains(&a.as_str())
+            || a.starts_with("--test=")
+            || a.starts_with("--testNamePattern=")
+    }) {
+        return false;
+    }
+    let name = tool(program);
+    let words = positional(args);
+    match name {
+        _ if program.ends_with("tests/run.sh") => words.is_empty(),
+        "cargo" | "composer" => words == ["test"],
+        "turbo" => words.contains(&"test"),
+        "vitest" | "jest" | "pest" | "phpunit" => words.iter().all(|w| *w == "run"),
+        _ if MANAGERS.contains(&name) => match words.as_slice() {
+            ["turbo", rest @ ..] => rest.contains(&"test"),
+            ["test"] | ["run", "test"] => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 /// The flags of these tools that take the next word as their value.
 const VALUED: &[&str] = &[
     "--filter",
@@ -130,8 +173,9 @@ fn positional(args: &[String]) -> Vec<&str> {
     out
 }
 
-/// A running process: its argv and folder.
+/// A running process: its id, argv and folder.
 pub struct Process {
+    pub pid: String,
     pub argv: Vec<String>,
     pub cwd: PathBuf,
 }
@@ -156,7 +200,39 @@ pub fn processes(proc: &Path) -> Vec<Process> {
                 .map(|w| String::from_utf8_lossy(w).into_owned())
                 .collect();
             let cwd = fs::read_link(entry.path().join("cwd")).ok()?;
-            Some(Process { argv, cwd })
+            Some(Process { pid, argv, cwd })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(line: &str) -> Vec<String> {
+        line.split_whitespace().map(String::from).collect()
+    }
+
+    #[test]
+    fn a_crate_or_a_workspace_suite_is_whole_and_one_target_or_filter_is_not() {
+        for line in [
+            "cargo test",
+            "cargo test -q --manifest-path workflow/Cargo.toml",
+            "cargo test -p mem -- --nocapture",
+            "/home/me/.rustup/toolchains/stable/bin/cargo test --no-fail-fast",
+            "bash tests/run.sh",
+        ] {
+            assert!(is_whole_suite(&words(line)), "{line}");
+        }
+        for line in [
+            "cargo test -q --manifest-path workflow/Cargo.toml --test guard_hook",
+            "cargo test --lib shell",
+            "cargo test subject",
+            "cargo test -- --exact a::b",
+            "cargo build",
+            "bash tests/run.sh t143",
+        ] {
+            assert!(!is_whole_suite(&words(line)), "{line}");
+        }
+    }
 }
