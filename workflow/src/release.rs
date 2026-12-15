@@ -94,15 +94,21 @@ fn release(slug: &str, dry_run: bool) -> Result<(), Stop> {
             return Err(Refused(format!("{m} is on the trunk and not pushed")));
         }
     }
-    // A `no walk` line names no commit, so its time against origin's tip
-    // says whether its milestone may still be unpushed.
-    let tip_secs: i64 = git
-        .out(&["log", "-1", "--format=%ct", &origin_trunk])
-        .and_then(|ct| ct.parse().ok())
-        .ok_or_else(|| Failed(format!("cannot read the time of origin's {trunk}")))?;
+    // A `no walk` line names no commit. Its milestone's commits were made
+    // before it, so one of them still unpushed is a commit on the trunk
+    // dated at or before the line; commits made after it are later work.
+    let unpushed: Vec<i64> = git
+        .out(&["log", "--format=%ct", &format!("{origin_trunk}..HEAD")])
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|ct| ct.parse().ok())
+        .collect();
     let unpushed_no_walk = lines.iter().any(|line| {
         line.title.starts_with("no walk")
-            && memcli::ulid_time(&line.id).is_none_or(|t| t.as_second() >= tip_secs)
+            && match memcli::ulid_time(&line.id) {
+                Some(at) => unpushed.iter().any(|&ct| ct <= at.as_second()),
+                None => !unpushed.is_empty(),
+            }
     });
     if unpushed_no_walk {
         return Err(Refused(format!(

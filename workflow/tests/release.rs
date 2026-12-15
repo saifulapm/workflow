@@ -384,6 +384,27 @@ fn a_no_walk_line_since_origins_tip_is_refused() {
     );
 }
 
+/// A milestone that logged no walk and was then pushed with Saiful's yes
+/// leaves origin's tip older than its line; the checks milestone built
+/// after it releases.
+#[test]
+fn a_no_walk_milestone_already_pushed_does_not_hold_back_the_release() {
+    let w = World::new("release-no-walk-pushed");
+    w.log("no walk: skills only");
+    w.git(&w.clone_dir(), &["push", "-q", "origin", "HEAD:main"]);
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    w.commit("later.txt", "Build a later check");
+    w.walk();
+    let out = w.release("c1-gates", true);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 #[test]
 fn a_no_walk_line_before_origins_tip_does_not_refuse() {
     let w = World::new("release-old-no-walk");
