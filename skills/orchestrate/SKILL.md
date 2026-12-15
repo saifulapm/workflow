@@ -223,7 +223,8 @@ Saiful's, asked without waiting, and only his to answer:
 
     mem ask --for saiful "<question>" --option "<a>" --option "<b>" --recommend "<a>"
 
-These are pushing, deploying or publishing anything; real money or a real
+These are pushing, deploying or publishing anything (but `workflow release`
+of a checks milestone, §7); real money or a real
 payment; deleting data; a message to a person; a security call (auth,
 permissions, secrets); and a taste call the plan and spec leave open, with
 no default to take. Ask, then keep working on everything that does not
@@ -237,7 +238,8 @@ message as your next tool call, and carry on with whatever does not depend
 on Saiful's answer. You stop when the milestone has landed (§7) or parked
 (§8).
 
-Never weaken, skip or delete a test to make it pass. Never push.
+Never weaken, skip or delete a test to make it pass. Never push, but for
+`workflow release` of a checks milestone (§7).
 
 ## 5. Review once
 
@@ -284,7 +286,11 @@ step that passed. Two failed walks of the same step go to Saiful.
 
 ## 7. Land and hand over
 
-1. Run the full suite on the trunk and show it green.
+1. Run the full suite on the trunk and show it green. A checks milestone
+   of workflow (a slug starting `c1-`, `c2-` or `c3-`, or `checks-next`)
+   then releases itself under Saiful's standing yes: run `workflow release
+   --milestone <slug>` and show its output. It pushes workflow main and the
+   dotfiles pin, and tells him; a refusal asks him as any other push does.
 2. `mem roadmap --tick <slug>`, then `mem plan --clear`. Landing
    `checks-next` itself, first shrink each lesson it built to `Check:
    enforced by <path>`, then after the tick run `workflow check refill`.
@@ -309,8 +315,11 @@ step that passed. Two failed walks of the same step go to Saiful.
    Delete a lesson whose mistake can no longer happen, and keep
    the page under 8 KB. For each workflow lesson you write as `Check:
    unenforced`, run `workflow check add "<its heading>"`. When it prints
-   `checks-next holds 5`, write your handoff (step 4), then run the
-   `run:` line it printed in place of step 5.
+   `checks-next holds 5`, run the `run:` line it printed after your own
+   step 5, never in its place. A refusal that names a running workflow
+   orchestrator is fine: a full checks-next starts first when that one
+   lands. When it prints `full`, the Check waits on the lessons page for
+   the next refill.
 4. `mem handoff --set "Next: <next milestone>. <slug> landed at <sha>. <the
    numbers>."`
 5. `workflow go <project>`. It starts the next milestone's orchestrator in

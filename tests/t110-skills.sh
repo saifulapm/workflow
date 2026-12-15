@@ -220,3 +220,18 @@ like "$mem" 'goes in that project, even when you work in another' "mem: a produc
 like "$(skill orchestrate | sed -n '/^\*\*Delegate/,/^\*\*Stalls/p' | tr '\n' ' ' | tr -s ' ')" \
 	'starts from every command of that family and names the exceptions' \
 	"orchestrate: a guard's brief is an allowlist"
+# k1-checks-next: each workflow Check an orchestrator writes reaches
+# checks-next, and a checks milestone releases itself before its refill.
+land=$(skill orchestrate | sed -n '/^## 7\./,/^## 8\./p' | tr '\n' ' ' | tr -s ' ')
+like "$land" 'run `workflow check add "<its heading>"`' \
+	"orchestrate: a workflow Check goes to checks-next"
+like "$land" 'run the `run:` line it printed after your own step 5, never in its place' \
+	"orchestrate: checks-next starts after the orchestrator's own next milestone"
+like "$land" 'When it prints `full`, the Check waits on the lessons page' \
+	"orchestrate: a full checks-next keeps the Check on the lessons page"
+like "$land" 'run `workflow release --milestone <slug>`' \
+	"orchestrate: a checks milestone releases itself"
+like "$land" 'then after the tick run `workflow check refill`' \
+	"orchestrate: a landed checks-next refills after its release"
+like "$(skill orchestrate | tr '\n' ' ' | tr -s ' ')" 'Never push, but for `workflow release` of a checks milestone' \
+	"orchestrate: the one push without asking is the checks release"
