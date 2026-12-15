@@ -279,6 +279,54 @@ fn a_question_another_kind_supersedes_is_not_pending() {
     assert_eq!(doc["questions"], json!([]), "{doc}");
 }
 
+/// As mem lists it: a checks-next line that is not ticked is no milestone
+/// until its stored plan holds 5 behaviours.
+#[test]
+fn the_projects_listing_leaves_out_a_checks_next_that_is_not_full() {
+    let mut store = Store::default();
+    store.project(ALPHA, "alpha");
+    store.0.insert(
+        format!("projects/{ALPHA}/roadmap.md"),
+        "# roadmap: r\n\n- [x] a\n- [x] b\n- [ ] checks-next holds Checks\n".to_string(),
+    );
+    let plan = |store: &mut Store, behaviours: usize| {
+        let body: String = (1..=behaviours)
+            .map(|n| format!("### {n}. 2026-12-14: a plan named values\n\ntext\n\n"))
+            .collect();
+        store.0.insert(
+            format!("projects/{ALPHA}/plans/checks-next.md"),
+            format!("# plan: checks-next\n\n{body}"),
+        );
+    };
+    let listed =
+        |store: &Store| json(read(store, &["projects", "--json"], now()))["projects"][0].clone();
+
+    let p = listed(&store);
+    assert_eq!(
+        (&p["milestones_done"], &p["milestones_total"]),
+        (&json!(2), &json!(2)),
+        "{p}"
+    );
+
+    plan(&mut store, 1);
+    let p = listed(&store);
+    assert_eq!(
+        (&p["milestones_done"], &p["milestones_total"]),
+        (&json!(2), &json!(2)),
+        "{p}"
+    );
+    assert_eq!(p["milestone"], Value::Null, "{p}");
+
+    plan(&mut store, 5);
+    let p = listed(&store);
+    assert_eq!(
+        (&p["milestones_done"], &p["milestones_total"]),
+        (&json!(2), &json!(3)),
+        "{p}"
+    );
+    assert_eq!(p["milestone"], "checks-next", "{p}");
+}
+
 /// As mem lists it: when a cloud machine last made an item in the project,
 /// by its `created`, which a device's later write leaves as it was.
 #[test]

@@ -499,6 +499,62 @@ fn projects_carry_the_summary_a_project_page_reads() {
     quiet(&["project", "unset", "cloud"]);
 }
 
+/// checks-next is a standing roadmap line that stays unticked. It counts as a
+/// milestone only once its stored plan holds 5 behaviours.
+#[test]
+fn a_checks_next_that_is_not_full_is_no_milestone() {
+    let (w, repo) = populated("json-contract-checks-next");
+    let row = |w: &World| {
+        let out = validate("projects.json", &mem(w, &repo, &["projects", "--json"]));
+        out["projects"][0].clone()
+    };
+    let roadmap = |text: &str| {
+        let path = w.dir.join("roadmap.md");
+        std::fs::write(&path, text).unwrap();
+        let out = mem(
+            &w,
+            &repo,
+            &["roadmap", "--set-file", path.to_str().unwrap()],
+        );
+        assert_eq!(code(&out), 0, "{out:?}");
+    };
+    let id = mem::project::Registry::load(&w.store()).projects[0]
+        .id
+        .clone();
+    let store_plan = |behaviours: usize| {
+        let slot = w.store().plan_slot(&id, "checks-next");
+        std::fs::create_dir_all(slot.parent().unwrap()).unwrap();
+        let body: String = (1..=behaviours)
+            .map(|n| format!("### {n}. 2026-12-14: a plan named values\n\ntext\n\n"))
+            .collect();
+        std::fs::write(slot, format!("# plan: checks-next\n\n{body}")).unwrap();
+    };
+    let done_two = "# roadmap: r\n\n- [x] a\n- [x] b\n- [ ] checks-next holds Checks\n";
+
+    roadmap(done_two);
+    let p = row(&w);
+    assert_eq!(p["milestones_done"], 2, "no plan: {p}");
+    assert_eq!(p["milestones_total"], 2, "no plan: {p}");
+
+    store_plan(1);
+    let p = row(&w);
+    assert_eq!(p["milestones_done"], 2, "{p}");
+    assert_eq!(p["milestones_total"], 2, "{p}");
+    assert!(p["milestone"].is_null(), "{p}");
+
+    store_plan(5);
+    let p = row(&w);
+    assert_eq!(p["milestones_done"], 2, "{p}");
+    assert_eq!(p["milestones_total"], 3, "{p}");
+    assert_eq!(p["milestone"], "checks-next", "{p}");
+
+    store_plan(1);
+    roadmap("# roadmap: r\n\n- [ ] k2 Next\n- [ ] checks-next holds Checks\n");
+    let p = row(&w);
+    assert_eq!(p["milestones_total"], 1, "{p}");
+    assert_eq!(p["milestone"], "k2", "{p}");
+}
+
 #[test]
 fn an_indented_checkbox_is_no_milestone_but_still_a_plan_task() {
     let (w, repo) = populated("json-contract-indented");

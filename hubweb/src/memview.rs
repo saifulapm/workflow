@@ -527,7 +527,8 @@ impl<F: Files> View<'_, F> {
                 .unwrap_or_default()
         };
         let roadmap_text = read("roadmap.md");
-        let roadmap = checkboxes(&roadmap_text, false);
+        let mut roadmap = checkboxes(&roadmap_text, false);
+        drop_unfull_checks_next(&mut roadmap, &read("plans/checks-next.md"));
         let plan_text = read("plan.md");
         let plan = checkboxes(&plan_text, true);
         let plan_slug = plan_text
@@ -1104,6 +1105,18 @@ fn checkboxes(text: &str, indented: bool) -> Vec<(&str, bool)> {
             Some((rest.split_whitespace().next()?, done))
         })
         .collect()
+}
+
+/// Leaves an unticked checks-next out of the roadmap entries while its stored
+/// plan holds fewer than 5 `### ` behaviours, as mem's summary does.
+fn drop_unfull_checks_next(roadmap: &mut Vec<(&str, bool)>, stored_plan: &str) {
+    let held = stored_plan
+        .lines()
+        .filter(|l| l.starts_with("### "))
+        .count();
+    if held < 5 {
+        roadmap.retain(|(slug, done)| *done || *slug != "checks-next");
+    }
 }
 
 /// The slug of a `# <noun>: <slug>` header line.

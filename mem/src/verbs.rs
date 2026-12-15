@@ -385,7 +385,9 @@ fn project_summary(
     let declared = |key| crate::project::declared(&app.store, id, key);
     let read = |path: std::path::PathBuf| std::fs::read_to_string(path).unwrap_or_default();
     let roadmap_text = read(app.store.roadmap_path(id));
-    let roadmap = checkboxes(&roadmap_text, false);
+    let mut roadmap = checkboxes(&roadmap_text, false);
+    let checks_next = read(app.store.plan_slot(id, CHECKS_NEXT));
+    drop_unfull_checks_next(&mut roadmap, &checks_next);
     let plan_text = read(app.store.plan_path(id));
     let plan = checkboxes(&plan_text, true);
     let plan_slug = plan_text
@@ -476,6 +478,24 @@ fn checkboxes(text: &str, indented: bool) -> Vec<(&str, bool)> {
             Some((rest.split_whitespace().next()?, done))
         })
         .collect()
+}
+
+/// The standing roadmap line that stays unticked and starts only once its
+/// stored plan holds this many behaviours.
+const CHECKS_NEXT: &str = "checks-next";
+const CHECKS_NEXT_FULL: usize = 5;
+
+/// Leaves an unticked checks-next out of the roadmap entries while its stored
+/// plan holds fewer than 5 `### ` behaviours, so a roadmap whose only open
+/// line is that one reads as finished and the hub does not ring for it.
+fn drop_unfull_checks_next(roadmap: &mut Vec<(&str, bool)>, stored_plan: &str) {
+    let held = stored_plan
+        .lines()
+        .filter(|l| l.starts_with("### "))
+        .count();
+    if held < CHECKS_NEXT_FULL {
+        roadmap.retain(|(slug, done)| *done || *slug != CHECKS_NEXT);
+    }
 }
 
 /// `mem project current` — the sanctioned identity source for external tooling
