@@ -142,6 +142,26 @@ one party sends another), forge it the way an outsider would: the request
 without the page, with no session, or replayed. Nothing may change. File
 what breaks against the step it belongs to.
 
+### Mockup images
+
+This applies only when the brief gives the plan's `Artifacts:` links. A
+plan with no such line gets none of these steps. For each link, numbered
+from 1, in Saiful's Chromium (attached as in §1): open the link in a tab
+of your own, resize to the Show path's viewport (1280 px wide when the
+plan names none), and shoot the viewport, not the full page, as
+`mockup.png`. Shoot the screen the walk built for it at the same size as
+`built.png`, then join them, the mockup on the left:
+
+    ffmpeg -y -i mockup.png -i built.png -filter_complex hstack=inputs=2 mockup-<n>.png
+    mem evidence add --task <milestone> --note "<link>: mockup left, built right" mockup-<n>.png
+
+Two shots of 1280 by 800 give one image of 2560 by 800. When a link
+cannot be opened (a login wall, a page that says it cannot be found, a
+cloud walk, where `device browser` takes no screenshot), log `mem log "no
+mockup image: <link>: <why>"` and go on: it fails no step and files no
+finding. Your report lists each image and says nothing about which side
+is better. Saiful judges.
+
 ## 4. File each defect
 
 One finding per defect, filed before cleanup (mem copies the file in):
