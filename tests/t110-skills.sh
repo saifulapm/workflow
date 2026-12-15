@@ -266,12 +266,12 @@ like "$asks" 'A standing yes never covers a production deploy, and a push or a t
 flakes=$(section agents/reviewer.md '^4\. Read the milestone.s flake lines' '^A finding names')
 like "$flakes" 'Each line whose sha is in the range and whose test file the range touches is a `\[blocks\]` finding naming its test file' \
 	"reviewer: a flake in a touched file blocks"
-like "$flakes" 'A line whose test file the range never touched is a `\[later\]` finding, not a block' \
-	"reviewer: a flake in an untouched file is a later finding"
+like "$flakes" 'A line in the range whose test file the range never touched is a `\[later\]` finding, not a block' \
+	"reviewer: a flake in the range in an untouched file is a later finding"
 cadence=$(section skills/orchestrate/SKILL.md '^- \*\*Flakes' '^- \*\*Never in a hook')
 like "$cadence" "A flake in a file the milestone's diff touched blocks the review until a commit fixes its cause, or deletes the test and says why" \
 	"orchestrate: a flake in a touched file blocks"
-like "$cadence" 'One in a file the diff never touched is a finding: file it with `mem finding add`' \
+like "$cadence" 'One in a file the diff never touched is a finding: file it with `mem finding add' \
 	"orchestrate: a flake in an untouched file is filed as a finding"
 start=$(section skills/orchestrate/SKILL.md '^## 0\.' '^## 1\.')
 like "$start" "Read the project's flake lines, .mem log --limit 1000 [|] grep -F 'flake: '.: a test file with lines in two milestones and no fix since is your first task: fix its cause, or delete it with the reason written\." \
@@ -289,3 +289,14 @@ like "$green" 'When a behaviour rests on more than one guard, break each guard a
 review=$(section skills/orchestrate/SKILL.md '^## 5\.' '^## 6\.')
 like "$review" "Before the review, run every check the plan's own sections name, not only the tasks' checks" \
 	"orchestrate: the plan's own checks run before the review"
+
+# A count carried past a 6-hour stop would stop the next session at once,
+# and a session that carried on after a park would never resume.
+park=$(section skills/orchestrate/SKILL.md '^## 8\.' '^## Hygiene')
+like "$park" 'the sum so far, and a resumed session adds its own span to it' \
+	"orchestrate: a resumed session adds its span to the handoff's sum"
+like "$park" 'Carrying on after a park is a resume, and a session started after a 6-hour stop counts from 0\.' \
+	"orchestrate: the count starts again after a 6-hour stop"
+like "$(section skills/orchestrate/SKILL.md '^- \*\*Flakes' '^- \*\*Never in a hook')" \
+	'file it with `mem finding add --milestone <slug> --step flake`' \
+	"orchestrate: an untouched file's flake is filed with the flags mem requires"

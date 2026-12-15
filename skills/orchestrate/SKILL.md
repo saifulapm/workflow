@@ -199,7 +199,8 @@ Done when every task is ticked and landed on the trunk.
   passed at <sha>"`. It gets never a sleep or a retry until green. A flake
   in a file the milestone's diff touched blocks the review until a commit
   fixes its cause, or deletes the test and says why. One in a file the diff
-  never touched is a finding: file it with `mem finding add`.
+  never touched is a finding: file it with `mem finding add --milestone
+  <slug> --step flake`.
 - **Never in a hook.** The git hooks run only the hygiene check.
 
 A suite slower than about two minutes is a lesson to record, and splitting
@@ -352,7 +353,8 @@ resume to the next park, read with `date` at each. Each parked handoff ends
 with `active: <n> min`, the sum so far, and a resumed session adds its own
 span to it, so a run parked twice leaves both waits out. Started 05:32,
 parked 07:02 (`active: 90 min`), resumed 11:09: at 11:19 the active time is
-100 min, so no stop. At 360 min, write a handoff starting `parked: 6-hour
+100 min, so no stop. Carrying on after a park is a resume, and a session
+started after a 6-hour stop counts from 0. At 360 min, write a handoff starting `parked: 6-hour
 stop, <where you stopped>`, then `amx stop --force "$AMX_ID"`.
 
 ## Hygiene

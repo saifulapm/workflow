@@ -39,8 +39,8 @@ Work in this order:
    <id>`. Each line whose sha is in the range and whose test file the range
    touches is a `[blocks]` finding naming its test file, unless a commit in
    the range fixes the flake's cause, or deletes the test and says why. A
-   line whose test file the range never touched is a `[later]` finding, not
-   a block. A sleep or a retry added around the test fixes nothing.
+   line in the range whose test file the range never touched is a `[later]`
+   finding, not a block. A sleep or a retry added around the test fixes nothing.
 
 A finding names the input or state that breaks and what goes wrong. Before
 you report one, check the callers, guards and defaults that may already
