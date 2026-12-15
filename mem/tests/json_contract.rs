@@ -565,6 +565,51 @@ fn a_checks_next_that_is_not_full_is_no_milestone() {
     assert_eq!(p["milestone"], "k2", "{p}");
 }
 
+/// A full checks-next runs first, so it is the milestone even with other
+/// open lines before it; a short one is left out and the first open line wins.
+#[test]
+fn a_full_checks_next_is_the_milestone_before_other_open_lines() {
+    let (w, repo) = populated("json-contract-checks-next-first");
+    let row = |w: &World| {
+        let out = validate("projects.json", &mem(w, &repo, &["projects", "--json"]));
+        out["projects"][0].clone()
+    };
+    let path = w.dir.join("roadmap.md");
+    std::fs::write(
+        &path,
+        "# roadmap: r\n\n- [x] a done\n- [ ] k2 Next\n- [ ] checks-next holds Checks\n",
+    )
+    .unwrap();
+    let out = mem(
+        &w,
+        &repo,
+        &["roadmap", "--set-file", path.to_str().unwrap()],
+    );
+    assert_eq!(code(&out), 0, "{out:?}");
+    let id = mem::project::Registry::load(&w.store()).projects[0]
+        .id
+        .clone();
+    let store_plan = |behaviours: usize| {
+        let slot = w.store().plan_slot(&id, "checks-next");
+        std::fs::create_dir_all(slot.parent().unwrap()).unwrap();
+        let body: String = (1..=behaviours)
+            .map(|n| format!("### {n}. 2026-12-14: a plan named values\n\ntext\n\n"))
+            .collect();
+        std::fs::write(slot, format!("# plan: checks-next\n\n{body}")).unwrap();
+    };
+
+    store_plan(5);
+    let p = row(&w);
+    assert_eq!(p["milestone"], "checks-next", "{p}");
+    assert_eq!(p["milestones_done"], 1, "{p}");
+    assert_eq!(p["milestones_total"], 3, "{p}");
+
+    store_plan(1);
+    let p = row(&w);
+    assert_eq!(p["milestone"], "k2", "{p}");
+    assert_eq!(p["milestones_total"], 2, "{p}");
+}
+
 #[test]
 fn an_indented_checkbox_is_no_milestone_but_still_a_plan_task() {
     let (w, repo) = populated("json-contract-indented");

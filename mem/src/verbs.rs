@@ -387,7 +387,7 @@ fn project_summary(
     let roadmap_text = read(app.store.roadmap_path(id));
     let mut roadmap = checkboxes(&roadmap_text, false);
     let checks_next = read(app.store.plan_slot(id, CHECKS_NEXT));
-    drop_unfull_checks_next(&mut roadmap, &checks_next);
+    place_checks_next(&mut roadmap, &checks_next);
     let plan_text = read(app.store.plan_path(id));
     let plan = checkboxes(&plan_text, true);
     let plan_slug = plan_text
@@ -485,16 +485,24 @@ fn checkboxes(text: &str, indented: bool) -> Vec<(&str, bool)> {
 const CHECKS_NEXT: &str = "checks-next";
 const CHECKS_NEXT_FULL: usize = 5;
 
-/// Leaves an unticked checks-next out of the roadmap entries while its stored
-/// plan holds fewer than 5 `### ` behaviours, so a roadmap whose only open
-/// line is that one reads as finished and the hub does not ring for it.
-fn drop_unfull_checks_next(roadmap: &mut Vec<(&str, bool)>, stored_plan: &str) {
+/// Places an unticked checks-next in the roadmap entries by its stored plan.
+/// Under 5 `### ` behaviours it is left out, so a roadmap whose only open line
+/// is that one reads as finished and the hub does not ring for it. At 5 or
+/// more it moves to the front: a full checks-next runs first, and the hub
+/// matches the orchestrator it started against the summary's milestone.
+fn place_checks_next(roadmap: &mut Vec<(&str, bool)>, stored_plan: &str) {
     let held = stored_plan
         .lines()
         .filter(|l| l.starts_with("### "))
         .count();
     if held < CHECKS_NEXT_FULL {
         roadmap.retain(|(slug, done)| *done || *slug != CHECKS_NEXT);
+    } else if let Some(at) = roadmap
+        .iter()
+        .position(|(slug, done)| !done && *slug == CHECKS_NEXT)
+    {
+        let entry = roadmap.remove(at);
+        roadmap.insert(0, entry);
     }
 }
 

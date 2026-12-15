@@ -528,7 +528,7 @@ impl<F: Files> View<'_, F> {
         };
         let roadmap_text = read("roadmap.md");
         let mut roadmap = checkboxes(&roadmap_text, false);
-        drop_unfull_checks_next(&mut roadmap, &read("plans/checks-next.md"));
+        place_checks_next(&mut roadmap, &read("plans/checks-next.md"));
         let plan_text = read("plan.md");
         let plan = checkboxes(&plan_text, true);
         let plan_slug = plan_text
@@ -1107,15 +1107,22 @@ fn checkboxes(text: &str, indented: bool) -> Vec<(&str, bool)> {
         .collect()
 }
 
-/// Leaves an unticked checks-next out of the roadmap entries while its stored
-/// plan holds fewer than 5 `### ` behaviours, as mem's summary does.
-fn drop_unfull_checks_next(roadmap: &mut Vec<(&str, bool)>, stored_plan: &str) {
+/// Places an unticked checks-next in the roadmap entries by its stored plan,
+/// as mem's summary does: left out under 5 `### ` behaviours, moved to the
+/// front at 5 or more so it is the first open entry.
+fn place_checks_next(roadmap: &mut Vec<(&str, bool)>, stored_plan: &str) {
     let held = stored_plan
         .lines()
         .filter(|l| l.starts_with("### "))
         .count();
     if held < 5 {
         roadmap.retain(|(slug, done)| *done || *slug != "checks-next");
+    } else if let Some(at) = roadmap
+        .iter()
+        .position(|(slug, done)| !done && *slug == "checks-next")
+    {
+        let entry = roadmap.remove(at);
+        roadmap.insert(0, entry);
     }
 }
 
