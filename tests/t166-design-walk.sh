@@ -84,7 +84,8 @@ like "$(section skills/orchestrate/SKILL.md '^4\. `mem handoff --set' '^5\. `wor
 like "$verdict" 'The trial ends at 2 answered polish milestones\.' "polish: the trial verdict waits for two milestones"
 like "$verdict" 'A milestone that closes an earlier milestone.s polish findings writes these lines too' \
 	"polish: a late second answer still ends the trial"
-like "$verdict" 'A re-walk.s brief leaves the `Polish:` line out' "polish: a re-walk asks no second question"
+like "$verdict" 'Once a pass has run, a re-walk.s brief leaves the `Polish:` line out' "polish: a re-walk asks no second question"
+like "$verdict" 'a walk that failed before its pass gives the line to its re-walk' "polish: a failed first walk still gets its pass"
 like "$verdict" 'mem questions.*mem show <id>' "polish: the start finds a late answer with mem questions"
 like "$polish" 'Append a line to the progress file as each polish step ends' "dogfood: the polish pass keeps the walk log moving"
 like "$mock" 'a Chromium that does not attach' "dogfood: a Chromium that will not attach is a link that cannot open"

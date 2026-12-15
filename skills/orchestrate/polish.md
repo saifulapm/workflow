@@ -16,8 +16,9 @@ filed them, and attach each before image (`mem evidence cat <finding id> >
 
 A question carries at most 5 files: past 5 findings, attach the images of
 1 to 5 and name each later finding's id, whose image the hub's evidence
-page shows. A re-walk's brief leaves the `Polish:` line out, so a
-milestone asks one question. A pass that finds nothing asks nothing and logs `mem log
+page shows. Once a pass has run, a re-walk's brief leaves the `Polish:`
+line out, so a milestone asks one question; a walk that failed before its
+pass gives the line to its re-walk. A pass that finds nothing asks nothing and logs `mem log
 "polish: 0 findings in <slug>"`.
 
 ## The answer
