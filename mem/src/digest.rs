@@ -81,6 +81,9 @@ pub struct Sources {
     /// `gather`: a finding's status is in its file, not the index, so only
     /// the session-start digest reads them (`stale_findings`), never a batch.
     pub stale_findings: Option<String>,
+    /// The workflow project's count of lessons not yet enforced, set beside
+    /// `stale_findings` and left `None` by `gather`.
+    pub unenforced_checks: Option<String>,
 }
 
 impl Sources {
@@ -124,6 +127,7 @@ impl Sources {
             facts: index.recent("fact", project_id, 40)?,
             logs: recent_non_run_logs(index, project_id, 5)?,
             stale_findings: None,
+            unenforced_checks: None,
         })
     }
 
@@ -413,6 +417,23 @@ pub fn stale_findings(
     )))
 }
 
+/// `11 unenforced checks`, or `None` at zero or outside the workflow project.
+/// The lessons page marks each lesson no hook or test enforces yet with a line
+/// starting `Check: unenforced`; the count keeps that backlog in view.
+pub fn unenforced_checks(
+    store: &Store,
+    project_id: Option<&str>,
+    name: Option<&str>,
+) -> Option<String> {
+    let id = project_id.filter(|_| name == Some("workflow"))?;
+    let text = std::fs::read_to_string(store.wiki_page(id, "lessons")).ok()?;
+    let n = text
+        .lines()
+        .filter(|l| l.starts_with("Check: unenforced"))
+        .count();
+    (n > 0).then(|| format!("{n} unenforced check{}", if n == 1 { "" } else { "s" }))
+}
+
 /// The small digest: the session-start text, one line per fact a session acts
 /// on, in a fixed order. What it leaves out (facts, logs, the plan's next task)
 /// is a `mem show`, a `mem search` or the full digest away, and the hint line
@@ -446,6 +467,7 @@ pub fn build_small(sources: &Sources, _store: &Store) -> Digest {
         ));
     }
     lines.extend(sources.stale_findings.iter().cloned());
+    lines.extend(sources.unenforced_checks.iter().cloned());
     for r in &sources.rules {
         lines.push(format!("rule #{}  {}", r.short_id, r.title));
     }

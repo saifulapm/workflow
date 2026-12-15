@@ -75,6 +75,8 @@ pub fn context(
     } else {
         sources.stale_findings =
             crate::digest::stale_findings(&index, identity.id(), jiff::Timestamp::now())?;
+        sources.unenforced_checks =
+            crate::digest::unenforced_checks(&app.store, identity.id(), identity.name());
         crate::digest::build_small(&sources, &app.store)
     };
     if app.json {

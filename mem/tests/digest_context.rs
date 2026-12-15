@@ -878,3 +878,55 @@ fn context_names_open_findings_older_than_two_weeks() {
         stdout(&out)
     );
 }
+
+fn lessons(w: &World, unenforced: usize) {
+    let mut text = String::from("# Lessons\n\nJudgement: keep it small.\n");
+    for i in 0..unenforced {
+        text.push_str(&format!("Check: unenforced, so a task: rule {i}\n"));
+    }
+    text.push_str("Check: enforced by x\nJudgement: not a check\n");
+    page(w, "lessons", &text);
+}
+
+fn check_lines(out: &std::process::Output) -> Vec<String> {
+    stdout(out)
+        .lines()
+        .filter(|l| l.contains("unenforced check"))
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn the_workflow_project_counts_its_unenforced_checks() {
+    let w = World::new("digest-checks-count");
+    w.project(P, "workflow");
+    lessons(&w, 11);
+    let out = mem(&w, &w.plain_dir("cwd"), &["context", "workflow"]);
+    assert_eq!(code(&out), 0);
+    assert_eq!(
+        check_lines(&out),
+        ["11 unenforced checks"],
+        "{}",
+        stdout(&out)
+    );
+}
+
+#[test]
+fn the_workflow_project_with_no_unenforced_checks_prints_nothing() {
+    let w = World::new("digest-checks-zero");
+    w.project(P, "workflow");
+    lessons(&w, 0);
+    let out = mem(&w, &w.plain_dir("cwd"), &["context", "workflow"]);
+    assert_eq!(code(&out), 0);
+    assert!(check_lines(&out).is_empty(), "{}", stdout(&out));
+}
+
+#[test]
+fn another_project_never_prints_the_unenforced_check_count() {
+    let w = World::new("digest-checks-other");
+    w.project(P, "palmshop");
+    lessons(&w, 3);
+    let out = mem(&w, &w.plain_dir("cwd"), &["context", "palmshop"]);
+    assert_eq!(code(&out), 0);
+    assert!(check_lines(&out).is_empty(), "{}", stdout(&out));
+}
