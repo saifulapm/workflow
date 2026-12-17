@@ -1268,7 +1268,9 @@ fn no_process_of_a_walled_session_outlives_its_end() {
     );
     rig.walk(&[
         "send",
-        &format!("setsid {first} & (nohup {second} > /dev/null &); echo started"),
+        // nohup's notice goes to stderr; let into the pane it can split the
+        // `started` line, and the read then never finds it.
+        &format!("setsid {first} & (nohup {second} > /dev/null 2>&1 &); echo started"),
     ]);
     rig.read_until("started");
     wait_until(Duration::from_secs(5), || {
