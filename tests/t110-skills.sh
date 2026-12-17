@@ -197,6 +197,9 @@ like "$(sed -n '/^## 6\./,$p' <<<"$dogfood")" 'mem log "walked <milestone> at <s
 six=$(skill orchestrate | sed -n '/^## 6/,/^## 7/p')
 like "$six" 'no walk: <why>' "orchestrate: a milestone with nothing to open logs no walk"
 like "$six" 'walked <milestone> at <sha>' "orchestrate: a walk it runs itself ends with the walk line"
+like "$six" 'workflow watch --quiet 10m' "orchestrate: a walker runs under a 10-minute watch"
+like "$(skill orchestrate | sed -n '/^## 5/,/^## 6/p')" 'workflow watch --quiet 10m' \
+	"orchestrate: a reviewer runs under a 10-minute watch"
 # r3-walk-line: a flake is logged, never slept or retried away, and blocks
 # the review until a commit fixes its cause or deletes the test.
 three=$(skill orchestrate | sed -n '/^## 3\./,/^## 4\./p' | tr '\n' ' ' | tr -s ' ')

@@ -242,12 +242,14 @@ Never weaken, skip or delete a test to make it pass. Never push, but for
 
 Before the review, run every check the plan's own sections name, not only
 the tasks' checks, and fix what fails. When every task has landed and the
-suite is green, spawn one `reviewer` subagent. Give it the commit range of this milestone, the plan slug, the
-spec sections and the plan's review focus, word for word, and each
-correction to the plan you recorded with `mem decide`. It returns
-findings marked `[blocks]` or `[later]`.
+suite is green, spawn one `reviewer` subagent, then start
+`workflow watch --quiet 10m <its output file>` in the background. When that
+exits, stop the reviewer and launch it again. Give it the commit range, the
+plan slug, the spec sections and review focus, word for word, and each
+correction you recorded with `mem decide`. It returns findings marked
+`[blocks]` or `[later]`.
 
-Check every finding yourself in the code and drop false or cosmetic ones.
+Check each finding in the code; drop false or cosmetic ones.
 Log each drop with the line that refutes it: `mem log "review finding
 dropped: <finding>; <file:line> shows <why>"`.
 Fix each real `[blocks]` finding test-first, in one pass with no second
@@ -257,31 +259,30 @@ review. A `[later]` finding becomes `mem idea "<finding>"`.
 
 Spawn one `dogfooder` subagent. Give it the milestone's Show path (the
 roadmap line's `Show:` and the plan's behaviours, as numbered steps
-a user takes), the project's launch command, and the `verify` wiki page when
-the project has one, and the writes the plan lets one party cause (a form,
-a webhook, a message), for its forged-write check, and the plan's
-`Artifacts:` links and `Polish:` line. It walks the real product on an isolated surface and files each defect with `mem finding add`. A UI-free milestone, such as a
-library or an internal refactor, has its walk replaced by running its
-examples or CLI once yourself. A walk you run ends as the dogfooder's
-does, with `mem log "walked <milestone> at <sha>"` once every step passed,
-and a milestone with nothing to open logs `mem log "no walk: <why>"`:
-`workflow land` refuses a milestone with neither, and code changed after
-the walked sha. After fixes, the last walk logs the sha it walked.
+a user takes), the project's launch command, the `verify` wiki page if any,
+the writes the plan lets one party cause (a form) for
+its forged-write check, and the plan's `Artifacts:` links and `Polish:` line.
+It walks the real product on an isolated surface and files each defect with
+`mem finding add`. A UI-free milestone runs its examples or CLI once
+yourself, not a walk. A walk you run ends as the dogfooder's does, with
+`mem log "walked <milestone> at <sha>"` once every step passed, and a milestone with nothing to open logs
+`mem log "no walk: <why>"`: `workflow land` refuses a milestone with
+neither, and code changed after the walked sha. After fixes, the last walk
+logs the sha it walked.
 
 Brief the walker to append one line per step to
-`~/.cache/<project>-<milestone>/walk.log`, and watch that file with Monitor.
-A walk with no new line for 15 minutes has stalled: stop it and launch a
-fresh walker that starts from the last step the file shows.
+`~/.cache/<project>-<milestone>/walk.log`. Start `workflow watch --quiet 10m`
+on it and the walker's scratch folder, with `run_in_background: true`. When
+it exits, TaskStop the walker, log the walk from the lines it wrote, and
+launch a fresh walker from the last step the file shows.
 
 Fix each finding (`mem finding list --open`) with the diagnose skill, but
-a `polish:` one: follow polish.md. Its
-tight loop starts from the finding's evidence, and the fix closes it with
-`mem finding close <id> --by <commit>`. A finding no tight loop reproduces
-closes with `--by "not reproduced: <what you ran>"`. A taste call goes to
-Saiful with `mem ask --for saiful`, an undriveable surface with `mem ask
---for human`. Then spawn the dogfooder once more on
-the failed steps and the steps your fixes touched, since a fix can break a
-step that passed. Two failed walks of the same step go to Saiful.
+a `polish:` one: follow polish.md. Its tight loop starts from the finding's
+evidence, and the fix closes it with `mem finding close <id> --by <commit>`.
+A finding no tight loop reproduces closes with `--by "not reproduced: <what
+you ran>"`. A taste call goes to Saiful with `mem ask --for saiful`, an
+undriveable surface with `mem ask --for human`. Then spawn the dogfooder
+once more on the failed steps and the steps your fixes touched. Two failed walks of the same step go to Saiful.
 
 ## 7. Land and hand over
 

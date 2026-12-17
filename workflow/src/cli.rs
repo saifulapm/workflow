@@ -393,6 +393,15 @@ hub-local.")]
         #[arg(long, value_name = "URL")]
         store: String,
     },
+    /// Exit once no named path has changed for the given time.
+    Watch {
+        /// How long the paths stay unchanged: a number with s, m or h.
+        #[arg(long, value_name = "DURATION", required = true)]
+        quiet: String,
+        /// Files or folders; a folder counts everything under it.
+        #[arg(required = true)]
+        paths: Vec<String>,
+    },
     /// The standing milestone checks-next, which builds workflow's Checks.
     Check {
         #[command(subcommand)]
@@ -512,6 +521,10 @@ usage: workflow <command> [options]
       push workflow main, pin it in the dotfiles and tell Saiful, for a
       checks milestone; --dry-run prints the steps and changes nothing
       0 released · 1 a step failed · 2 refused
+  watch --quiet <duration> <path>...
+      print `quiet <n> <unit>: <paths>` once no path has changed for that
+      long (2s, 10m, 1h); a folder counts everything under it
+      0 quiet · 2 no such path, or a bad duration
   wait-answer <id>...
       in a thread, wait on questions to Saiful at most 5 minutes a call,
       until 30 minutes from the ask
