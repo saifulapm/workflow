@@ -1836,7 +1836,7 @@ fn committed(w: &Scratch) -> (PathBuf, String) {
         ],
     );
     let out = std::process::Command::new("git")
-        .args(["rev-parse", "HEAD"])
+        .args(["-c", "core.hooksPath=/dev/null", "rev-parse", "HEAD"])
         .current_dir(&repo)
         .output()
         .unwrap();
