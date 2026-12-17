@@ -306,3 +306,6 @@ like "$(section skills/orchestrate/SKILL.md '^- \*\*Flakes' '^- \*\*Never in a h
 cadence=$(section skills/orchestrate/SKILL.md '^## 3\.' '^## 4\.')
 like "$cadence" 'On a red gate, rerun each failed file alone: the wave is green when the verify exits 0, or when every failed file passes alone\.' \
 	"orchestrate: a red gate reruns its failed files alone"
+hygiene=$(section skills/orchestrate/SKILL.md '^## Hygiene' '^## zzz')
+like "$hygiene" "before a suite-hook repo's \`--no-verify\`\. Skip it nowhere else\." \
+	"orchestrate: --no-verify only in a suite-hook repo"

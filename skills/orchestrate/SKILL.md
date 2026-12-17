@@ -361,6 +361,6 @@ stop, <where you stopped>`, then `amx stop --force "$AMX_ID"`.
 
 Nothing you write outside the product's code goes in the repo: no plan,
 notes, logs, screenshots or checklists. They go to mem, or to a `mktemp -d`
-directory while you work. Commit messages and comments follow the tdd skill's voice. Every
+directory while you work. Commits and comments follow the tdd skill's voice. Every
 commit passes `workflow hygiene --staged`: the hook runs it, or you do
-before a suite-hook repo's `--no-verify`. Fix what it names.
+before a suite-hook repo's `--no-verify`. Skip it nowhere else. Fix what it names.
