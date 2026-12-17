@@ -29,11 +29,19 @@ fn needles(line: &str, removed: bool) -> Vec<String> {
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
+        // An apostrophe inside a word, as in `plan's`, opens no string.
+        let in_word = |at: usize| chars.get(at).is_some_and(|x| x.is_alphanumeric());
+        let opens = c != '\'' || i == 0 || !in_word(i - 1);
+        let closes = |at: usize| chars[at] == c && (c != '\'' || !in_word(at + 1));
         if matches!(c, '"' | '\'' | '`')
-            && let Some(len) = chars[i + 1..].iter().position(|x| *x == c)
+            && opens
+            && let Some(len) = (i + 1..chars.len()).position(closes)
         {
             let text: String = chars[i + 1..i + 1 + len].iter().collect();
-            if text.chars().count() >= 3 {
+            if text.chars().count() >= 3
+                && text.chars().any(char::is_alphabetic)
+                && !KEYWORDS.contains(&text.as_str())
+            {
                 found.push(text);
             }
             outside.push(' ');

@@ -185,3 +185,29 @@ fn a_folder_that_is_not_a_repo_exits_2() {
     let said = String::from_utf8_lossy(&out.stderr);
     assert!(said.starts_with("touched-tests: "), "{said}");
 }
+
+/// On its own milestone it printed nearly every test file of the repo: its
+/// keyword list added `"for"` and `"new"`, and prose such as `the plan's
+/// words ... a thread's` read as one quoted string.
+#[test]
+fn a_keyword_a_letterless_string_or_an_apostrophe_names_nothing() {
+    let w = repo(
+        "noise",
+        &[
+            ("src/a.rs", "let s = 1;\n"),
+            ("src/b.md", "intro\n"),
+            ("tests/loops.rs", "for x in y { new(x) } // words | here\n"),
+            ("tests/label.test.ts", "getByText('Save')\n"),
+        ],
+    );
+    w.put(
+        "src/a.rs",
+        "const K: &[&str] = &[\"for\", \"new\"];\nlet p = \" | \";\n",
+    );
+    w.put("src/b.md", "the plan's words here, and a thread's\n");
+    commit(&w, "noise");
+    assert_eq!(printed(&w), "");
+    w.put("src/b.md", "press 'Save' to keep it\n");
+    commit(&w, "a label in single quotes");
+    assert_eq!(printed(&w), "tests/label.test.ts\n");
+}
