@@ -215,7 +215,8 @@ Stop what you started (the server, the tmux session, the browser), by the
 pid or name you kept. Never use `pkill -f` or `pgrep -f`: they match their
 own shell's command line. Find a server with `ss -ltnp | grep :<port>` and
 stop it with `kill -TERM -- -<pgid>` in a call of its own. Remove your
-scratch folder by its exact path, `rm -rf <folder>`, never a glob. A walk with every step passed then logs the sha it
+scratch folder by its exact path, `rm -rf <folder>`, never a glob, and never
+a folder the verify page names: its screenshots are cited. A walk with every step passed then logs the sha it
 walked (`git rev-parse --short HEAD` in the checkout it launched), since
 `workflow land` lands only code a walk saw:
 

@@ -349,8 +349,13 @@ like "$review" 'review focus and Decisions lines, word for word' \
 # ebdfy-admin m58 and m61: live tests pinned strings a wave changed, and the
 # live suite found them 80 minutes after the tasks landed.
 cadence=$(section skills/orchestrate/SKILL.md '^## 3\.' '^## 4\.')
-like "$cadence" '`workflow touched-tests --since <the sha before the wave>` prints the test files the diff can break: run each\.' \
-	"orchestrate: a wave runs the test files touched-tests prints"
+like "$cadence" 'After a batch of merges, first run each test file `workflow touched-tests --since <the sha before the wave>` prints, then the full suite once in the background' \
+	"orchestrate: a wave runs the files touched-tests prints, then the full suite"
+# lathe m56: a cleanup removed walk folders the verify page cites, and 24
+# screenshots were walked again; the guard refuses it, and the walker is told.
+clean=$(section skills/dogfood/SKILL.md '^## 6\.' '^Then report')
+like "$clean" 'never a glob, and never a folder the verify page names: its screenshots are cited' \
+	"dogfood: a walker keeps a folder the verify page names"
 # workflow c1-gates: a lessons page written from a 50-minute-old copy
 # dropped another machine's lesson; the write passes the base its read printed.
 keep=$(section skills/orchestrate/SKILL.md '^## 7\.' '^## 8\.')

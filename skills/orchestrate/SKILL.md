@@ -184,16 +184,16 @@ Done when every task is ticked and landed on the trunk.
 ## 3. Test cadence
 
 - **Per task.** The test file the task touched, plus the typecheck.
-- **Per wave.** After a batch of merges, run the full suite once in the
-  background, with the runner's flag that reports every failure (`cargo
+- **Per wave.** After a batch of merges, first run each test file
+  `workflow touched-tests --since <the sha before the wave>` prints, then
+  the full suite once in the background, with the runner's flag that reports every failure (`cargo
   test --no-fail-fast`), and keep working. After merging parallel slices,
   nothing else lands until that run is green: slices that pass alone can
   fail together. On a red gate, rerun each failed file alone: the wave is
   green when the verify exits 0, or when every failed file passes alone.
   A file red alone stops new work: find the commit, then follow the
   diagnose skill. A red that two fixes did not turn green parks the
-  milestone (§8). Before it, `workflow touched-tests --since <the sha
-  before the wave>` prints the test files the diff can break: run each.
+  milestone (§8).
 - **Flakes.** A test that fails, then passes on a rerun with no code
   change, is a flake: log it with `mem log "flake: <test file> failed then
   passed at <sha>"`. It gets never a sleep or a retry until green. A flake
