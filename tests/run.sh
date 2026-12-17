@@ -17,6 +17,9 @@ cd -- "$(dirname -- "$0")/.." || exit 1
 root=$PWD
 pattern=${1:-}
 
+# A missing tool turns a dozen files red far into a run: name each first.
+bash "$root/tests/needs.sh" || exit 1
+
 # Built every time, not only when it is missing: a stale binary next to changed
 # sources passes tests that the code it stands for would fail. CARGO_TARGET_DIR
 # is pinned here rather than left to whatever the caller's shell has, which
