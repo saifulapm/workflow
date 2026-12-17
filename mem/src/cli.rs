@@ -270,6 +270,10 @@ pub enum Command {
         /// log line that is the page's history.
         #[arg(long)]
         note: Option<String>,
+        /// The hash `mem wiki <slug>` printed on stderr. A whole-page write
+        /// to a page that exists must pass it.
+        #[arg(long, requires = "stdin")]
+        base: Option<String>,
     },
     /// Print plan.md verbatim, or replace or clear it. With a slug, the stored
     /// plan of that milestone instead.

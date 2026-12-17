@@ -96,7 +96,9 @@ Use `--replaces` only when he overrode your recommendation. A default you
 took without asking is `--by agent`, so he can revisit it from the hub. When
 a term's meaning is agreed, add it to the glossary in the same turn:
 
-    mem wiki glossary --stdin --note "<term>: agreed in round <n>" < "$d/glossary.md"
+    mem wiki glossary --stdin --base <hash> --note "<term>: agreed in round <n>" < "$d/glossary.md"
+
+Read the page first: its stderr base line gives `<hash>`.
 
 Here `$d` is a scratch directory from `mktemp -d`. A glossary entry is the
 term in bold, one or two sentences on what it is, and `_Avoid_:` with the
@@ -152,9 +154,9 @@ parts `spec-<topic>-<subsystem>`, so the earlier spec stays.
 - `verify` holds launch, a read-only health check, how each surface is
   driven, and cleanup. The dogfooder keeps it current.
 
-Write each page with `mem wiki <slug> --stdin --note "<what and why>"` and
-list it on `index`. Then check the spec against the record and fix it in
-place:
+Write each page with `mem wiki <slug> --stdin --note "<what and why>"` (add
+`--base <hash>` from its read when it exists) and list it on `index`. Then
+check the spec against the record and fix it in place:
 
 1. Each number, order and negative in a decision reads the same in the spec
    line that cites its id.

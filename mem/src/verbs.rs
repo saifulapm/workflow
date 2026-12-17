@@ -1669,6 +1669,7 @@ fn stored_plan(
             slug,
             |store, id, slug| store.plan_slot(id, slug),
             format!("no stored plan '{slug}' — `mem plan --list` lists them"),
+            false,
         );
     }
     let id = writable_project(app, "plan")?;
@@ -1813,6 +1814,7 @@ pub fn wiki(
     sections: bool,
     note: Option<&str>,
     rebuild: bool,
+    base: Option<&str>,
 ) -> Result<i32> {
     // `<slug>#<hslug>` addresses one section; the slug alone, the whole page.
     let (slug, hslug) = match slug.map(|s| s.split_once('#').unwrap_or((s, ""))) {
@@ -1846,7 +1848,7 @@ pub fn wiki(
                 "name the page to write, e.g. `mem wiki index --stdin --note \"why\"`",
             ));
         };
-        return wiki_write(app, slug, hslug, stdin, note);
+        return wiki_write(app, slug, hslug, stdin, note, base);
     }
     if sections && (slug.is_none() || hslug.is_some()) {
         return Err(exit::usage(
@@ -1878,6 +1880,7 @@ fn wiki_print(app: &App, slug: &str) -> Result<i32> {
         slug,
         |store, id, slug| store.wiki_page(id, slug),
         format!("no page '{slug}' — `mem wiki` lists them"),
+        true,
     )
 }
 
@@ -2034,6 +2037,7 @@ fn print_slug_file(
     slug: &str,
     which: fn(&crate::store::Store, &str, &str) -> std::path::PathBuf,
     missing: String,
+    announce_base: bool,
 ) -> Result<i32> {
     let identity = app.identity(Mode::Read)?;
     let found = identity
@@ -2061,8 +2065,23 @@ fn print_slug_file(
         );
     } else {
         print!("{}", String::from_utf8_lossy(&bytes));
+        // The hash is of the bytes just printed, so a write that passes it
+        // replaces exactly the copy the reader saw.
+        if announce_base && !app.quiet {
+            let base = page_base(&bytes);
+            eprintln!("mem: base {base}: write this page back with --base {base}");
+        }
     }
     Ok(exit::OK)
+}
+
+/// FNV-1a 64 of a page's bytes, as 16 lowercase hex. Fixed by hand because
+/// std's hashers may change between Rust releases and two machines must agree.
+fn page_base(bytes: &[u8]) -> String {
+    let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("{hash:016x}")
 }
 
 fn wiki_write(
@@ -2071,6 +2090,7 @@ fn wiki_write(
     hslug: Option<&str>,
     stdin: bool,
     note: Option<&str>,
+    base: Option<&str>,
 ) -> Result<i32> {
     if !stdin {
         return Err(exit::usage(
@@ -2085,6 +2105,11 @@ fn wiki_write(
              page's history",
         ));
     };
+    if base.is_some() && hslug.is_some() {
+        return Err(exit::usage(
+            "--base is for a whole page: a section write splices into the page as it is",
+        ));
+    }
     crate::maint::check_write_version(&app.store)?;
     let identity = app.identity(Mode::Write)?;
     let Some(id) = identity.id() else {
@@ -2097,6 +2122,31 @@ fn wiki_write(
     // arrived, and `--stdin` holds that window open for as long as the writer
     // takes.
     let seen = crate::atomic::read_mtime(&path);
+    // A whole-page write replaces what is there, so it must come from a copy
+    // that is still current. The mtime compare below covers the rest.
+    if hslug.is_none() {
+        let current = std::fs::read(&path).ok().map(|bytes| page_base(&bytes));
+        match (base, current) {
+            (None, Some(_)) => {
+                return Err(exit::usage(format!(
+                    "{slug} exists, so a write needs --base <hash> from `mem wiki {slug}`: \
+                     a copy read before another write would drop it"
+                )));
+            }
+            (Some(given), current) if current.as_deref() != Some(given) => {
+                return Err(exit::coded(
+                    exit::CAS_CONFLICT,
+                    format!(
+                        "{slug} changed since your copy was read (base {given}, now {}): \
+                         read it again, put your change into it, and write with --base {}",
+                        current.as_deref().unwrap_or("none"),
+                        current.as_deref().unwrap_or("<hash>"),
+                    ),
+                ));
+            }
+            _ => {}
+        }
+    }
     // A section write splices into the page as it was when the baseline was
     // taken, so the section must exist before stdin is read.
     let target = match hslug {

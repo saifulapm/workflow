@@ -295,6 +295,7 @@ of <project>.\" in the project's Claude Project; `mem project unset cloud` clear
             stdin,
             sections,
             note,
+            base,
         } => verbs::wiki(
             &app,
             slug.as_deref(),
@@ -302,6 +303,7 @@ of <project>.\" in the project's Claude Project; `mem project unset cloud` clear
             *sections,
             note.as_deref(),
             *rebuild,
+            base.as_deref(),
         ),
         cli::Command::Plan {
             slug,

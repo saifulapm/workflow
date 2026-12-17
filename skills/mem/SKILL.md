@@ -30,9 +30,12 @@ an episodic fact. Read a page before touching it, rewrite it when it changes.
     mem wiki <slug>           # one page, byte for byte
     mem wiki <slug> --sections          # its sections: slug, bytes, heading
     mem wiki <slug>#<section>           # one section
-    mem wiki <slug> --stdin --note "<what changed and why>" <page.md
+    mem wiki <slug> --stdin --base <hash> --note "<what changed and why>" <page.md
     mem wiki <slug>#<section> --stdin --note "<what and why>" <section.md
     mem wiki lint             # oversize, orphan and unindexed pages; exit 1
+
+Replacing a page that exists needs the `--base <hash>` its read printed on
+stderr; a new page needs none. A stale base is refused (exit 5): read again.
 
 A section is a `## ` heading and the text under it, its slug the heading
 lowercased with hyphens; the text before the first heading is `top`. Read

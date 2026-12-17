@@ -284,6 +284,8 @@ fn an_imported_page_keeps_its_base_and_lands_nothing_before_the_store_answers() 
                  "body": "# Notes\n\nthe mini's\n", "machine": "nuc"}),
         ],
     );
+    let read = stderr(&walk_in(&cloud, cloud.dir.path(), &["wiki", "notes"]));
+    let base = read.split(' ').nth(2).unwrap().trim_end_matches(':');
     mem_stdin(
         &cloud,
         &[
@@ -294,6 +296,8 @@ fn an_imported_page_keeps_its_base_and_lands_nothing_before_the_store_answers() 
             "--stdin",
             "--note",
             "edit",
+            "--base",
+            base,
         ],
         "# Notes\n\nthe cloud's\n",
     );

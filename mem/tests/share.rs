@@ -65,19 +65,25 @@ fn walk(w: &World, args: &[&str]) -> Output {
 }
 
 fn wiki_set(w: &World, slug: &str, text: &str) {
-    let out = mem_in(
-        w,
-        &[
-            "--project",
-            "walk",
-            "wiki",
-            slug,
-            "--stdin",
-            "--note",
-            "edit",
-        ],
-        text,
-    );
+    // A page that exists is replaced from a fresh read, as a skill does.
+    let read = mem(w, w.dir.path(), &["--project", "walk", "wiki", slug]);
+    let base = stderr(&read)
+        .strip_prefix("mem: base ")
+        .and_then(|rest| rest.split(':').next())
+        .map(str::to_string);
+    let mut args = vec![
+        "--project",
+        "walk",
+        "wiki",
+        slug,
+        "--stdin",
+        "--note",
+        "edit",
+    ];
+    if let Some(base) = &base {
+        args.extend(["--base", base]);
+    }
+    let out = mem_in(w, &args, text);
     assert_eq!(code(&out), 0, "{}", stderr(&out));
 }
 

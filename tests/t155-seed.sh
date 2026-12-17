@@ -90,7 +90,8 @@ is "$?" 0 "a second import exits 0"
 like "$out" "sent 0 of 0 writes" "and sends nothing"
 
 on mini mem --project walk log "a log the VPS took meanwhile" >/dev/null
-printf '# Lessons\n\nfirst\nsecond\n' | on mini mem --project walk wiki lessons --stdin --note second >/dev/null
+base=$(on mini mem --project walk wiki lessons 2>&1 >/dev/null | sed -n 's/^mem: base \([0-9a-f]*\):.*/\1/p')
+printf '# Lessons\n\nfirst\nsecond\n' | on mini mem --project walk wiki lessons --stdin --base "$base" --note second >/dev/null
 on mini mem --project walk plan --clear >/dev/null
 out=$(seed 2>>"$T_TMP/seed1.err")
 is "$?" 0 "the import after more writes exits 0"

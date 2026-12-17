@@ -63,8 +63,9 @@ project gamma
 mem brief --set 'A habit tracker that nags once and then lets go.' >/dev/null
 for slug in index spec research-summary; do page "$slug" "gamma $slug"; done
 # A word no other item carries, so a search for it has one hit, a section.
-{ mem wiki spec; printf '\n## Quiet hours\n\nNo nag goes out between ten at night and seven in the morning.\n'; } |
-	mem wiki spec --stdin --note 'add the quiet hours' >/dev/null
+base=$(mem wiki spec 2>&1 >/dev/null | sed -n 's/^mem: base \([0-9a-f]*\):.*/\1/p')
+{ mem wiki spec 2>/dev/null; printf '\n## Quiet hours\n\nNo nag goes out between ten at night and seven in the morning.\n'; } |
+	mem wiki spec --stdin --base "$base" --note 'add the quiet hours' >/dev/null
 mem roadmap --stdin >/dev/null <<'ROAD'
 # roadmap: gamma
 

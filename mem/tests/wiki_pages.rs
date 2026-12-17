@@ -55,13 +55,15 @@ fn page_path(w: &World, slug: &str) -> PathBuf {
     w.store().wiki_page(&project_id(w), slug)
 }
 
+/// A page that exists is replaced from a fresh read, the way a skill does.
 fn write_page(w: &World, repo: &Path, slug: &str, text: &str, note: &str) {
-    let out = mem_stdin(
-        w,
-        repo,
-        &["wiki", slug, "--stdin", "--note", note],
-        text.as_bytes(),
-    );
+    let base = (w.store().projects_dir().exists() && page_path(w, slug).exists())
+        .then(|| base_of(w, repo, slug));
+    let mut args = vec!["wiki", slug, "--stdin", "--note", note];
+    if let Some(base) = &base {
+        args.extend(["--base", base]);
+    }
+    let out = mem_stdin(w, repo, &args, text.as_bytes());
     assert_eq!(code(&out), 0, "{}", stderr(&out));
 }
 
@@ -333,10 +335,19 @@ fn a_page_that_changed_underneath_the_writer_is_a_conflict() {
         "# Pricing\n\n{}",
         "the cart totals in cents.\n".repeat(320_000)
     );
+    let base = base_of(&w, &repo, "pricing");
     let mut child = spawn(
         &w,
         &repo,
-        &["wiki", "pricing", "--stdin", "--note", "second pass"],
+        &[
+            "wiki",
+            "pricing",
+            "--stdin",
+            "--note",
+            "second pass",
+            "--base",
+            &base,
+        ],
     );
     let mut stdin = child.stdin.take().expect("stdin");
     stdin.write_all(big.as_bytes()).expect("write stdin");
@@ -540,4 +551,163 @@ fn a_section_write_over_a_changed_page_is_a_conflict() {
         std::fs::read_to_string(&path).unwrap(),
         "someone else got here first\n"
     );
+}
+
+/// The base a whole-page read prints on stderr, the way a skill reads it.
+fn base_of(w: &World, repo: &Path, slug: &str) -> String {
+    let err = stderr(&mem(w, repo, &["wiki", slug]));
+    let hash = err
+        .strip_prefix("mem: base ")
+        .and_then(|rest| rest.split(':').next())
+        .unwrap_or_else(|| panic!("no base line: {err}"));
+    hash.to_string()
+}
+
+#[test]
+fn reading_a_page_prints_its_base_on_stderr_and_the_page_on_stdout() {
+    let w = World::new("wiki-base-read");
+    let repo = w.repo("thing", None);
+    write_page(&w, &repo, "pricing", "# Pricing\n\nv1\n", "first");
+
+    let out = mem(&w, &repo, &["wiki", "pricing"]);
+
+    assert_eq!(stdout(&out), "# Pricing\n\nv1\n");
+    assert_eq!(
+        stderr(&out),
+        "mem: base c349a2ee6426f5a5: write this page back with --base c349a2ee6426f5a5\n"
+    );
+}
+
+#[test]
+fn a_write_with_the_current_base_replaces_the_page() {
+    let w = World::new("wiki-base-ok");
+    let repo = w.repo("thing", None);
+    write_page(&w, &repo, "pricing", "# Pricing\n\nv1\n", "first");
+    let base = base_of(&w, &repo, "pricing");
+
+    let out = mem_stdin(
+        &w,
+        &repo,
+        &[
+            "wiki", "pricing", "--stdin", "--note", "second", "--base", &base,
+        ],
+        b"# Pricing\n\nv2\n",
+    );
+
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    assert_eq!(
+        std::fs::read_to_string(page_path(&w, "pricing")).unwrap(),
+        "# Pricing\n\nv2\n"
+    );
+}
+
+#[test]
+fn a_write_from_a_stale_copy_is_refused_and_keeps_the_other_write() {
+    let w = World::new("wiki-base-stale");
+    let repo = w.repo("thing", None);
+    write_page(&w, &repo, "pricing", "# Pricing\n\nv1\n", "first");
+    let old = base_of(&w, &repo, "pricing");
+    std::fs::write(
+        page_path(&w, "pricing"),
+        "# Pricing\n\nfrom the other machine\n",
+    )
+    .unwrap();
+
+    let out = mem_stdin(
+        &w,
+        &repo,
+        &[
+            "wiki", "pricing", "--stdin", "--note", "late", "--base", &old,
+        ],
+        b"# Pricing\n\nmine\n",
+    );
+
+    assert_eq!(code(&out), 5, "{}", stdout(&out));
+    assert!(
+        stderr(&out).contains("pricing changed since your copy was read"),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(
+        std::fs::read_to_string(page_path(&w, "pricing")).unwrap(),
+        "# Pricing\n\nfrom the other machine\n"
+    );
+}
+
+#[test]
+fn an_existing_page_written_without_a_base_is_refused() {
+    let w = World::new("wiki-base-missing");
+    let repo = w.repo("thing", None);
+    write_page(&w, &repo, "pricing", "# Pricing\n\nv1\n", "first");
+
+    let out = mem_stdin(
+        &w,
+        &repo,
+        &["wiki", "pricing", "--stdin", "--note", "blind"],
+        b"# Pricing\n\nv2\n",
+    );
+
+    assert_eq!(code(&out), 2, "{}", stdout(&out));
+    assert!(stderr(&out).contains("--base"), "{}", stderr(&out));
+    assert_eq!(
+        std::fs::read_to_string(page_path(&w, "pricing")).unwrap(),
+        "# Pricing\n\nv1\n"
+    );
+}
+
+#[test]
+fn a_base_given_for_a_page_that_does_not_exist_is_refused() {
+    let w = World::new("wiki-base-none");
+    let repo = w.repo("thing", None);
+    write_page(&w, &repo, "other", "# Other\n", "first");
+
+    let out = mem_stdin(
+        &w,
+        &repo,
+        &[
+            "wiki",
+            "pricing",
+            "--stdin",
+            "--note",
+            "new",
+            "--base",
+            "0123456789abcdef",
+        ],
+        b"# Pricing\n",
+    );
+
+    assert_eq!(code(&out), 5, "{}", stdout(&out));
+    assert!(stderr(&out).contains("now none"), "{}", stderr(&out));
+    assert!(!page_path(&w, "pricing").exists());
+}
+
+#[test]
+fn a_base_with_a_section_slug_is_a_usage_error() {
+    let w = World::new("wiki-base-section");
+    let repo = w.repo("thing", None);
+    write_page(
+        &w,
+        &repo,
+        "pricing",
+        "# Pricing\n\n## Refunds\n\nv1\n",
+        "first",
+    );
+
+    let out = mem_stdin(
+        &w,
+        &repo,
+        &[
+            "wiki",
+            "pricing#refunds",
+            "--stdin",
+            "--note",
+            "x",
+            "--base",
+            "0123456789abcdef",
+        ],
+        b"## Refunds\n\nv2\n",
+    );
+
+    assert_eq!(code(&out), 2, "{}", stdout(&out));
+    assert!(stderr(&out).contains("--base"), "{}", stderr(&out));
 }

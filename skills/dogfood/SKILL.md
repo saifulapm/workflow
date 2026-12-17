@@ -205,7 +205,9 @@ and the gotchas you hit. Keeping it current lets the next walk start in
 seconds:
 
     mem wiki verify > "$d/verify.md"     # $d from mktemp -d; add or edit sections
-    mem wiki verify --stdin --note "<feature>: <what changed>" < "$d/verify.md"
+    mem wiki verify --stdin --base <hash> --note "<feature>: <what changed>" < "$d/verify.md"
+
+The read printed `<hash>` on stderr; a page that exists is replaced only with it.
 
 ## 6. Clean up and report
 
