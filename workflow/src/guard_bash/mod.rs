@@ -20,6 +20,7 @@ mod pkill;
 mod playwright;
 mod pnpm;
 mod rm;
+mod sha;
 mod snapshot;
 mod subject;
 mod suite;
@@ -102,6 +103,7 @@ pub fn cmd_guard_bash() -> i32 {
         .find_map(|rule| rule(&call))
         .map(String::from)
         .or_else(|| subject::refusal(&call))
+        .or_else(|| sha::refusal(&call))
         .or_else(|| whole_suite::refusal(&call))
         .or_else(|| pnpm::refusal(&call));
     match refusal {

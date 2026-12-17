@@ -10,7 +10,7 @@ const REFUSAL: &str = "workflow guard refused this on purpose: bash runs a backt
 Write the text to a file with a quoted heredoc (<<'EOF') and pass \"$(cat file)\".";
 
 /// The flags of mem and of `mem log` that take a value as the next word.
-const VALUED: &[&str] = &[
+pub(super) const VALUED: &[&str] = &[
     "--project",
     "--scope",
     "--limit",
@@ -85,9 +85,14 @@ fn writes(argv: &[String], substitutes: bool) -> bool {
 /// a quoted heredoc wrote, and runs nothing in it. A `$d` in the path is
 /// a variable, which runs nothing either.
 fn is_cat(word: &str) -> bool {
+    cat_path(word).is_some()
+}
+
+/// The file of a `$(cat <file>)` word, as `is_cat` takes it.
+pub(super) fn cat_path(word: &str) -> Option<&str> {
     word.strip_prefix("$(cat ")
         .and_then(|rest| rest.strip_suffix(')'))
-        .is_some_and(|path| {
+        .filter(|path| {
             !path.is_empty()
                 && !path.contains("$(")
                 && !path.contains(|c: char| c.is_whitespace() || "`;|&()<>".contains(c))

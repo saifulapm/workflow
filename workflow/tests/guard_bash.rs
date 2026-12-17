@@ -1817,3 +1817,105 @@ fn an_rm_passes_when_there_is_no_verify_page() {
     );
     assert!(passes(&out), "{out:?}");
 }
+
+/// A repo with one commit, and that commit's sha.
+fn committed(w: &Scratch) -> (PathBuf, String) {
+    let repo = repo(w);
+    git(
+        &repo,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "init",
+        ],
+    );
+    let out = std::process::Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    let sha = String::from_utf8(out.stdout).unwrap().trim().to_string();
+    (repo, sha)
+}
+
+#[test]
+fn a_mem_line_naming_a_commit_the_repo_lacks_is_refused() {
+    let w = Scratch::new("guard-bash-sha");
+    let (repo, head) = committed(&w);
+    let short = &head[..7];
+    std::fs::write(repo.join("line.txt"), "landed t2 at deadbeefdeadbeef\n").unwrap();
+    for (command, sha) in [
+        (
+            "mem log \"landed t1 at deadbeefdeadbeef\"".to_string(),
+            "deadbeefdeadbeef",
+        ),
+        (
+            format!("mem log \"landed t1 at {short}, then at abcdef1.\""),
+            "abcdef1",
+        ),
+        (format!("mem log \"fixed ({short}, 0123abc)\""), "0123abc"),
+        ("mem log \"landed d8b8705/8628ca6\"".to_string(), "d8b8705"),
+        (
+            format!("mem decide \"keep it, see {short}..fa11ed1\" --by agent"),
+            "fa11ed1",
+        ),
+        (
+            "mem finding close 1BADCAFE --by c0ffee12".to_string(),
+            "c0ffee12",
+        ),
+        (
+            "mem finding close 1BADCAFE --by=c0ffee12".to_string(),
+            "c0ffee12",
+        ),
+        (
+            "mem --project workflow log \"at deadbeefdeadbeef\"".to_string(),
+            "deadbeefdeadbeef",
+        ),
+        (
+            "mem log \"$(cat line.txt)\"".to_string(),
+            "deadbeefdeadbeef",
+        ),
+    ] {
+        let out = guard(&repo, &command);
+        assert!(
+            refused(&out, &format!("{sha} is not a commit here")),
+            "{command:?}: {out:?}"
+        );
+    }
+}
+
+#[test]
+fn a_mem_line_naming_only_real_commits_or_no_sha_passes() {
+    let w = Scratch::new("guard-bash-sha-ok");
+    let (repo, head) = committed(&w);
+    let short = &head[..7];
+    for command in [
+        format!("mem log \"landed t1 at {short}\""),
+        format!("mem log \"landed t1 at {head}.\""),
+        format!("mem decide \"built at {short}\" --by agent"),
+        format!("mem finding close 1BADCAFE --by {short}"),
+        "mem finding close 1BADCAFE --by \"not reproduced: ran the walk\"".to_string(),
+        "mem log \"cafe12 and 12345678 and decade1x\"".to_string(),
+        "mem log \"dotfiles@3c534429 pins it\"".to_string(),
+        "mem log \"dispatched t2 on worktree-agent-afd4d10b00f62dd86\"".to_string(),
+        "mem log \"answered #ABCDEF12 and #BADCAFE1\"".to_string(),
+        "mem log \"Deadbeef1 DEADBEEF1\"".to_string(),
+        format!("mem log \"a sha256 of {}\"", "ab12".repeat(16)),
+        "mem handoff --set \"Next: at deadbeefdeadbeef\"".to_string(),
+        "mem finding close 1BADCAFE --note deadbeefdeadbeef --by agent".to_string(),
+        "echo \"landed at deadbeefdeadbeef\"".to_string(),
+        "mem log \"$(cat missing.txt)\"".to_string(),
+    ] {
+        let out = guard(&repo, &command);
+        assert!(passes(&out), "{command:?}: {out:?}");
+    }
+    let outside = w.mkdir("plain");
+    let out = guard(&outside, "mem log \"landed t1 at deadbeefdeadbeef\"");
+    assert!(passes(&out), "outside a repo: {out:?}");
+}
