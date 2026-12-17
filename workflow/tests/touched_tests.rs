@@ -211,3 +211,33 @@ fn a_keyword_a_letterless_string_or_an_apostrophe_names_nothing() {
     commit(&w, "a label in single quotes");
     assert_eq!(printed(&w), "tests/label.test.ts\n");
 }
+
+/// The review's probe: a changed `.map(` callback and a new import printed
+/// six of seven live tests, five for `.map(` alone and one for "react".
+/// A method call, an import's module and a part of a longer word name no
+/// test; the test that pins the changed label still prints.
+#[test]
+fn a_method_call_an_import_or_a_part_of_a_word_names_nothing() {
+    let w = repo(
+        "method",
+        &[
+            (
+                "src/list.tsx",
+                "const ids = items.map((x) => x.id);\nconst title = \"Orders\";\nconst t = total(o);\n",
+            ),
+            ("test/live/a.test.ts", "rows.map((r) => r.id)\n"),
+            ("test/live/b.test.ts", "import React from \"react\";\n"),
+            (
+                "test/live/c.test.ts",
+                "expect(subtotal(o)).toBe(1); s.to_string();\n",
+            ),
+            ("test/live/d.test.ts", "getByText(\"Orders\")\n"),
+        ],
+    );
+    w.put(
+        "src/list.tsx",
+        "import { useMemo } from \"react\";\nconst ids = items.map((x) => x.key);\nconst title = \"All orders\";\nconst s = \"string\";\n",
+    );
+    commit(&w, "probe");
+    assert_eq!(printed(&w), "test/live/d.test.ts\n");
+}

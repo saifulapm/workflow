@@ -16,11 +16,17 @@ const KEYWORDS: &[&str] = &[
 
 const COMMENTS: &[&str] = &["//", "#", "/*", "*", "--", "<!--"];
 
+/// An import names a module, which a test imports for its own reasons.
+const IMPORTS: &[&str] = &["import ", "use ", "from "];
+
 /// What a diff line gives to look for: quoted strings, and for a removed
 /// line also the names of the functions it mentions, as `name(`.
 fn needles(line: &str, removed: bool) -> Vec<String> {
     let trimmed = line.trim();
-    if COMMENTS.iter().any(|c| trimmed.starts_with(c)) {
+    if COMMENTS.iter().any(|c| trimmed.starts_with(c))
+        || IMPORTS.iter().any(|i| trimmed.starts_with(i))
+        || trimmed.contains("require(")
+    {
         return Vec::new();
     }
     let mut found = Vec::new();
@@ -60,7 +66,13 @@ fn needles(line: &str, removed: bool) -> Vec<String> {
                 (true, None) => start = Some(i),
                 (false, Some(s)) => {
                     let name: String = chars[s..i].iter().collect();
-                    if *c == '(' && name.chars().count() >= 3 && !KEYWORDS.contains(&name.as_str())
+                    // A method call, `.map(`, is any list's; a test does
+                    // not pin it.
+                    let method = s > 0 && chars[s - 1] == '.';
+                    if *c == '('
+                        && !method
+                        && name.chars().count() >= 3
+                        && !KEYWORDS.contains(&name.as_str())
                     {
                         found.push(format!("{name}("));
                     }
@@ -127,7 +139,7 @@ pub fn cmd_touched_tests(since: &str) -> i32 {
             continue;
         };
         let text = String::from_utf8_lossy(&bytes);
-        if wanted.iter().any(|n| text.contains(n.as_str())) {
+        if wanted.iter().any(|n| names(&text, n)) {
             hits.insert(file);
         }
     }
@@ -135,4 +147,17 @@ pub fn cmd_touched_tests(since: &str) -> i32 {
         println!("{file}");
     }
     exit::OK
+}
+
+/// Whether `text` holds `needle` as a word of its own: `total(` is not in
+/// `subtotal(`, nor "string" in `to_string`.
+fn names(text: &str, needle: &str) -> bool {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let starts_word = needle.starts_with(word);
+    let ends_word = needle.ends_with(word);
+    text.match_indices(needle).any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        let after = text[at + needle.len()..].chars().next();
+        !(starts_word && before.is_some_and(word)) && !(ends_word && after.is_some_and(word))
+    })
 }
