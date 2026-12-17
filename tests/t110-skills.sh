@@ -330,3 +330,31 @@ like "$cadence" 'On a red gate, rerun each failed file alone: the wave is green 
 hygiene=$(section skills/orchestrate/SKILL.md '^## Hygiene' '^## zzz')
 like "$hygiene" "before a suite-hook repo's \`--no-verify\`\. Skip it nowhere else\." \
 	"orchestrate: --no-verify only in a suite-hook repo"
+# ebdfy-admin m57: Saiful's answer #3FYM1EM0 asked for a median of 10 moves,
+# no task built it, and the test still timed one move. The start lists such
+# answers and the plan's Decisions lines, and each is some task's acceptance.
+start=$(section skills/orchestrate/SKILL.md '^## 0\.' '^## 1\.')
+like "$start" 'List each Decisions line of the plan that says what the product does' \
+	"orchestrate: the start lists the plan's Decisions lines"
+like "$start" 'each answered question of the project whose change no `mem log` line names as built' \
+	"orchestrate: the start lists the answers no log line names as built"
+like "$start" '#3FYM1EM0 said "median of 10 moves", and the test still timed one move\.' \
+	"orchestrate: the unbuilt answer's example is the lesson's"
+cut=$(section skills/orchestrate/SKILL.md '^## 1\.' '^## 2\.')
+like "$cut" 'Each line of that §0 list is an acceptance line of some task; a line no task holds is a new task\.' \
+	"orchestrate: each listed line is some task's acceptance, or a new task"
+review=$(section skills/orchestrate/SKILL.md '^## 5\.' '^## 6\.')
+like "$review" 'review focus and Decisions lines, word for word' \
+	"orchestrate: the reviewer's brief holds the Decisions lines"
+# ebdfy-admin m58 and m61: live tests pinned strings a wave changed, and the
+# live suite found them 80 minutes after the tasks landed.
+cadence=$(section skills/orchestrate/SKILL.md '^## 3\.' '^## 4\.')
+like "$cadence" '`workflow touched-tests --since <the sha before the wave>` prints the test files the diff can break: run each\.' \
+	"orchestrate: a wave runs the test files touched-tests prints"
+# workflow c1-gates: a lessons page written from a 50-minute-old copy
+# dropped another machine's lesson; the write passes the base its read printed.
+keep=$(section skills/orchestrate/SKILL.md '^## 7\.' '^## 8\.')
+like "$keep" 'mem wiki lessons > "\$d/l.md" # prints its base' \
+	"orchestrate: the lessons read prints its base"
+like "$keep" 'mem wiki lessons --stdin --base <base> --note' \
+	"orchestrate: the lessons write passes that base"

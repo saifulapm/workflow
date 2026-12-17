@@ -20,7 +20,10 @@ to decide, and keep going. The tests are the check.
 
 The plan names no files, so find the code yourself. Read the spec sections it cites (`mem wiki
 <slug>#<section>`). An `Artifacts` link is a picture Saiful made for this
-work; build from the plan's words.
+work; build from the plan's words. List each Decisions line of the plan
+that says what the product does, and each answered question of the project
+whose change no `mem log` line names as built: #3FYM1EM0 said "median of
+10 moves", and the test still timed one move.
 
 Then read the tree. `git status` must be clean, and the checkout on
 `main`, which is then the trunk. The one exception is the worktree recorded
@@ -43,11 +46,10 @@ Read code as the tdd skill does, and send a `scout` subagent for a wide
 read.
 
 When the handoff or a ticked checklist says this milestone is half done,
-continue from the first open task. Never redo landed work. A `parked:
-local-only` handoff, which a thread wrote before threads asked Saiful
-instead, says `review and walk done at <sha>` and leaves only
-what it lists: build its `[local]` tasks, review the commits after that
-sha, walk the steps it names, then land as §7 says. A `worktree-*`
+continue from the first open task. Never redo landed work. An old
+thread's `parked: local-only` handoff says `review and walk done at <sha>`:
+build its `[local]` tasks, review the commits after that sha, walk the
+steps it names, then land. A `worktree-*`
 branch with commits and no tick is a dispatched task only when this
 project's `mem log` names it in a `dispatched ... on worktree-<name>` line:
 read it and land it as §2 says. A `dispatching <task>` line with no
@@ -68,8 +70,7 @@ you know the exact command for a targeted test and for the whole suite.
 
 Turn the plan's behaviours into tasks. Each task is a vertical slice that ends
 in a passing test, and each is small enough to land in under an hour. Write
-them as the current plan, under a first line naming the milestone (mem
-refuses a checklist without it, and the hub reads progress from it):
+them as the current plan, under a first line naming the milestone:
 
     # plan: <milestone-slug>
 
@@ -93,6 +94,9 @@ Each lesson on this project's `lessons` page whose first line is `Check:`
 with no enforcer named becomes your first task: a test, lint or hook that
 goes red on the old mistake. Once it lands, shrink the lesson to `Check:
 enforced by <path>`.
+
+Each line of that §0 list is an acceptance line of some task; a line no
+task holds is a new task.
 
 Done when every behaviour of the plan maps to at least one task, and every
 unenforced check lesson has its task.
@@ -139,8 +143,7 @@ when the subagent returns, before landing it. While subagents work, do the
 next solo task or write the next brief.
 
 **Stalls.** Only a side effect is progress: a new commit or changed file in
-the subagent's worktree (`git -C <worktree> log -1 --format=%cr`, `git -C
-<worktree> status --short`), or a new line in its progress file. A subagent
+the subagent's worktree, or a new line in its progress file. A subagent
 waiting on a question is not stuck, so answer it. Between tasks, check every
 running one. An implementer with nothing new for 20 minutes is stuck: stop it
 with TaskStop, then dispatch the task again with a better brief, or build it
@@ -169,8 +172,7 @@ git removes a worktree holding a submodule only with `--force`: use it
 once `git -C "$w" status --porcelain --ignore-submodules=none` prints
 nothing, never on a worktree that holds work.
 
-The WorktreeCreate hook makes each worktree ready to build, so a brief
-needs no SETUP step. A subagent that returns with no commit leaves its
+A subagent that returns with no commit leaves its
 folder and branch: remove both the same way.
 
 A subagent that fails, or returns something you would not merge, gets one fresh
@@ -181,8 +183,7 @@ Done when every task is ticked and landed on the trunk.
 
 ## 3. Test cadence
 
-- **Per task.** The test file the task touched, plus the typecheck. Seconds,
-  not minutes.
+- **Per task.** The test file the task touched, plus the typecheck.
 - **Per wave.** After a batch of merges, run the full suite once in the
   background, with the runner's flag that reports every failure (`cargo
   test --no-fail-fast`), and keep working. After merging parallel slices,
@@ -191,7 +192,8 @@ Done when every task is ticked and landed on the trunk.
   green when the verify exits 0, or when every failed file passes alone.
   A file red alone stops new work: find the commit, then follow the
   diagnose skill. A red that two fixes did not turn green parks the
-  milestone (§8).
+  milestone (§8). Before it, `workflow touched-tests --since <the sha
+  before the wave>` prints the test files the diff can break: run each.
 - **Flakes.** A test that fails, then passes on a rerun with no code
   change, is a flake: log it with `mem log "flake: <test file> failed then
   passed at <sha>"`. It gets never a sleep or a retry until green. A flake
@@ -244,8 +246,8 @@ suite is green, spawn one `reviewer` subagent, then start
 `workflow watch --quiet 10m <its output file>` in the background. If that
 exits while the reviewer runs, stop and relaunch it; once it returns, stop the
 watch. Give it the commit range, the
-plan slug, the spec sections and review focus, word for word, and each
-correction you recorded with `mem decide`. It returns findings marked
+plan slug, the spec sections, review focus and Decisions lines, word for
+word, and each correction you recorded with `mem decide`. It returns findings marked
 `[blocks]` or `[later]`.
 
 Check each finding in the code; drop false or cosmetic ones.
@@ -302,13 +304,11 @@ once more on the failed steps and the steps your fixes touched. Two failed walks
    go on its `lessons` page. Lessons about the workflow go on the workflow
    project's page:
 
-       mem wiki lessons > "$d/l.md"    # add the lesson under its date
-       mem wiki lessons --stdin --note "<the lesson in a line>" < "$d/l.md"
+       mem wiki lessons > "$d/l.md"    # prints its base; add the lesson
+       mem wiki lessons --stdin --base <base> --note "<the lesson>" < "$d/l.md"
        mem --project workflow wiki lessons ...   # the same, for the workflow
 
-   Prefer a check (a test, a lint, a hook) to a skill line, and a skill line
-   to a note: the next orchestrator turns each unenforced check into its
-   first task. Before you add a lesson, search both pages and
+   Prefer a check to a skill line, and a skill line to a note. Before you add a lesson, search both pages and
    `lessons-older` for its mistake. One already there happened again, so
    its rule did not hold: make it a `Check:` instead of writing it twice.
    Delete a lesson whose mistake can no longer happen, and keep
@@ -342,8 +342,7 @@ once more: an answer that came in while you were parking is yours to act
 on now, because the hub saw this session live and left the answer to it.
 If one did, carry on instead of stopping. Otherwise end your own session with `amx stop
 --force "$AMX_ID"`: a session that only stops talking idles at its prompt,
-which the hub and `workflow go` read as a live orchestrator, so nothing
-could resume the milestone. Once he answers
+which reads as a live orchestrator, so nothing could resume it. Once he answers
 the last question this session asked, the hub has this machine `amx
 resume` this very session with his answers as its first message; if amx
 no longer has it, a fresh orchestrator starts from your handoff.
