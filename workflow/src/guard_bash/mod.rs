@@ -12,6 +12,7 @@ mod cd;
 mod chain;
 mod checks;
 mod devserver;
+mod env;
 mod mem_text;
 mod pkill;
 mod playwright;
@@ -56,6 +57,7 @@ pub struct Call<'a> {
 const RULES: &[fn(&Call) -> Option<&'static str>] = &[
     chain::refusal,
     pkill::refusal,
+    env::refusal,
     attach::refusal,
     playwright::refusal,
     snapshot::refusal,

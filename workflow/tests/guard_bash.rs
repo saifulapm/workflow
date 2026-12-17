@@ -1664,3 +1664,52 @@ fn a_whole_suite_runs_on_a_quiet_machine_and_beside_an_old_walk() {
         assert!(passes(&out), "{command:?}: {out:?}");
     }
 }
+
+#[test]
+fn a_listing_of_the_whole_environment_is_refused() {
+    // d1's dogfooder ran `export -n` by mistake and its transcript took the
+    // messaging token and the Google client secret.
+    let w = Scratch::new("guard-bash-env");
+    for command in [
+        "env",
+        "printenv",
+        "export -p",
+        "export -n",
+        "export",
+        "set",
+        "env | grep -i token",
+        "sudo env",
+        "env -i",
+        "env FOO=1",
+        "declare -p",
+        "cd /tmp; printenv | sort",
+    ] {
+        for out in [
+            guard(w.path(), command),
+            guard_as(w.path(), "dogfooder", command),
+        ] {
+            assert!(refused(&out, "printenv <NAME>"), "{command:?}: {out:?}");
+        }
+    }
+}
+
+#[test]
+fn one_variable_by_name_and_a_command_under_env_run() {
+    let w = Scratch::new("guard-bash-env-ok");
+    for command in [
+        "printenv HOME",
+        "env FOO=1 make build",
+        "env -i PATH=/usr/bin sh -c true",
+        "export FOO=bar",
+        "export -n FOO",
+        "set -euo pipefail",
+        "set --",
+        "declare -A seen",
+        "command -v env",
+        "echo env",
+        r#"[ -n "$CLAUDE_CODE_MESSAGING_TOKEN" ] && echo set"#,
+    ] {
+        let out = guard(w.path(), command);
+        assert!(passes(&out), "{command:?}: {out:?}");
+    }
+}
