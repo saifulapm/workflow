@@ -207,6 +207,17 @@ like "$six" 'walked <milestone> at <sha>' "orchestrate: a walk it runs itself en
 like "$six" 'workflow watch --quiet 10m' "orchestrate: a walker runs under a 10-minute watch"
 like "$(skill orchestrate | sed -n '/^## 5/,/^## 6/p')" 'workflow watch --quiet 10m' \
 	"orchestrate: a reviewer runs under a 10-minute watch"
+# checks-next review: the walk log does not exist at launch, the walker
+# makes its scratch folder itself, and a watch outlives an agent that
+# returned, so each read as a hang.
+sixj=$(tr '\n' ' ' <<<"$six" | tr -s ' ')
+like "$sixj" 'Make `~/.cache/<project>-<milestone>/`' "orchestrate: the walk folder is made before its watch"
+like "$sixj" 'keep its screenshots there' "orchestrate: the walker's screenshots land in the watched folder"
+like "$sixj" 'If it exits while the walker runs' "orchestrate: a watch's exit stops only a walker still running"
+like "$sixj" 'once the walker returns, stop the watch' "orchestrate: a returned walker's watch is stopped"
+fivej=$(skill orchestrate | sed -n '/^## 5/,/^## 6/p' | tr '\n' ' ' | tr -s ' ')
+like "$fivej" 'exits while the reviewer runs' "orchestrate: a watch's exit stops only a reviewer still running"
+like "$fivej" 'once it returns, stop the watch' "orchestrate: a returned reviewer's watch is stopped"
 # r3-walk-line: a flake is logged, never slept or retried away, and blocks
 # the review until a commit fixes its cause or deletes the test.
 three=$(skill orchestrate | sed -n '/^## 3\./,/^## 4\./p' | tr '\n' ' ' | tr -s ' ')

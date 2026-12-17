@@ -109,8 +109,7 @@ files. Use the tdd skill yourself, in the checkout, and commit on the trunk.
 `implementer` subagents with the Agent tool. Run
 at most 2 at once for Rust and 3 for JS on this 7.3 GB machine. Pick the
 model by difficulty: `opus` for cross-cutting design or subtle logic,
-`sonnet` for a precise, well-specified slice. The brief is the product, so
-write it whole:
+`sonnet` for a precise, well-specified slice. Write the brief whole:
 
     GOAL        one sentence, the outcome
     SCOPE       paths it may write, paths it must not
@@ -137,8 +136,7 @@ a fresh orchestrator can find it: `mem log "dispatched <task> on
 worktree-<name>"`. The branch is `worktree-agent-<id>`, from the
 agent id the launch returns; if the launch does not name it, log the line
 when the subagent returns, before landing it. While subagents work, do the
-next solo task or write the next brief. A finished subagent is a queue
-event, not an interrupt.
+next solo task or write the next brief.
 
 **Stalls.** Only a side effect is progress: a new commit or changed file in
 the subagent's worktree (`git -C <worktree> log -1 --format=%cr`, `git -C
@@ -243,8 +241,9 @@ Never weaken, skip or delete a test to make it pass. Never push, but for
 Before the review, run every check the plan's own sections name, not only
 the tasks' checks, and fix what fails. When every task has landed and the
 suite is green, spawn one `reviewer` subagent, then start
-`workflow watch --quiet 10m <its output file>` in the background. When that
-exits, stop the reviewer and launch it again. Give it the commit range, the
+`workflow watch --quiet 10m <its output file>` in the background. If that
+exits while the reviewer runs, stop and relaunch it; once it returns, stop the
+watch. Give it the commit range, the
 plan slug, the spec sections and review focus, word for word, and each
 correction you recorded with `mem decide`. It returns findings marked
 `[blocks]` or `[later]`.
@@ -270,11 +269,11 @@ yourself, not a walk. A walk you run ends as the dogfooder's does, with
 neither, and code changed after the walked sha. After fixes, the last walk
 logs the sha it walked.
 
-Brief the walker to append one line per step to
-`~/.cache/<project>-<milestone>/walk.log`. Start `workflow watch --quiet 10m`
-on it and the walker's scratch folder, with `run_in_background: true`. When
-it exits, TaskStop the walker, log the walk from the lines it wrote, and
-launch a fresh walker from the last step the file shows.
+Make `~/.cache/<project>-<milestone>/`; brief the walker to append one line
+per step to `walk.log` there and keep its screenshots there. Start
+`workflow watch --quiet 10m` on that folder in the background. If it exits
+while the walker runs, TaskStop it, log the walk from its lines, and launch a
+fresh walker from the last step; once the walker returns, stop the watch.
 
 Fix each finding (`mem finding list --open`) with the diagnose skill, but
 a `polish:` one: follow polish.md. Its tight loop starts from the finding's
