@@ -25,13 +25,20 @@ fn parse(text: &str) -> Option<(u64, String)> {
 
 /// The newest mtime of a path: a file's own, or for a folder the newest of
 /// itself and everything under it. A new file changes only its folder's mtime
-/// and an edit deep in the tree only the file's, so both are read.
-fn newest(path: &Path) -> Option<SystemTime> {
-    let meta = fs::symlink_metadata(path).ok()?;
+/// and an edit deep in the tree only the file's, so both are read. A named
+/// path is followed through a link, as an agent's output file links to its
+/// transcript; links inside a folder are not, so a loop cannot hold it.
+fn newest(path: &Path, follow: bool) -> Option<SystemTime> {
+    let meta = if follow {
+        fs::metadata(path)
+    } else {
+        fs::symlink_metadata(path)
+    }
+    .ok()?;
     let mut latest = meta.modified().ok();
     if meta.is_dir() {
         for entry in fs::read_dir(path).into_iter().flatten().flatten() {
-            latest = latest.max(newest(&entry.path()));
+            latest = latest.max(newest(&entry.path(), false));
         }
     }
     latest
@@ -52,7 +59,12 @@ pub fn cmd_watch(quiet: &str, paths: &[String]) -> i32 {
     }
     let limit = Duration::from_secs(secs);
     let poll = (limit / 10).clamp(Duration::from_millis(50), Duration::from_secs(1));
-    let snapshot = || paths.iter().map(|p| newest(Path::new(p))).max().flatten();
+    let snapshot = || {
+        paths
+            .iter()
+            .map(|p| newest(Path::new(p), true))
+            .collect::<Vec<_>>()
+    };
 
     let mut seen = snapshot();
     let mut since = Instant::now();

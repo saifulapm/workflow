@@ -62,6 +62,30 @@ fn a_file_written_every_second_keeps_it_running() {
 }
 
 #[test]
+fn a_link_to_a_file_written_every_second_keeps_it_running() {
+    // A background agent's output file is a symlink to its transcript, and
+    // the link's own mtime never moves while the agent writes.
+    let w = Scratch::new("watch-link");
+    w.put("agent.jsonl", "{}\n");
+    let file = w.at("agent.jsonl");
+    let link = w.at("agent.output");
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    let mut child = spawn("2s", &[&link]);
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(5) {
+        thread::sleep(Duration::from_secs(1));
+        append(&file, "{}");
+    }
+    let still_running = child.try_wait().unwrap().is_none();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(
+        still_running,
+        "it exited while the linked file kept changing"
+    );
+}
+
+#[test]
 fn a_write_late_in_the_limit_restarts_the_count() {
     let w = Scratch::new("watch-restart");
     w.put("walk.log", "step 1\n");
