@@ -9,7 +9,7 @@ cd -- "$(dirname -- "$0")/.." || exit 1
 
 missing=()
 
-for tool in python3 node curl openssl flock setsid; do
+for tool in python3 node curl openssl flock setsid jq; do
 	command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
 done
 
@@ -26,7 +26,7 @@ if [ ! -d "$sysroot/lib/rustlib/wasm32-unknown-unknown" ]; then
 	missing+=("the wasm32-unknown-unknown target (rustup target add wasm32-unknown-unknown)")
 fi
 
-if [ ! -x hubweb/node_modules/.bin/cf ]; then
+if [ ! -x hubweb/node_modules/.bin/cf ] || [ ! -x hubweb/node_modules/.bin/wrangler ]; then
 	missing+=("hubweb/node_modules (pnpm -C hubweb install --frozen-lockfile)")
 fi
 

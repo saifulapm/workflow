@@ -18,7 +18,8 @@ root=$PWD
 pattern=${1:-}
 
 # A missing tool turns a dozen files red far into a run: name each first.
-bash "$root/tests/needs.sh" || exit 1
+# One file's run needs only its own tools, which it checks itself.
+[ -n "$pattern" ] || bash "$root/tests/needs.sh" || exit 1
 
 # Built every time, not only when it is missing: a stale binary next to changed
 # sources passes tests that the code it stands for would fail. CARGO_TARGET_DIR
