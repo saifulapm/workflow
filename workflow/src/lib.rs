@@ -28,6 +28,7 @@ pub mod hygiene;
 pub mod install;
 pub mod land;
 pub mod lint;
+pub mod lint_staged;
 pub mod machine;
 pub mod mask;
 pub mod memcli;
