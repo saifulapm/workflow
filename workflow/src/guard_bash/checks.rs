@@ -104,7 +104,12 @@ const NARROWING: &[&str] = &[
     "--testNamePattern",
 ];
 
-/// Whether `argv` runs a whole suite: a package manager's, turbo's or
+/// The flags that narrow a Pest or PHPUnit run, composer's test script
+/// passing them on. A package manager's `--filter` picks a package instead,
+/// whose suite is still whole.
+const PHP_NARROWING: &[&str] = &["--filter", "--group", "--testsuite"];
+
+/// Whether `argv` runs a whole suite:a package manager's, turbo's or
 /// composer's test with no path, `cargo test` with no filter or target,
 /// `tests/run.sh` with no argument, or a test runner with no file.
 pub fn is_whole_suite(argv: &[String]) -> bool {
@@ -120,6 +125,15 @@ pub fn is_whole_suite(argv: &[String]) -> bool {
         return false;
     }
     let name = tool(program);
+    if matches!(name, "pest" | "phpunit" | "composer")
+        && args.iter().any(|a| {
+            PHP_NARROWING
+                .iter()
+                .any(|f| a == f || a.strip_prefix(f).is_some_and(|v| v.starts_with('=')))
+        })
+    {
+        return false;
+    }
     let words = positional(args);
     match name {
         _ if program.ends_with("tests/run.sh") => words.is_empty(),
@@ -233,6 +247,21 @@ mod tests {
             "bash tests/run.sh t143",
         ] {
             assert!(!is_whole_suite(&words(line)), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_php_run_narrowed_by_filter_group_or_testsuite_is_not_whole() {
+        for line in [
+            "vendor/bin/phpunit --filter CartTest",
+            "vendor/bin/pest --group=cart",
+            "vendor/bin/pest --testsuite Unit",
+            "composer test -- --filter=cart",
+        ] {
+            assert!(!is_whole_suite(&words(line)), "{line}");
+        }
+        for line in ["vendor/bin/pest", "composer test", "pnpm --filter api test"] {
+            assert!(is_whole_suite(&words(line)), "{line}");
         }
     }
 }
