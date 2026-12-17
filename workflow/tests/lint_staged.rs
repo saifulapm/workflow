@@ -128,3 +128,20 @@ fn the_linters_whole_output_is_printed() {
     assert!(text.contains("prelude line 40\n"), "{text}");
     assert!(text.contains("no-unused-vars"), "{text}");
 }
+
+#[test]
+fn a_linter_that_cannot_read_its_config_passes_with_a_warning() {
+    // eslint exits 2 when it finds no config: that is a broken install, and
+    // a broken install must not stand between a person and their commit.
+    let w = repo("lint-broken");
+    w.script(
+        "node_modules/.bin/eslint",
+        "echo 'ESLint couldn'\\''t find a configuration file.' >&2\nexit 2\n",
+    );
+    w.put("src/a.ts", "const a = 1\n");
+    git(w.path(), &["add", "src/a.ts"]);
+    let out = hygiene(&w, 0);
+    let text = all(&out);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(text.contains("configuration file"), "{text}");
+}

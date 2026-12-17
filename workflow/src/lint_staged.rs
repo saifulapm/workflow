@@ -97,6 +97,15 @@ fn lint(dir: &Path, (name, lead): (&str, &[&str]), files: &[String]) -> bool {
     }
     print!("{}", String::from_utf8_lossy(&out.stdout));
     eprint!("{}", String::from_utf8_lossy(&out.stderr));
+    // Each of the three exits 1 on lint errors; eslint exits 2 on a config
+    // it cannot read, a broken install that must not block a commit.
+    if out.status.code() != Some(1) {
+        warn(format!(
+            "hygiene: {name} could not lint in {}; not checked",
+            dir.display()
+        ));
+        return false;
+    }
     warn(format!(
         "hygiene: {name} found errors in staged files ({})",
         dir.display()
