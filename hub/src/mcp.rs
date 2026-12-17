@@ -657,7 +657,9 @@ fn tick_milestone(mem: &MemCli, arguments: &Value) -> Value {
     })
 }
 
-/// The page goes on stdin, the one way mem takes a wiki page.
+/// The page goes on stdin, the one way mem takes a wiki page. The connector
+/// replaces the page as it stands, as hubweb's write does: mem wants the
+/// base of a page that exists, so it is read just before the write.
 fn write_wiki(mem: &MemCli, arguments: &Value) -> Value {
     let page = match required(arguments, "page") {
         Ok(page) => page,
@@ -666,13 +668,22 @@ fn write_wiki(mem: &MemCli, arguments: &Value) -> Value {
     run_fed(mem, arguments, true, Some(page), |a| {
         let slug = checked(required(a, "slug")?, "slug", WIKI_SLUG)?;
         let note = required(a, "note")?;
-        Ok(vec![
-            "wiki".into(),
-            "--stdin".into(),
-            format!("--note={note}"),
-            "--".into(),
-            slug.into(),
-        ])
+        let mut argv = vec!["wiki".into(), "--stdin".into(), format!("--note={note}")];
+        if let Some(base) = current_base(mem, project_arg(a)?, slug) {
+            argv.push(format!("--base={base}"));
+        }
+        argv.extend(["--".into(), slug.into()]);
+        Ok(argv)
+    })
+}
+
+/// The base `mem wiki <slug>` prints on stderr; None for a page not there.
+fn current_base(mem: &MemCli, project: &str, slug: &str) -> Option<String> {
+    let project = format!("--project={project}");
+    let read = mem.exec(&[&project, "wiki", "--", slug]);
+    read.stderr.lines().find_map(|line| {
+        let rest = line.strip_prefix("mem: base ")?;
+        rest.split(':').next().map(str::to_string)
     })
 }
 
