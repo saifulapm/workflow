@@ -526,9 +526,10 @@ fn scan_staged(git: &Git, spec: &[String], globs: &[String], report: &mut Report
     }
 }
 
-/// The ours and theirs lines git writes; `=======` alone is a heading rule.
+/// The ours, theirs and diff3 base lines git writes; `=======` alone is a
+/// heading rule.
 fn conflict_marker(line: &str) -> bool {
-    ["<<<<<<<", ">>>>>>>"].iter().any(|marker| {
+    ["<<<<<<<", ">>>>>>>", "|||||||"].iter().any(|marker| {
         line.strip_prefix(marker)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
     })
@@ -832,6 +833,37 @@ mod tests {
         assert!(
             report.findings.iter().all(|f| !f.excerpt.contains(&token)),
             "a token is never printed back"
+        );
+    }
+
+    /// A script that resolved a zdiff3 conflict kept the base marker, and
+    /// the hook let `||||||| parent of f4caf22f` through (ebdfy-admin m59).
+    #[test]
+    fn a_staged_diff3_base_marker_is_refused_and_a_table_row_is_not() {
+        let dir = std::env::temp_dir().join(format!("hygiene-diff3-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = Git::at(&dir);
+        assert!(git.quiet(&["init", "-q"]));
+        let base = "|".repeat(7);
+        let text = format!("ours\n{base} parent of f4caf22f\nbase\n{base}\n| a | b |\n");
+        std::fs::write(dir.join("side.tsx"), text).unwrap();
+        assert!(git.quiet(&["add", "-A"]));
+        let mut report = Report::default();
+        scan_staged(&git, &[], &[], &mut report);
+        let _ = std::fs::remove_dir_all(&dir);
+        let flagged: Vec<(&str, usize, &str)> = report
+            .findings
+            .iter()
+            .filter(|f| f.label == "conflict marker")
+            .map(|f| (f.path.as_str(), f.line, f.label))
+            .collect();
+        assert_eq!(
+            flagged,
+            [
+                ("side.tsx", 2, "conflict marker"),
+                ("side.tsx", 4, "conflict marker"),
+            ]
         );
     }
 
