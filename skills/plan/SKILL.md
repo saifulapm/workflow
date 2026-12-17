@@ -123,7 +123,11 @@ The rules:
    ("errors are handled", "works on mobile") gets one or goes.
 5. `Decisions` lists the settled answers this milestone builds on, each with
    who took it and its id. `After` names the behaviours that land first. A
-   fact you checked keeps its date.
+   fact you checked keeps its date. Read each value a Decisions line names
+   for the product to send or show (a reason, a status, a method) in the
+   API's schema or source, and cite its `file:line`; a value it does not
+   take is corrected before you store the plan. ebdfy-admin m57 named a
+   refund reason Goodwill that RefundReason never held.
 6. `Artifacts` links each claude.ai artifact this milestone builds on, as
    `[what it shows](<url>)`. The hub shows the plan with that link, which is
    where Saiful opens it again. Write what the artifact settled into the

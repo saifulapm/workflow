@@ -81,6 +81,13 @@ like "$(skill plan | sed -n '/^10\. /,/^Store each plan/p')" 'already passes on 
 like "$(skill plan | sed -n '/^11\. /,/^Store each plan/p')" 'names where it was counted' \
 	"plan: rule 11 has each number a plan promises name where it was counted"
 
+# A plan's Decisions named values the API does not take, twice (ebdfy-admin
+# m57's refund reason Goodwill, animations m10): rule 5 reads each in the
+# API's schema or source before the plan is stored.
+five=$(skill plan | sed -n '/^5\. /,/^6\. /p' | tr '\n' ' ' | tr -s ' ')
+like "$five" "each value a Decisions line names" "plan: rule 5 reads each Decisions value"
+like "$five" "the API's schema or source" "plan: in the API's schema or source"
+
 # Nothing showed whether a thread's hooks ran (retro-fixes, #R5JGX4HC): the
 # kit's SessionStart writes `hooks ran: <session> in <project>`, and a
 # thread's first step looks for its own line, filing a finding when it is
