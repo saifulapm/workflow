@@ -435,7 +435,7 @@ fn covers(pattern: &str, path: &str) -> bool {
     glob(pattern.as_bytes(), path.as_bytes())
 }
 
-fn glob(pat: &[u8], s: &[u8]) -> bool {
+pub(crate) fn glob(pat: &[u8], s: &[u8]) -> bool {
     match pat.first() {
         None => s.is_empty(),
         Some(b'*') if pat.get(1) == Some(&b'*') => {

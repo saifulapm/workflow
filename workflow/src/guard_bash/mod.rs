@@ -11,6 +11,7 @@ pub(crate) mod by_path;
 mod cd;
 mod chain;
 mod checks;
+mod cited;
 mod devserver;
 mod env;
 mod lint_pipe;
@@ -66,6 +67,7 @@ const RULES: &[fn(&Call) -> Option<&'static str>] = &[
     cd::refusal,
     tmp::refusal,
     rm::refusal,
+    cited::refusal,
     devserver::refusal,
     suite::refusal,
     bare_commit::refusal,

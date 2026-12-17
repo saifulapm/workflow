@@ -1762,3 +1762,58 @@ fn a_package_managers_lint_script_cut_by_tail_is_refused() {
         assert!(refused(&out, "to a file"), "{command:?}: {out:?}");
     }
 }
+
+/// lathe m56's resume removed walk folders its verify page names, and the
+/// 2026-12-12 walk's 24 cited screenshots had to be walked again.
+#[test]
+fn an_rm_of_a_folder_the_verify_page_names_or_one_holding_it_is_refused() {
+    let w = Scratch::new("guard-bash-cited");
+    w.put(
+        "verify.md",
+        "Each round keeps its screenshots in `~/.cache/lathe-m56/shots-nova/`.\n\
+         The sandbox: `~/.cache/<project>-<task>/` (made per walk).\n",
+    );
+    let page = w.at("verify.md");
+    let mem = fake_mem(
+        &w,
+        &format!(
+            "if [ \"$1 $2\" = 'wiki verify' ]; then cat '{}'; fi",
+            page.display()
+        ),
+    );
+    let cwd = w.mkdir("app");
+    for line in [
+        "rm -rf ~/.cache/lathe-m56/shots-nova",
+        "rm -rf ~/.cache/lathe-m56/shots-nova/",
+        "rm -rf ~/.cache/lathe-m56",
+        "rm -r $HOME/.cache/lathe-m56/shots-*",
+        "ls; rm -rf /nonexistent/.cache/lathe-m56",
+    ] {
+        let out = guard_with_mem("bash", bash_input(&cwd, line), &mem);
+        assert!(refused(&out, "verify names this folder"), "{line}: {out:?}");
+    }
+    for line in [
+        "rm -rf ~/.cache/lathe-m56-walk2",
+        "rm ~/.cache/lathe-m56/shots-nova/step-1.png",
+        "rm -rf ~/.cache/lathe-m56/shots-lyra",
+        "ls ~/.cache/lathe-m56/shots-nova",
+    ] {
+        let out = guard_with_mem("bash", bash_input(&cwd, line), &mem);
+        assert!(passes(&out), "{line}: {out:?}");
+    }
+}
+
+/// With no verify page, or no mem to read it from, an rm is no business of
+/// this rule.
+#[test]
+fn an_rm_passes_when_there_is_no_verify_page() {
+    let w = Scratch::new("guard-bash-cited-none");
+    let mem = fake_mem(&w, "exit 1");
+    let cwd = w.mkdir("app");
+    let out = guard_with_mem(
+        "bash",
+        bash_input(&cwd, "rm -rf ~/.cache/lathe-m56/shots-nova"),
+        &mem,
+    );
+    assert!(passes(&out), "{out:?}");
+}
