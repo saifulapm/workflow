@@ -14,6 +14,13 @@ const KEYWORDS: &[&str] = &[
     "await", "new", "else", "loop", "sizeof", "async",
 ];
 
+/// A language's own constructors, which every test calls: no diff of the
+/// project's code changes them.
+const BUILTINS: &[&str] = &[
+    "Some", "Err", "Box", "Vec", "String", "Number", "Boolean", "Array", "Object", "Error",
+    "Promise", "Date",
+];
+
 const COMMENTS: &[&str] = &["//", "#", "/*", "*", "--", "<!--"];
 
 /// An import names a module, which a test imports for its own reasons.
@@ -73,6 +80,7 @@ fn needles(line: &str, removed: bool) -> Vec<String> {
                         && !method
                         && name.chars().count() >= 3
                         && !KEYWORDS.contains(&name.as_str())
+                        && !BUILTINS.contains(&name.as_str())
                     {
                         found.push(format!("{name}("));
                     }
@@ -115,18 +123,31 @@ pub fn cmd_touched_tests(since: &str) -> i32 {
         .into_iter()
         .collect();
 
+    // A test file's own lines break no other test: they give no needles.
+    let mut in_test = false;
     let mut wanted = BTreeSet::new();
+    let mut labels = BTreeSet::new();
     for line in String::from_utf8_lossy(&diff.stdout).lines() {
-        if line.starts_with("---") || line.starts_with("+++") {
+        if let Some(path) = line.strip_prefix("--- a/") {
+            in_test = is_test_file(path);
+        } else if let Some(path) = line.strip_prefix("+++ b/") {
+            in_test = is_test_file(path);
+        } else if line.starts_with("---") || line.starts_with("+++") || in_test {
             continue;
-        }
-        if let Some(rest) = line.strip_prefix('-') {
+        } else if let Some(rest) = line.strip_prefix('-') {
             wanted.extend(needles(rest, true));
         } else if let Some(rest) = line.strip_prefix('+') {
-            wanted.extend(needles(rest, false));
+            // An added string matters as a label a test looks up, `Save`
+            // or `To ship`; a lowercase word such as `git` or `--verify`
+            // is an argument every test file holds.
+            labels.extend(
+                needles(rest, false)
+                    .into_iter()
+                    .filter(|s| s.contains(|c: char| c.is_uppercase() || c == ' ')),
+            );
         }
     }
-    if wanted.is_empty() {
+    if wanted.is_empty() && labels.is_empty() {
         return exit::OK;
     }
 
@@ -139,7 +160,7 @@ pub fn cmd_touched_tests(since: &str) -> i32 {
             continue;
         };
         let text = String::from_utf8_lossy(&bytes);
-        if wanted.iter().any(|n| names(&text, n)) {
+        if wanted.iter().any(|n| names(&text, n)) || labels.iter().any(|l| quotes(&text, l)) {
             hits.insert(file);
         }
     }
@@ -160,4 +181,12 @@ fn names(text: &str, needle: &str) -> bool {
         let after = text[at + needle.len()..].chars().next();
         !(starts_word && before.is_some_and(word)) && !(ends_word && after.is_some_and(word))
     })
+}
+
+/// Whether `text` holds `label` as a whole quoted string, the way a test
+/// looks a label up: `"Save"`, not the type in `String::new()`.
+fn quotes(text: &str, label: &str) -> bool {
+    ['"', '\'', '`']
+        .iter()
+        .any(|q| text.contains(&format!("{q}{label}{q}")))
 }

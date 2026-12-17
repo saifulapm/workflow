@@ -241,3 +241,70 @@ fn a_method_call_an_import_or_a_part_of_a_word_names_nothing() {
     commit(&w, "probe");
     assert_eq!(printed(&w), "test/live/d.test.ts\n");
 }
+
+#[test]
+fn a_test_files_own_lines_name_nothing() {
+    let w = repo(
+        "own",
+        &[
+            ("tests/a.rs", "run(\"HEAD\", \"To ship\");\n"),
+            ("tests/b.rs", "run(\"HEAD\", \"To ship\");\n"),
+        ],
+    );
+    w.put("tests/a.rs", "check(\"HEAD\", \"Ready\");\n");
+    commit(&w, "reword a test");
+    assert_eq!(printed(&w), "");
+}
+
+#[test]
+fn an_added_lowercase_argument_names_nothing() {
+    let w = repo(
+        "lower",
+        &[
+            ("src/run.rs", "fn main() {}\n"),
+            ("tests/cli.rs", "cmd(\"git\", \"log\");\n"),
+        ],
+    );
+    w.put(
+        "src/run.rs",
+        "fn main() {\n    spawn(\"git\", &[\"log\", \"--verify\"]);\n}\n",
+    );
+    commit(&w, "spawn git");
+    assert_eq!(printed(&w), "");
+}
+
+#[test]
+fn a_builtin_constructor_names_nothing() {
+    let w = repo(
+        "builtin",
+        &[
+            ("src/cart.rs", "let t = Some(total(order));\n"),
+            ("src/cart.ts", "const s = String(count(x));\n"),
+            ("tests/cart.rs", "total(order)\n"),
+            ("tests/other.rs", "assert_eq!(x, Some(2));\n"),
+            ("test/a.test.ts", "expect(String(x))\n"),
+        ],
+    );
+    w.put("src/cart.rs", "let t = Some(sum(order));\n");
+    w.put("src/cart.ts", "const s = String(tally(x));\n");
+    commit(&w, "rename total and count");
+    assert_eq!(printed(&w), "tests/cart.rs\n");
+}
+
+#[test]
+fn an_added_label_is_looked_up_only_where_a_test_quotes_it() {
+    let w = repo(
+        "quoted",
+        &[
+            ("src/types.rs", "fn main() {}\n"),
+            ("tests/save.rs", "click(\"Save\");\n"),
+            ("tests/types.rs", "let s = String::new();\n"),
+        ],
+    );
+    w.put(
+        "src/types.rs",
+        "const NAMES: &[&str] = &[\"String\", \"Save\"];\n",
+    );
+    commit(&w, "list type names");
+    assert_eq!(printed(&w), "tests/save.rs\n");
+}
