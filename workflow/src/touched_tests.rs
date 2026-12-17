@@ -1,0 +1,130 @@
+//! `workflow touched-tests --since <rev>`: the test files a diff can break.
+//! A test pins a string or calls a function by name, so a diff that removes
+//! or changes one, or adds a label that makes an unscoped lookup ambiguous,
+//! can break a test the diff never touched. The orchestrator runs those
+//! before the full gate.
+
+use std::collections::BTreeSet;
+
+use crate::exit;
+use crate::gitcmd::Git;
+
+const KEYWORDS: &[&str] = &[
+    "if", "for", "while", "switch", "return", "catch", "function", "fn", "match", "typeof",
+    "await", "new", "else", "loop", "sizeof", "async",
+];
+
+const COMMENTS: &[&str] = &["//", "#", "/*", "*", "--", "<!--"];
+
+/// What a diff line gives to look for: quoted strings, and for a removed
+/// line also the names of the functions it mentions, as `name(`.
+fn needles(line: &str, removed: bool) -> Vec<String> {
+    let trimmed = line.trim();
+    if COMMENTS.iter().any(|c| trimmed.starts_with(c)) {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    let chars: Vec<char> = line.chars().collect();
+    let mut outside = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if matches!(c, '"' | '\'' | '`')
+            && let Some(len) = chars[i + 1..].iter().position(|x| *x == c)
+        {
+            let text: String = chars[i + 1..i + 1 + len].iter().collect();
+            if text.chars().count() >= 3 {
+                found.push(text);
+            }
+            outside.push(' ');
+            i += len + 2;
+            continue;
+        }
+        outside.push(c);
+        i += 1;
+    }
+    if removed {
+        let chars: Vec<char> = outside.chars().collect();
+        let mut start = None;
+        for (i, c) in chars.iter().enumerate() {
+            let word = c.is_alphanumeric() || *c == '_';
+            match (word, start) {
+                (true, None) => start = Some(i),
+                (false, Some(s)) => {
+                    let name: String = chars[s..i].iter().collect();
+                    if *c == '(' && name.chars().count() >= 3 && !KEYWORDS.contains(&name.as_str())
+                    {
+                        found.push(format!("{name}("));
+                    }
+                    start = None;
+                }
+                _ => {}
+            }
+        }
+    }
+    found
+}
+
+fn is_test_file(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let named = name.contains(".test.") || name.contains("_test.") || name.contains(".spec.");
+    let mut parts = path.split('/');
+    parts.next_back();
+    named || parts.any(|d| matches!(d, "tests" | "test" | "e2e"))
+}
+
+pub fn cmd_touched_tests(since: &str) -> i32 {
+    let here = Git::here();
+    let Some(top) = here.toplevel() else {
+        eprintln!("touched-tests: not a git repository");
+        return exit::USAGE;
+    };
+    let diff = here.capture(&["diff", "--unified=0", since, "--"]);
+    if !diff.ok {
+        let said = String::from_utf8_lossy(&diff.stderr);
+        eprintln!("touched-tests: {}", said.trim());
+        return exit::USAGE;
+    }
+    let git = Git::at(&top);
+    let lines = |args: &[&str]| -> Vec<String> {
+        git.out(args)
+            .map(|t| t.lines().map(str::to_string).collect())
+            .unwrap_or_default()
+    };
+    let changed: BTreeSet<String> = lines(&["diff", "--name-only", since, "--"])
+        .into_iter()
+        .collect();
+
+    let mut wanted = BTreeSet::new();
+    for line in String::from_utf8_lossy(&diff.stdout).lines() {
+        if line.starts_with("---") || line.starts_with("+++") {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix('-') {
+            wanted.extend(needles(rest, true));
+        } else if let Some(rest) = line.strip_prefix('+') {
+            wanted.extend(needles(rest, false));
+        }
+    }
+    if wanted.is_empty() {
+        return exit::OK;
+    }
+
+    let mut hits = BTreeSet::new();
+    for file in lines(&["ls-files"]) {
+        if !is_test_file(&file) || changed.contains(&file) {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(top.join(&file)) else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        if wanted.iter().any(|n| text.contains(n.as_str())) {
+            hits.insert(file);
+        }
+    }
+    for file in hits {
+        println!("{file}");
+    }
+    exit::OK
+}

@@ -1,0 +1,187 @@
+//! `workflow touched-tests --since <rev>` through the real binary, in a
+//! scratch git repo: the test files a diff can break.
+
+#[path = "../src/scratch.rs"]
+mod scratch;
+
+use std::process::{Command, Output};
+
+use scratch::Scratch;
+
+fn git(w: &Scratch, args: &[&str]) {
+    let out = Command::new("git")
+        .current_dir(w.path())
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+}
+
+/// A repo whose first commit holds `files`.
+fn repo(tag: &str, files: &[(&str, &str)]) -> Scratch {
+    let w = Scratch::new(tag);
+    git(&w, &["init", "-q"]);
+    for (path, text) in files {
+        w.put(path, text);
+    }
+    commit(&w, "first");
+    w
+}
+
+fn commit(w: &Scratch, msg: &str) {
+    git(w, &["add", "-A"]);
+    git(w, &["commit", "-q", "-m", msg]);
+}
+
+fn run(w: &Scratch, since: &str) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_workflow"))
+        .current_dir(w.path())
+        .args(["touched-tests", "--since", since])
+        .output()
+        .unwrap()
+}
+
+fn printed(w: &Scratch) -> String {
+    let out = run(w, "HEAD~1");
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    String::from_utf8_lossy(&out.stdout).to_string()
+}
+
+#[test]
+fn a_changed_string_prints_the_test_that_pins_it() {
+    let w = repo(
+        "string",
+        &[
+            ("src/filters.ts", "const f = [\"To ship\"];\n"),
+            (
+                "test/live/views.test.ts",
+                "expect(f).toEqual([\"To ship\"]);\n",
+            ),
+            ("test/other.test.ts", "expect(1).toBe(1);\n"),
+        ],
+    );
+    w.put("src/filters.ts", "const f = [\"Ready\"];\n");
+    commit(&w, "rename filter");
+    assert_eq!(printed(&w), "test/live/views.test.ts\n");
+}
+
+#[test]
+fn a_changed_signature_prints_the_test_that_calls_the_function() {
+    let w = repo(
+        "signature",
+        &[
+            ("src/cart.ts", "function total(order) {}\n"),
+            ("tests/cart.test.ts", "expect(total(o)).toBe(3);\n"),
+            ("tests/other.test.ts", "expect(1).toBe(1);\n"),
+        ],
+    );
+    w.put("src/cart.ts", "function total(order, tax) {}\n");
+    commit(&w, "add tax");
+    assert_eq!(printed(&w), "tests/cart.test.ts\n");
+}
+
+#[test]
+fn a_renamed_function_prints_every_test_that_calls_it() {
+    let w = repo(
+        "rename",
+        &[
+            ("src/cart.ts", "function total(order) {}\n"),
+            ("tests/cart.test.ts", "total(o);\n"),
+            ("tests/order.spec.ts", "total(p);\n"),
+            ("tests/other.test.ts", "expect(1).toBe(1);\n"),
+        ],
+    );
+    w.put("src/cart.ts", "function sum(order) {}\n");
+    commit(&w, "rename total");
+    assert_eq!(printed(&w), "tests/cart.test.ts\ntests/order.spec.ts\n");
+}
+
+#[test]
+fn a_string_in_three_files_prints_each_once_sorted() {
+    let w = repo(
+        "three",
+        &[
+            ("src/a.ts", "const a = 'To ship';\n"),
+            ("e2e/z.ts", "x('To ship'); y('To ship');\n"),
+            ("pkg/b_test.go", "want := \"To ship\"\n"),
+            ("pkg/c.test.ts", "`To ship`\n"),
+            ("src/plain.ts", "'To ship'\n"),
+        ],
+    );
+    w.put("src/a.ts", "const a = 'Ready';\n");
+    commit(&w, "rename");
+    assert_eq!(printed(&w), "e2e/z.ts\npkg/b_test.go\npkg/c.test.ts\n");
+}
+
+#[test]
+fn a_changed_comment_prints_nothing() {
+    let w = repo(
+        "comment",
+        &[
+            ("src/a.ts", "// old note \"To ship\"\n"),
+            ("test/a.test.ts", "\"To ship\"\n"),
+        ],
+    );
+    w.put("src/a.ts", "// new note\n");
+    commit(&w, "reword");
+    assert_eq!(printed(&w), "");
+}
+
+#[test]
+fn a_test_file_the_diff_changes_is_not_printed() {
+    let w = repo(
+        "changed",
+        &[
+            ("src/a.ts", "const a = \"To ship\";\n"),
+            ("test/a.test.ts", "\"To ship\"\n"),
+            ("test/b.test.ts", "\"To ship\"\n"),
+        ],
+    );
+    w.put("src/a.ts", "const a = \"Ready\";\n");
+    w.put("test/a.test.ts", "\"Ready\"\n");
+    commit(&w, "rename and follow");
+    assert_eq!(printed(&w), "test/b.test.ts\n");
+}
+
+#[test]
+fn an_added_label_prints_the_test_that_looks_it_up() {
+    let w = repo(
+        "added",
+        &[
+            ("src/card.ts", "const x = 1;\n"),
+            ("test/card.test.ts", "click(\"Save\");\n"),
+            ("test/other.test.ts", "click(\"Close\");\n"),
+        ],
+    );
+    w.put("src/card.ts", "const x = 1;\nconst b = button(\"Save\");\n");
+    commit(&w, "add save");
+    assert_eq!(printed(&w), "test/card.test.ts\n");
+}
+
+#[test]
+fn a_revision_that_does_not_exist_exits_2() {
+    let w = repo("norev", &[("a.txt", "x\n")]);
+    let out = run(&w, "nosuchrev");
+    assert_eq!(out.status.code(), Some(2));
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.starts_with("touched-tests: "), "{said}");
+}
+
+#[test]
+fn a_folder_that_is_not_a_repo_exits_2() {
+    let w = Scratch::new("norepo");
+    let out = run(&w, "HEAD");
+    assert_eq!(out.status.code(), Some(2));
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.starts_with("touched-tests: "), "{said}");
+}

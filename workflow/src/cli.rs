@@ -402,6 +402,12 @@ hub-local.")]
         #[arg(required = true)]
         paths: Vec<String>,
     },
+    /// Print the test files a diff since a revision can break.
+    TouchedTests {
+        /// The revision the diff starts from.
+        #[arg(long, value_name = "REV", required = true)]
+        since: String,
+    },
     /// The standing milestone checks-next, which builds workflow's Checks.
     Check {
         #[command(subcommand)]
@@ -521,6 +527,10 @@ usage: workflow <command> [options]
       push workflow main, pin it in the dotfiles and tell Saiful, for a
       checks milestone; --dry-run prints the steps and changes nothing
       0 released · 1 a step failed · 2 refused
+  touched-tests --since <rev>
+      print the test files that name a string or function the diff since <rev>
+      removes or changes, or a string it adds; run each before the full gate
+      0 printed, or nothing to print · 2 not a revision or not a repo
   watch --quiet <duration> <path>...
       print `quiet <n> <unit>: <paths>` once no path has changed for that
       long (2s, 10m, 1h); a folder counts everything under it
