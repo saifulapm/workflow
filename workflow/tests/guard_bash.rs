@@ -1713,3 +1713,52 @@ fn one_variable_by_name_and_a_command_under_env_run() {
         assert!(passes(&out), "{command:?}: {out:?}");
     }
 }
+
+#[test]
+fn a_lint_or_typecheck_cut_by_head_or_tail_is_refused() {
+    // ebdfy m49's `oxlint ... | grep -E "error|warning" | head` kept ten
+    // warnings and cut the six errors after them; m90's `| tail -2` did
+    // the same, and both landed lint errors.
+    let w = Scratch::new("guard-bash-lint-pipe");
+    for command in [
+        "node_modules/.bin/oxlint . | head -20",
+        r#"node_modules/.bin/oxlint . | grep -E "error|warning" | head"#,
+        "node_modules/.bin/oxlint src 2>&1 | tail -2",
+        "tsc -b | tail -5",
+        "cargo clippy -q --all-targets | tail",
+        "node_modules/.bin/eslint . | head -n 40",
+        "node_modules/.bin/vue-tsc --noEmit | tail -3",
+    ] {
+        let out = guard(w.path(), command);
+        assert!(refused(&out, "to a file"), "{command:?}: {out:?}");
+    }
+}
+
+#[test]
+fn a_lint_to_a_file_and_a_head_of_that_file_run() {
+    let w = Scratch::new("guard-bash-lint-file");
+    for command in [
+        "node_modules/.bin/oxlint . > lint.log",
+        "head -5 lint.log",
+        "tail -20 lint.log",
+        "git log --oneline | head -5",
+        "node_modules/.bin/oxlint . | grep -c error",
+        "node_modules/.bin/oxlint .; tail -3 lint.log",
+    ] {
+        let out = guard(w.path(), command);
+        assert!(passes(&out), "{command:?}: {out:?}");
+    }
+}
+
+#[test]
+fn a_package_managers_lint_script_cut_by_tail_is_refused() {
+    let w = Scratch::new("guard-bash-lint-script");
+    for command in [
+        "pnpm lint | tail -5",
+        "pnpm --filter @ebdfy/admin lint 2>&1 | tail -20",
+        "npm run typecheck | head",
+    ] {
+        let out = guard(w.path(), command);
+        assert!(refused(&out, "to a file"), "{command:?}: {out:?}");
+    }
+}
