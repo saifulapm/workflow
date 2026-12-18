@@ -148,8 +148,12 @@ This applies only when the brief gives the plan's `Artifacts:` links. A
 plan with no such line gets none of these steps. For each link, numbered
 from 1, in Saiful's Chromium (attached as in §1): open the link in a tab
 of your own, resize to the Show path's viewport (1280 px wide when the
-plan names none), 800 px high unless it names a height, and shoot the viewport, not the full page, as
-`mockup.png`. Shoot the screen the walk built for it at the same size as
+plan names none), 800 px high unless it names a height, and once the page
+shows the design, lay the artifact's frame over claude.ai's toolbar and popups:
+
+    playwright-cli -s=<name> eval 'f => { f.style.cssText += ";position:fixed;inset:0;width:100vw;height:100vh;z-index:2147483647" }' '#frame-content'
+
+Then shoot the viewport, not the full page, as `mockup.png`. Shoot the screen the walk built for it at the same size as
 `built.png`, then join them, the mockup on the left:
 
     ffmpeg -y -i mockup.png -i built.png -filter_complex hstack=inputs=2 mockup-<n>.png

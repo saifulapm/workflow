@@ -14,6 +14,8 @@ like "$mock" '^### Mockup images This applies only when the brief gives the plan
 like "$mock" "in Saiful's Chromium" "dogfood: the artifact is shot in Saiful's Chromium"
 like "$mock" "resize to the Show path's viewport [(]1280 px wide when the plan names none[)], 800 px high unless it names a height" \
 	"dogfood: both shots take the Show path's viewport, 1280 px by default"
+like "$mock" "lay the artifact's frame over claude.ai's toolbar and popups.*position:fixed;inset:0;width:100vw;height:100vh;z-index:2147483647.*'#frame-content'.*shoot the viewport" \
+	"dogfood: the mockup shot shows the artifact's frame only"
 like "$mock" 'ffmpeg -y -i mockup\.png -i built\.png -filter_complex hstack=inputs=2 mockup-<n>\.png' \
 	"dogfood: the two shots join mockup left with ffmpeg's hstack"
 like "$mock" 'Two shots of 1280 by 800 give one image of 2560 by 800\.' "dogfood: the joined size is stated"
