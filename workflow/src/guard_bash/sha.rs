@@ -66,11 +66,11 @@ fn texts(argv: &[String]) -> Vec<&str> {
 
 /// Each word of `text` that is a sha: 7 to 40 lowercase hex characters with
 /// a letter among them. A word runs between any characters but letters,
-/// digits, `-`, `_` and `@`, so `worktree-agent-<hex>`, a uuid and another
-/// repo's `<name>@<sha>` are no shas, and neither is a mem id, which is
-/// upper case.
+/// digits, `-`, `_`, `@` and `#`, so `worktree-agent-<hex>`, a uuid,
+/// another repo's `<name>@<sha>` and a colour `#ffffff80` are no shas, and
+/// neither is a mem id, which is upper case.
 fn shas(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|c: char| !(c.is_ascii_alphanumeric() || "-_@".contains(c)))
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || "-_@#".contains(c)))
         .filter(|word| {
             (7..=40).contains(&word.len())
                 && word.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))

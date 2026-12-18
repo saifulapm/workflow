@@ -123,7 +123,8 @@ pub fn cmd_touched_tests(since: &str) -> i32 {
         .into_iter()
         .collect();
 
-    // A test file's own lines break no other test: they give no needles.
+    // A test file's strings break no other test, but a helper it defines
+    // may: its removed lines give only the names they call or define.
     let mut in_test = false;
     let mut wanted = BTreeSet::new();
     let mut labels = BTreeSet::new();
@@ -132,10 +133,13 @@ pub fn cmd_touched_tests(since: &str) -> i32 {
             in_test = is_test_file(path);
         } else if let Some(path) = line.strip_prefix("+++ b/") {
             in_test = is_test_file(path);
-        } else if line.starts_with("---") || line.starts_with("+++") || in_test {
+        } else if line.starts_with("---") || line.starts_with("+++") {
             continue;
         } else if let Some(rest) = line.strip_prefix('-') {
-            wanted.extend(needles(rest, true));
+            let found = needles(rest, true);
+            wanted.extend(found.into_iter().filter(|n| !in_test || n.ends_with('(')));
+        } else if in_test {
+            continue;
         } else if let Some(rest) = line.strip_prefix('+') {
             // An added string matters as a label a test looks up, `Save`
             // or `To ship`; a lowercase word such as `git` or `--verify`

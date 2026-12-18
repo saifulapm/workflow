@@ -1818,29 +1818,30 @@ fn an_rm_passes_when_there_is_no_verify_page() {
     assert!(passes(&out), "{out:?}");
 }
 
-/// A repo with one commit, and that commit's sha.
+/// A repo with one commit, and that commit's sha. The commit's dates are
+/// fixed, so its sha is too: one whose first 7 characters hold a letter,
+/// which the guard must ask git about.
 fn committed(w: &Scratch) -> (PathBuf, String) {
     let repo = repo(w);
-    git(
-        &repo,
-        &[
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "commit",
-            "-q",
-            "--allow-empty",
-            "-m",
-            "init",
-        ],
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(["-c", "core.hooksPath=/dev/null"])
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .env("GIT_AUTHOR_DATE", "2026-12-18T00:00:00Z")
+            .env("GIT_COMMITTER_DATE", "2026-12-18T00:00:00Z")
+            .current_dir(&repo)
+            .output()
+            .unwrap()
+    };
+    assert!(
+        git(&["commit", "-q", "--allow-empty", "-m", "init"])
+            .status
+            .success()
     );
-    let out = std::process::Command::new("git")
-        .args(["-c", "core.hooksPath=/dev/null", "rev-parse", "HEAD"])
-        .current_dir(&repo)
-        .output()
-        .unwrap();
+    let out = git(&["rev-parse", "HEAD"]);
     let sha = String::from_utf8(out.stdout).unwrap().trim().to_string();
+    assert!(sha[..7].bytes().any(|b| b.is_ascii_alphabetic()), "{sha}");
     (repo, sha)
 }
 
@@ -1906,6 +1907,7 @@ fn a_mem_line_naming_only_real_commits_or_no_sha_passes() {
         "mem log \"dispatched t2 on worktree-agent-afd4d10b00f62dd86\"".to_string(),
         "mem log \"answered #ABCDEF12 and #BADCAFE1\"".to_string(),
         "mem log \"Deadbeef1 DEADBEEF1\"".to_string(),
+        "mem decide \"the badge is #ffffff80\" --by agent".to_string(),
         format!("mem log \"a sha256 of {}\"", "ab12".repeat(16)),
         "mem handoff --set \"Next: at deadbeefdeadbeef\"".to_string(),
         "mem finding close 1BADCAFE --note deadbeefdeadbeef --by agent".to_string(),

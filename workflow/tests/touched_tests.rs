@@ -243,17 +243,35 @@ fn a_method_call_an_import_or_a_part_of_a_word_names_nothing() {
 }
 
 #[test]
-fn a_test_files_own_lines_name_nothing() {
+fn a_test_files_own_strings_name_nothing() {
     let w = repo(
         "own",
         &[
-            ("tests/a.rs", "run(\"HEAD\", \"To ship\");\n"),
+            ("tests/a.rs", "check(\"HEAD\", \"To ship\");\n"),
             ("tests/b.rs", "run(\"HEAD\", \"To ship\");\n"),
         ],
     );
     w.put("tests/a.rs", "check(\"HEAD\", \"Ready\");\n");
     commit(&w, "reword a test");
     assert_eq!(printed(&w), "");
+}
+
+#[test]
+fn a_changed_test_helper_prints_the_tests_that_call_it() {
+    let w = repo(
+        "helper",
+        &[
+            ("tests/common/mod.rs", "pub fn wait_for(page: &str) {}\n"),
+            ("tests/a.rs", "wait_for(\"home\");\n"),
+            ("tests/b.rs", "other(\"home\");\n"),
+        ],
+    );
+    w.put(
+        "tests/common/mod.rs",
+        "pub fn wait_for(page: &str, ms: u64) {}\n",
+    );
+    commit(&w, "give wait_for a timeout");
+    assert_eq!(printed(&w), "tests/a.rs\n");
 }
 
 #[test]
