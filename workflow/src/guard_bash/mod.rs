@@ -26,6 +26,7 @@ mod subject;
 mod suite;
 mod tick;
 mod tmp;
+mod walks;
 mod whole_suite;
 
 use std::io::Read;
@@ -147,9 +148,10 @@ pub fn cmd_guard_edit() -> i32 {
     }
 }
 
-/// `workflow guard agent`, the PreToolUse hook on the Agent tool: an
-/// implementer's brief must end its VERIFY with a lint, and run no pnpm
-/// there, which its worktree's linked node_modules refuses.
+/// `workflow guard agent`, the PreToolUse hook on the Agent tool: a
+/// walker's brief says where it walks, and an implementer's brief must end
+/// its VERIFY with a lint, and run no pnpm there, which its worktree's
+/// linked node_modules refuses.
 pub fn cmd_guard_agent() -> i32 {
     let mut input = String::new();
     if std::io::stdin().read_to_string(&mut input).is_err() {
@@ -159,16 +161,10 @@ pub fn cmd_guard_agent() -> i32 {
         return exit::OK;
     };
     let tool = &hook["tool_input"];
-    if tool["subagent_type"] != "implementer" {
-        return exit::OK;
-    }
-    let Some(prompt) = tool["prompt"].as_str() else {
-        return exit::OK;
-    };
     let cwd = Path::new(hook["cwd"].as_str().unwrap_or_default());
-    let refusal = brief::pnpm_refusal(prompt, cwd)
-        .or_else(|| (!brief::verify_names_a_lint(prompt)).then(|| brief::no_lint_refusal(prompt)))
-        .or_else(|| brief::suite_hook_refusal(prompt, cwd));
+    let refusal = walks::refusal(tool, cwd)
+        .map(String::from)
+        .or_else(|| implementer_refusal(tool, cwd));
     if let Some(reason) = refusal {
         let code = deny(&reason);
         record(
@@ -180,6 +176,18 @@ pub fn cmd_guard_agent() -> i32 {
     } else {
         exit::OK
     }
+}
+
+/// An implementer's brief runs no pnpm, ends its VERIFY with a lint, and
+/// commits past a suite hook only the hygiene way.
+fn implementer_refusal(tool: &Value, cwd: &Path) -> Option<String> {
+    if tool["subagent_type"] != "implementer" {
+        return None;
+    }
+    let prompt = tool["prompt"].as_str()?;
+    brief::pnpm_refusal(prompt, cwd)
+        .or_else(|| (!brief::verify_names_a_lint(prompt)).then(|| brief::no_lint_refusal(prompt)))
+        .or_else(|| brief::suite_hook_refusal(prompt, cwd))
 }
 
 /// Refuse the call with `reason`, as a deny decision and on stderr.

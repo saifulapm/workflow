@@ -97,8 +97,8 @@ Launch the product the way `mem wiki verify#launch` (or the orchestrator's
 brief) says; the recipe for its kind of surface (web, mobile, cli, emacs,
 lib) is in `mem --project workflow wiki dogfood-playbooks`. Build or start
 what is at `HEAD`, and check that the binary or bundle is newer than the
-last commit. Start a dev server in a detached worktree at that sha,
-`git worktree add ~/.cache/<project>-<milestone>/walk <sha> --detach`,
+last commit. Start a dev server in the detached worktree your brief's
+`WALKS:` line names, `git worktree add <that path> <sha> --detach`,
 never in a branch checkout: it reloads the fixes the orchestrator lands
 there mid-walk. Then run one read-only check that it is ready to walk: the
 state step 1 needs is there and usable, such as the seeded record showing,

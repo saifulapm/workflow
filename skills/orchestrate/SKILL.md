@@ -268,10 +268,10 @@ It walks the real product on an isolated surface and files each defect with
 yourself, not a walk. A walk you run ends as the dogfooder's does, with
 `mem log "walked <milestone> at <sha>"` once every step passed, and a milestone with nothing to open logs
 `mem log "no walk: <why>"`: `workflow land` refuses a milestone with
-neither, and code changed after the walked sha. After fixes, the last walk
-logs the sha it walked.
+neither, and code changed after the walked sha.
 
-Make `~/.cache/<project>-<milestone>/`; brief the walker to append one line
+Make `~/.cache/<project>-<milestone>/`; brief the walker with `WALKS:
+<that folder>/walk at <sha>` (or the address it walks), to append one line
 per step to `walk.log` there and keep its screenshots there. Start
 `workflow watch --quiet 10m` on that folder in the background. If it exits
 while the walker runs, TaskStop it, log the walk from its lines, and launch a
