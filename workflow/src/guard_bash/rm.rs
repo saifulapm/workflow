@@ -51,15 +51,16 @@ fn recursive(argv: &[String]) -> bool {
     })
 }
 
-/// Whether `word` lies under the call's scratchpad or the Agent worktree it
-/// runs in. A word with a variable is no path the guard can place.
+/// Whether `word` lies inside the call's scratchpad or the Agent worktree it
+/// runs in, never the folder itself: the session's agents share the
+/// scratchpad. A word with a variable is no path the guard can place.
 fn owned(call: &Call, word: &str) -> bool {
     let word = home_tilde(word);
     if word.contains('$') {
         return false;
     }
     let path = resolve(call.cwd, &word);
-    let under = |dir: &Path| path.starts_with(dir);
+    let under = |dir: &Path| path.starts_with(dir) && path != dir;
     call.scratchpad.is_some_and(under) || worktree(call.cwd).is_some_and(|t| under(&t))
 }
 

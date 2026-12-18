@@ -986,6 +986,9 @@ fn a_subagents_rm_of_a_folder_it_did_not_make_is_refused() {
         (&dir, format!("rm -rf {pad}/x {pad}/../../elsewhere")),
         (&dir, "rm -rf \"$d\"".to_string()),
         (&tree, "rm -rf ../../agent-b2/target".to_string()),
+        (&dir, format!("rm -rf {pad}")),
+        (&dir, format!("rm -rf {pad}/")),
+        (&tree, "rm -rf ..".to_string()),
     ] {
         let out = guard_as(cwd, "dogfooder", &line);
         assert!(refused(&out, NOT_OWN), "{line}: {out:?}");
