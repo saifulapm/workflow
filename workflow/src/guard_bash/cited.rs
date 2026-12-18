@@ -44,7 +44,7 @@ fn target(cwd: &Path, word: &str) -> Option<PathBuf> {
     (!word.contains('$')).then(|| resolve(cwd, &word))
 }
 
-fn home_tilde(word: &str) -> String {
+pub(super) fn home_tilde(word: &str) -> String {
     for prefix in ["$HOME", "${HOME}"] {
         if let Some(rest) = word.strip_prefix(prefix)
             && (rest.is_empty() || rest.starts_with('/'))

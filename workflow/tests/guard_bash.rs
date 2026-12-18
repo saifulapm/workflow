@@ -601,13 +601,14 @@ fn reads_copies_and_builds_outside_tmp_run() {
 }
 
 /// The hook's input as a subagent's call carries it: `agent_type` names
-/// the subagent.
+/// the subagent, and its scratchpad is `<cwd>/scratchpad`.
 fn guard_as(cwd: &Path, agent: &str, command: &str) -> Output {
     let input = json!({
         "hook_event_name": "PreToolUse",
         "tool_name": "Bash",
         "tool_input": { "command": command },
         "cwd": cwd,
+        "scratchpad_dir": cwd.join("scratchpad"),
         "agent_id": "agent-a1",
         "agent_type": agent,
     });
@@ -962,12 +963,46 @@ fn a_subagents_rm_of_a_glob_is_refused_through_the_hook() {
     let dir = w.at("walk");
     let out = guard_as(&dir, "dogfooder", "rm -rf tmp.??????????");
     assert!(refused(&out, "its exact path"), "{out:?}");
-    assert!(passes(&guard_as(
-        &dir,
-        "dogfooder",
-        "rm -rf ~/.cache/w/walk1"
-    )));
+    let own = format!("rm -rf {}/scratchpad/walk1", dir.display());
+    assert!(passes(&guard_as(&dir, "dogfooder", &own)));
     assert!(passes(&guard(&dir, "rm -rf tmp.??????????")));
+}
+
+const NOT_OWN: &str = "a subagent removes only folders under its own scratchpad or worktree";
+
+/// A walker's cleanup took folders it never made (lessons 2026-12-05,
+/// 12-14): a subagent's recursive rm passes only under its own scratchpad,
+/// or under the Agent worktree it runs in.
+#[test]
+fn a_subagents_rm_of_a_folder_it_did_not_make_is_refused() {
+    let w = Scratch::new("guard-bash-rm-own");
+    let dir = w.at("app");
+    let tree = w.at("repo/.claude/worktrees/agent-a1/src");
+    let pad = dir.join("scratchpad").display().to_string();
+    for (cwd, line) in [
+        (&dir, "rm -rf ~/.cache/lathe-m56-walk".to_string()),
+        (&dir, "rm -r /tmp/tmp.Ab12Cd34".to_string()),
+        (&dir, "rm -Rf ../other".to_string()),
+        (&dir, format!("rm -rf {pad}/x {pad}/../../elsewhere")),
+        (&dir, "rm -rf \"$d\"".to_string()),
+        (&tree, "rm -rf ../../agent-b2/target".to_string()),
+    ] {
+        let out = guard_as(cwd, "dogfooder", &line);
+        assert!(refused(&out, NOT_OWN), "{line}: {out:?}");
+    }
+    for (cwd, line) in [
+        (&dir, format!("rm -rf {pad}/x")),
+        (&dir, format!("rm -r -f {pad}/a {pad}/b/c")),
+        (&tree, "rm -rf target node_modules/.cache".to_string()),
+        (&tree, "rm -rf ../../agent-a1/dist".to_string()),
+        (&dir, "rm ~/.cache/lathe-m56-walk/step-1.png".to_string()),
+        (&dir, "rm -f /tmp/x.log".to_string()),
+    ] {
+        let out = guard_as(cwd, "implementer", &line);
+        assert!(passes(&out), "{line}: {out:?}");
+    }
+    let out = guard(&dir, "rm -rf ~/.cache/lathe-m56-walk");
+    assert!(passes(&out), "{out:?}");
 }
 
 #[test]

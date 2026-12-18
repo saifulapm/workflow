@@ -53,6 +53,8 @@ pub struct Call<'a> {
     /// The subagent the call runs in, as the hook's `agent_type` names it;
     /// None in the session's own agent.
     pub agent: Option<&'a str>,
+    /// The session's scratchpad, as the hook's `scratchpad_dir` names it.
+    pub scratchpad: Option<&'a Path>,
 }
 
 /// Each rule's refusal for a call, or None. The first refusal is the one
@@ -98,6 +100,7 @@ pub fn cmd_guard_bash() -> i32 {
         commands: &commands,
         cwd: Path::new(hook["cwd"].as_str().unwrap_or_default()),
         agent: hook["agent_type"].as_str(),
+        scratchpad: hook["scratchpad_dir"].as_str().map(Path::new),
     };
     let refusal = RULES
         .iter()

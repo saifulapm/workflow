@@ -59,7 +59,7 @@ pub(super) fn resolve(here: &Path, target: &str) -> PathBuf {
 }
 
 /// The Agent worktree `path` sits in: `<repo>/.claude/worktrees/<name>`.
-fn worktree(path: &Path) -> Option<PathBuf> {
+pub(super) fn worktree(path: &Path) -> Option<PathBuf> {
     let parts: Vec<_> = path.components().collect();
     let at = parts
         .windows(3)

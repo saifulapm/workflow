@@ -20,8 +20,8 @@ Drive the product through the entry points a person uses, on a surface of
 its own. Never use your shortcuts.
 
 - **Web app.** An isolated browser through `playwright-cli`, started from a
-  scratch directory (`cd "$(mktemp -d)"`) so its files never land in the
-  repo. Check at 390 px and 1280 px wide.
+  scratch directory under the scratchpad your session names (`cd "$(mktemp
+  -d -p <scratchpad>)"`) so its files never land in the repo. Check at 390 px and 1280 px wide.
 - **Saiful's own Chromium**, when a step needs his login on this machine:
   attach by the wrapper's path,
   `~/Codes/dotfiles/bin/playwright-cli attach --extension=chromium`,
@@ -204,7 +204,7 @@ says how to launch the product, how to reach the feature, how you drove it,
 and the gotchas you hit. Keeping it current lets the next walk start in
 seconds:
 
-    mem wiki verify > "$d/verify.md"     # $d from mktemp -d; add or edit sections
+    mem wiki verify > "$d/verify.md"     # $d under your scratchpad; add or edit sections
     mem wiki verify --stdin --base <hash> --note "<feature>: <what changed>" < "$d/verify.md"
 
 The read printed `<hash>` on stderr; a page that exists is replaced only with it.
@@ -216,7 +216,9 @@ pid or name you kept. Never use `pkill -f` or `pgrep -f`: they match their
 own shell's command line. Find a server with `ss -ltnp | grep :<port>` and
 stop it with `kill -TERM -- -<pgid>` in a call of its own. Remove your
 scratch folder by its exact path, `rm -rf <folder>`, never a glob, and never
-a folder the verify page names: its screenshots are cited. A walk with every step passed then logs the sha it
+a folder the verify page names: its screenshots are cited. The guard lets a
+subagent remove only folders under its scratchpad or worktree; take the
+walk's worktree away with `git worktree remove <path>`. A walk with every step passed then logs the sha it
 walked (`git rev-parse --short HEAD` in the checkout it launched), since
 `workflow land` lands only code a walk saw:
 
