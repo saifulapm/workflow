@@ -643,6 +643,48 @@ fn the_hook_entries_make_and_remove_a_worktree_with_any_workflow() {
     }
 }
 
+/// The Agent tool runs the kit's entry, whose fallback is a bare `git
+/// worktree add`: an entry that misses the command still makes a worktree,
+/// but with no codec.wasm, and ebdfy's workers tests do not load in it. The
+/// folders and ignore lines here are ebdfy's.
+#[test]
+fn the_hook_entry_brings_each_ignored_build_file_the_trunk_has() {
+    let w = Scratch::new("wt-entry-ignored");
+    let bin = w.mkdir("bin");
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_workflow"), bin.join("workflow")).unwrap();
+    let main = repo(&w, "repo");
+    w.put(
+        "repo/.gitignore",
+        "apps/api/src/media/codec.wasm\napps/api/.cloudflare/\napps/admin/.cloudflare/\n",
+    );
+    w.put("repo/apps/api/package.json", "{}\n");
+    w.put("repo/apps/admin/package.json", "{}\n");
+    w.put("repo/apps/api/src/media/codec.ts", "export {}\n");
+    git(&main, &["add", "."]);
+    git(&main, &["commit", "-qm", "Two apps"]);
+    let built = [
+        "apps/api/src/media/codec.wasm",
+        "apps/api/.cloudflare/types/index.d.ts",
+        "apps/admin/.cloudflare/types/index.d.ts",
+    ];
+    for file in built {
+        w.put(&format!("repo/{file}"), file);
+    }
+    let mut input: Value =
+        serde_json::from_str(include_str!("fixtures/worktree-create.json")).unwrap();
+    input["cwd"] = main.to_str().unwrap().into();
+    let out = run_entry("WorktreeCreate", &bin, &main, &input.to_string());
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let dir = printed(&out);
+    for file in built {
+        assert_eq!(
+            std::fs::read_to_string(dir.join(file)).unwrap_or_default(),
+            file,
+            "{out:?}"
+        );
+    }
+}
+
 #[test]
 fn a_refusal_that_is_not_uncommitted_work_is_not_called_that() {
     let w = Scratch::new("wt-remove-main");
