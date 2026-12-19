@@ -142,6 +142,20 @@ fn this_machine_with_an_amx_that_cannot_say_is_unknown() {
 }
 
 #[test]
+fn a_listing_the_hub_cannot_read_is_unknown_never_dead() {
+    let dir = TempDir::new("run-state-shape");
+    let bin = dir.join("nuc-bin");
+    common::fixture_bin(
+        &bin,
+        "amx",
+        r#"echo '[{"id":"work1","state":"working","ended":0},{"name":"work2","state":"working"}]'"#,
+    );
+    let _nuc = spawn(&dir, "nuc", &[], &bin);
+
+    assert_eq!(state(&dir, "nuc", "nuc", "work1"), r#"{"state":"unknown"}"#);
+}
+
+#[test]
 fn a_peer_from_before_run_here_is_unknown() {
     let dir = TempDir::new("run-state-old");
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

@@ -137,10 +137,11 @@ pub fn agents() -> Option<Vec<Value>> {
 }
 
 /// Whether amx here lists `id` as live, by the pages' own rule; an id it does
-/// not list is not live. `None` when amx could not say.
+/// not list is not live. `None` when amx could not say, or said it in a shape
+/// this hub does not read: that must not make every run look ended.
 pub fn run_live(id: &str) -> Option<bool> {
     let agents: Vec<hubpages::live::Agent> =
-        serde_json::from_value(Value::Array(agents()?)).unwrap_or_default();
+        serde_json::from_value(Value::Array(agents()?)).ok()?;
     Some(agents.iter().any(|a| a.id == id && a.live()))
 }
 
