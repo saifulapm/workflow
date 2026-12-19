@@ -262,6 +262,18 @@ fn a_run_the_hub_lists_dead_on_another_machine_loses_the_turn() {
 }
 
 #[test]
+fn a_dead_run_loses_the_turn_on_a_machine_its_hub_names_otherwise() {
+    let w = two_running("turn-dead-mini", "mini");
+    turned(&w, "mini", "m56-a", "take", 0);
+    w.local_hub("nuc", "dead");
+
+    assert_eq!(
+        turned(&w, "nuc", "m55-b", "take", 0),
+        "turn: yours, taken from mini gamma-m56-a\n"
+    );
+}
+
+#[test]
 fn a_dead_run_of_this_device_loses_the_turn_without_a_hub() {
     let w = two_running("turn-dead-here", "nuc");
     turned(&w, "nuc", "m55-b", "take", 0);

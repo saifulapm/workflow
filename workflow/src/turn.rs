@@ -251,7 +251,8 @@ fn run_of(turn: &Turn, me: &Me) -> Run {
             Err(_) => Run::Unknown,
         };
     }
-    let path = format!("/run?machine={}&id={}", turn.machine, turn.run);
+    let machine = device::hub_name(&turn.machine);
+    let path = format!("/run?machine={machine}&id={}", turn.run);
     // The hub pings each device and then waits up to 10 s for the one named.
     let answer = device::local_socket()
         .and_then(|hub| device::request(&hub, "GET", &path, "", Duration::from_secs(30)).ok())

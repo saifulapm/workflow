@@ -196,19 +196,31 @@ echo "/dev/nvme0n1p3 485673984 337363468 $(cat "$(dirname "$0")/free-kb") 71% /h
         );
     }
 
-    /// A device's local hub, which answers each `GET /run` with `state` and
-    /// keeps the request lines it got in `<device>/hub.log`.
+    /// A device's local hub, which answers each `GET /run` about the other
+    /// device with `state`, and keeps the request lines it got in
+    /// `<device>/hub.log`. A hub knows a machine by the name in its
+    /// qshell/machine, which for mini is not its tailnet name: any other name
+    /// is a machine no peer answers for.
     pub fn local_hub(&self, device: &str, state: &str) {
         let hub = self.work.mkdir(&format!("{device}/state/hub"));
         let _ = std::fs::remove_file(hub.join("local.sock"));
         let listener = UnixListener::bind(hub.join("local.sock")).unwrap();
         let log = self.work.at(&format!("{device}/hub.log"));
-        let body = format!(r#"{{"state":"{state}"}}"#);
+        let peer = match device {
+            "nuc" => "machine=mac-mini-m2&",
+            _ => "machine=nuc&",
+        };
+        let state = state.to_string();
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { return };
                 let mut line = String::new();
                 let _ = BufReader::new(&stream).read_line(&mut line);
+                let known = line.contains(peer);
+                let body = format!(
+                    r#"{{"state":"{}"}}"#,
+                    if known { &state } else { "offline" }
+                );
                 let before = std::fs::read_to_string(&log).unwrap_or_default();
                 let _ = std::fs::write(&log, before + line.trim_end() + "\n");
                 let _ = write!(

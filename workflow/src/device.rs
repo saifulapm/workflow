@@ -234,6 +234,15 @@ pub fn short_name(machine: &str) -> Option<&'static str> {
         .map(|(short, _)| *short)
 }
 
+/// The name a machine's hub answers to, from its tailnet name: `mac-mini-m2`
+/// for mini. A machine that is not a device has one name.
+pub fn hub_name(short: &str) -> &str {
+    MACHINES
+        .iter()
+        .find(|(tailnet, _)| *tailnet == short)
+        .map_or(short, |(_, name)| name)
+}
+
 /// `workflow device use mini|nuc|macbook` and bare `workflow device`: set or
 /// read which machine this machine's local hub sends device calls to.
 fn cmd_choice(name: Option<&str>) -> i32 {
