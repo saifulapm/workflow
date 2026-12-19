@@ -168,6 +168,35 @@ fn a_paused_or_unapproved_parallel_project_starts_nothing() {
     assert!(w.claims().is_empty());
 }
 
+/// A pause holds back what has not begun. The hub starts a parked milestone
+/// again by name when its answer is in and amx has lost its session.
+#[test]
+fn a_paused_parallel_project_starts_only_a_parked_milestone_that_is_named() {
+    let w = World::new("par-paused-parked", ROADMAP);
+    let projects = w.work.read("nuc/projects.json");
+    w.work.put(
+        "nuc/projects.json",
+        &projects.replace(
+            r#""parallel":true"#,
+            r#""parallel":true,"paused":"2026-12-20T00:00:00Z by saiful""#,
+        ),
+    );
+    w.work
+        .put("nuc/handoff-m55-b.md", "parked: t2 waits on a question\n");
+    w.work.put("nuc/handoff-m56-a.md", "t1 landed, t2 next\n");
+    for args in [&[][..], &["--milestone", "m56-a"], &["--beside"]] {
+        let out = w.go("nuc", args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert_eq!(said(&out), "gamma: paused\n", "{args:?}");
+    }
+    assert!(w.claims().is_empty());
+
+    let out = w.go("nuc", &["--milestone", "m55-b", "--beside"]);
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    assert_eq!(said(&out), "gamma-m55-b\n");
+    assert_eq!(w.claims(), ["claim/gamma-m55-b"]);
+}
+
 #[test]
 fn open_findings_of_the_milestone_it_builds_on_hold_it_back() {
     let w = World::new("par-findings", ROADMAP);

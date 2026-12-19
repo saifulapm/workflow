@@ -369,7 +369,14 @@ pub fn cmd_go(opts: &Options, dry_run: bool, row: &ProjectRow) -> i32 {
         warn(format!("go: {why}"));
         exit::FAILED
     };
-    if row.paused.is_some() {
+    // While paused nothing new starts; a milestone parked before the pause,
+    // named by what resumes it, carries on.
+    let carries_on = || {
+        opts.milestone
+            .and_then(|slug| memcli::milestone_handoff(project, slug))
+            .is_some_and(|text| text.trim_start().starts_with("parked:"))
+    };
+    if row.paused.is_some() && !carries_on() {
         println!("{project}: paused");
         return exit::USAGE;
     }
