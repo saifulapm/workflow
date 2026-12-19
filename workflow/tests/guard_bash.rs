@@ -1601,15 +1601,17 @@ fn on(w: &Scratch, cwd: &Path, command: &str) -> Output {
 /// A gigabyte in the kB that /proc/meminfo and df count in.
 const GB: u64 = 1024 * 1024;
 
-const WHOLE: [&str; 5] = [
+const WHOLE: [&str; 6] = [
     "pnpm run test",
     "bash tests/run.sh",
     "pnpm turbo run test lint typecheck fmt:check",
     "node_modules/.bin/vitest run",
     "composer test",
+    "workflow turn verify",
 ];
 
-const TARGETED: [&str; 4] = [
+const TARGETED: [&str; 5] = [
+    "workflow turn take",
     "node_modules/.bin/vitest run a.test.ts",
     "pnpm test src/a.test.ts",
     "bash tests/run.sh t143",

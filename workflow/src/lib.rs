@@ -5,7 +5,7 @@
 //!   workflow hook            the body of a git hook stub
 //!   workflow install         write the embedded skills, agents and hook stubs
 //!   workflow go              start the orchestrator for a project's next milestone
-//!   workflow turn            take or give the walk turn of a parallel project
+//!   workflow turn            take, give or test in the walk turn of a parallel project
 //!   workflow switch          move this machine's memory onto the Cloudflare store
 //!
 //! Exit codes are a contract; `workflow help` prints them.

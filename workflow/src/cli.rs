@@ -183,8 +183,9 @@ workflow land again`, exit 3. Run again on that sha, it neither pushes nor tests
 again and reads the same run."
     )]
     Land,
-    /// Take or give the walk turn of a project set parallel.
-    #[command(long_about = "Take or give the walk turn of a project set parallel.
+    /// Take, give or test in the walk turn of a project set parallel.
+    #[command(
+        long_about = "Take, give or test in the walk turn of a project set parallel.
 
 Of the milestones that run at once, one at a time rebases, tests, deploys
 staging, walks and lands. It holds the turn, the branch turn/<project> on
@@ -195,9 +196,14 @@ take prints `turn: yours`, exit 0, also for the run that holds it already, or
 loses it to the next take, and so does one its machine lists as dead: `turn:
 yours, taken from <machine> <run>`. A machine that is offline keeps it, and the
 line says so. give gives it up; a run that does not
-hold it is refused, exit 2. An origin that does not answer is exit 1.")]
+hold it is refused, exit 2.
+
+verify runs the project's test command on a clean HEAD and writes the sha into
+the turn, so `workflow land` does not test that sha again; red tests are exit 1,
+and a run that does not hold the turn is refused, exit 2. An origin that does not answer is exit 1."
+    )]
     Turn {
-        #[arg(value_parser = ["take", "give"])]
+        #[arg(value_parser = ["take", "give", "verify"])]
         action: String,
     },
     /// Wait on questions to Saiful from a thread of a Claude Project: 30 minutes from the ask, then park.
@@ -539,11 +545,12 @@ usage: workflow <command> [options]
       push without force, tick, and print the report's last line
       0 landed · 1 tests red or mem failed · 2 trunk moved, or not on a
       clean milestone branch
-  turn take|give
+  turn take|give|verify
       take or give the walk turn of a project set parallel, which one of its
-      running milestones holds at a time
-      0 yours, or given up · 1 origin did not answer · 2 refused · 3 held by
-      another run, which the line names
+      running milestones holds at a time; verify runs the tests on HEAD, which
+      land then does not run again
+      0 yours, given up or verified · 1 tests red, or origin did not answer ·
+      2 refused · 3 held by another run, which the line names
   plan [<project>] --cloud [--print]
       start planning the project in a claude.ai cloud session on the branch
       cloud/<project>-plan and print its link; --print prints its prompt

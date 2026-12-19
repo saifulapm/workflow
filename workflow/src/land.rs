@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use crate::cloud;
 use crate::gitcmd::Git;
 use crate::memcli;
-use crate::{exit, go, parallel, walked, warn, worktree};
+use crate::{exit, go, parallel, turn, walked, warn, worktree};
 
 /// The repo's trunk, which a project with a trunk of its own moves onto.
 const MAIN: &str = "main";
@@ -106,11 +106,7 @@ pub fn cmd_land() -> i32 {
         },
     };
 
-    // An app's folder, where a local run of its tests runs too.
-    let folder = match (&current.root, &current.subdir) {
-        (Some(root), Some(subdir)) => std::path::Path::new(root).join(subdir),
-        _ => dir.clone(),
-    };
+    let folder = test_folder(&current, &dir);
 
     // The trunk is read from origin's refs as last fetched, so all of them
     // are fetched first.
@@ -174,6 +170,16 @@ pub fn cmd_land() -> i32 {
         }
         Some(Ok(())) => {}
     }
+    let mut verified = None;
+    if row.parallel {
+        verified = match turn::held(&git, &project, &slug) {
+            Ok(turn) => turn.and_then(|turn| turn.verified),
+            Err(why) => {
+                warn(format!("land: cannot read the turn of {project}: {why}"));
+                return exit::FAILED;
+            }
+        };
+    }
     let mut tries = 0;
     loop {
         tries += 1;
@@ -218,9 +224,11 @@ pub fn cmd_land() -> i32 {
         // The ci/ ref takes a sha only once the tests passed on it, so a
         // landing run again while CI runs on that sha does not test it again.
         let head = git.out(&["rev-parse", "HEAD"]).unwrap_or_default();
-        let tested = ci
-            .as_ref()
-            .is_some_and(|ci| remote_tip(&git, &ci.branch).as_deref() == Some(head.as_str()));
+        // So does the turn, once `workflow turn verify` tested that sha.
+        let tested = verified.as_deref() == Some(head.as_str())
+            || ci
+                .as_ref()
+                .is_some_and(|ci| remote_tip(&git, &ci.branch).as_deref() == Some(head.as_str()));
         if !tested && !passes(&verify, &folder) {
             warn(format!(
                 "land: the tests failed on {branch} rebased onto {trunk}; nothing was pushed to {trunk_name}. \
@@ -595,9 +603,17 @@ fn claude_line(git: &Git, range: &str) -> Option<String> {
     })
 }
 
+/// Where a project's tests run: an app's own folder, else the checkout's top.
+pub fn test_folder(here: &memcli::Project, dir: &std::path::Path) -> std::path::PathBuf {
+    match (&here.root, &here.subdir) {
+        (Some(root), Some(subdir)) => std::path::Path::new(root).join(subdir),
+        _ => dir.to_path_buf(),
+    }
+}
+
 /// Does the project's test command pass, run in `folder`? Its output goes
 /// to stderr, where the thread reads why it failed.
-fn passes(verify: &str, folder: &std::path::Path) -> bool {
+pub fn passes(verify: &str, folder: &std::path::Path) -> bool {
     Command::new("bash")
         .args(["-c", verify])
         .current_dir(folder)

@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime};
 use super::Call;
 use super::checks::{is_whole_suite, processes};
 use crate::room::{self, GB};
-use crate::shell::argv;
+use crate::shell::{argv, program_name};
 
 const MEMORY_NEEDED: u64 = 3;
 const TMP_NEEDED: u64 = 2;
@@ -21,7 +21,8 @@ const TMP_NEEDED: u64 = 2;
 const WALK_QUIET: Duration = Duration::from_secs(10 * 60);
 
 pub fn refusal(call: &Call) -> Option<String> {
-    if !call.commands.iter().any(|c| is_whole_suite(argv(&c.words))) {
+    let whole = |words: &[String]| is_whole_suite(words) || verifies_a_turn(words);
+    if !call.commands.iter().any(|c| whole(argv(&c.words))) {
         return None;
     }
     let why = other_suite(&room::proc())
@@ -32,6 +33,12 @@ pub fn refusal(call: &Call) -> Option<String> {
         "workflow guard refused this on purpose: a whole suite needs a quiet machine, and {why}.\n\
          Run the test files you touched by path meanwhile; start the whole suite once that is over."
     ))
+}
+
+/// `workflow turn verify` runs the project's whole suite below it. Only the
+/// command line is held to that: the suite it starts is what /proc shows.
+fn verifies_a_turn(argv: &[String]) -> bool {
+    argv.first().is_some_and(|p| program_name(p) == "workflow") && argv[1..] == ["turn", "verify"]
 }
 
 /// Another whole suite, from any checkout: its id and folder.

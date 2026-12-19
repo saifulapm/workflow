@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use crate::claim;
 use crate::gitcmd::Git;
-use crate::{cloud, device, exit, go, machine, memcli, warn};
+use crate::{cloud, device, exit, go, land, machine, memcli, warn};
 
 /// Origin's turn branch of `project`.
 fn branch(project: &str) -> String {
@@ -17,7 +17,7 @@ fn branch(project: &str) -> String {
 
 /// A turn origin holds, and the run it names.
 #[derive(Debug)]
-struct Turn {
+pub struct Turn {
     /// The turn commit, which a change of it leases on.
     sha: String,
     machine: String,
@@ -25,6 +25,8 @@ struct Turn {
     milestone: String,
     /// When it was taken, by the clock of the machine that took it.
     taken: jiff::Timestamp,
+    /// The sha the project's tests last passed on in this turn.
+    pub verified: Option<String>,
 }
 
 /// The run that asks, as its own turn names it.
@@ -36,6 +38,27 @@ struct Me {
 }
 
 impl Me {
+    /// The run of `milestone` that stands here: its amx id, its cloud session,
+    /// or the name `workflow go` gives it.
+    fn of(project: &str, milestone: &str) -> Result<Me, String> {
+        let set = |key| std::env::var(key).ok().filter(|v: &String| !v.is_empty());
+        let session = cloud::this_session();
+        let machine = match session {
+            Some(_) => "cloud".to_string(),
+            None => machine::name()
+                .ok_or("cannot tell this machine's tailnet name; set WORKFLOW_MACHINE")?,
+        };
+        let run = session
+            .or_else(|| set("AMX_ID"))
+            .unwrap_or_else(|| format!("{project}-{milestone}"));
+        Ok(Me {
+            project: project.to_string(),
+            milestone: milestone.to_string(),
+            machine,
+            run,
+        })
+    }
+
     fn holds(&self, turn: &Turn) -> bool {
         turn.machine == self.machine && turn.run == self.run
     }
@@ -62,6 +85,7 @@ fn read(git: &Git, project: &str) -> Result<Option<Turn>, String> {
                 run: claim::field(&message, "run")?,
                 milestone: claim::field(&message, "milestone")?,
                 taken: claim::field(&message, "taken")?.parse().ok()?,
+                verified: claim::field(&message, "verified"),
             })
         });
         if held.is_some() {
@@ -71,8 +95,8 @@ fn read(git: &Git, project: &str) -> Result<Option<Turn>, String> {
     Err(format!("origin's turn/{project} names no run"))
 }
 
-/// The run standing here: the milestone `workflow go` named it for, else the
-/// one its branch builds, and its amx id or cloud session.
+/// The run standing here, of the milestone `workflow go` named it for, else
+/// of the one its branch builds.
 fn me() -> Result<Me, String> {
     let here = memcli::project_current().ok_or("this directory is in no project mem knows")?;
     let project = here.name;
@@ -85,8 +109,9 @@ fn me() -> Result<Me, String> {
             "{project} is not set parallel, so one milestone runs at a time and needs no turn"
         ));
     }
-    let set = |key| std::env::var(key).ok().filter(|v: &String| !v.is_empty());
-    let milestone = set("MEM_MILESTONE")
+    let milestone = std::env::var("MEM_MILESTONE")
+        .ok()
+        .filter(|slug| !slug.is_empty())
         .or_else(|| {
             let on = Git::here().out(&["branch", "--show-current"])?;
             on.strip_prefix(&cloud::branch(&project, ""))
@@ -98,21 +123,31 @@ fn me() -> Result<Me, String> {
                 cloud::branch(&project, "<milestone>")
             )
         })?;
-    let session = cloud::this_session();
-    let machine = match session {
-        Some(_) => "cloud".to_string(),
-        None => machine::name()
-            .ok_or("cannot tell this machine's tailnet name; set WORKFLOW_MACHINE")?,
-    };
-    let run = session
-        .or_else(|| set("AMX_ID"))
-        .unwrap_or_else(|| format!("{project}-{milestone}"));
-    Ok(Me {
-        project,
-        milestone,
-        machine,
-        run,
-    })
+    Me::of(&project, &milestone)
+}
+
+/// The turn, when the run of `milestone` that stands here holds it.
+pub fn held(git: &Git, project: &str, milestone: &str) -> Result<Option<Turn>, String> {
+    let me = Me::of(project, milestone)?;
+    Ok(read(git, project)?.filter(|turn| me.holds(turn)))
+}
+
+/// The commit of a turn `me` holds since `taken`.
+fn commit(
+    git: &Git,
+    me: &Me,
+    taken: &jiff::Timestamp,
+    verified: Option<&str>,
+) -> Result<String, String> {
+    let taken = taken.to_string();
+    let mut fields = vec![
+        ("machine", me.machine.as_str()),
+        ("run", &me.run),
+        ("milestone", &me.milestone),
+        ("taken", &taken),
+    ];
+    fields.extend(verified.map(|sha| ("verified", sha)));
+    claim::commit(git, &format!("turn {}", me.project), &fields)
 }
 
 pub fn cmd_turn(action: &str) -> i32 {
@@ -126,6 +161,7 @@ pub fn cmd_turn(action: &str) -> i32 {
     let git = Git::here();
     let done = match action {
         "give" => give(&git, &me),
+        "verify" => verify(&git, &me),
         _ => take(&git, &me),
     };
     done.unwrap_or_else(|why| {
@@ -179,16 +215,7 @@ fn run_of(turn: &Turn, me: &Me) -> Run {
 
 fn take(git: &Git, me: &Me) -> Result<i32, String> {
     let name = branch(&me.project);
-    let mine = claim::commit(
-        git,
-        &format!("turn {}", me.project),
-        &[
-            ("machine", &me.machine),
-            ("run", &me.run),
-            ("milestone", &me.milestone),
-            ("taken", &jiff::Timestamp::now().to_string()),
-        ],
-    )?;
+    let mine = commit(git, me, &jiff::Timestamp::now(), None)?;
     // A handoff another machine wrote arrives with a sync. One that cannot
     // reach the store leaves the turn where it is.
     memcli::sync();
@@ -253,5 +280,57 @@ fn give(git: &Git, me: &Me) -> Result<i32, String> {
     let lease = format!("--force-with-lease={name}:{}", turn.sha);
     claim::push_from(git, &format!(":{name}"), &lease)?;
     println!("turn: given up");
+    Ok(exit::OK)
+}
+
+/// Run the project's test command on HEAD and write its sha into the turn, so
+/// the landing of that sha does not run it again.
+fn verify(git: &Git, me: &Me) -> Result<i32, String> {
+    let refused = |why: String| {
+        warn(format!("turn: {why}"));
+        Ok(exit::USAGE)
+    };
+    let first = |held: Option<Turn>| {
+        let by = held.map_or_else(
+            || "nobody holds it".to_string(),
+            |turn| format!("held by {} {}", turn.machine, turn.run),
+        );
+        refused(format!("take the turn first: {by}"))
+    };
+    let turn = match read(git, &me.project)? {
+        Some(turn) if me.holds(&turn) => turn,
+        other => return first(other),
+    };
+    if git.out(&["status", "--porcelain"]).is_some() {
+        return refused("commit or drop what is not committed first; a sha is verified".into());
+    }
+    let (Some(command), Some(here), Some(dir), Some(head)) = (
+        memcli::project_choice("verify"),
+        memcli::project_current(),
+        git.toplevel(),
+        git.out(&["rev-parse", "HEAD"]),
+    ) else {
+        return refused(format!(
+            "{} has no test command; `mem project set verify \"<command>\"`",
+            me.project
+        ));
+    };
+    if !land::passes(&command, &land::test_folder(&here, &dir)) {
+        warn(format!(
+            "turn: the tests failed on {head}; fix it, commit, and verify again"
+        ));
+        return Ok(exit::FAILED);
+    }
+    let name = branch(&me.project);
+    let tested = commit(git, me, &turn.taken, Some(&head))?;
+    let lease = format!("--force-with-lease={name}:{}", turn.sha);
+    if let Err(why) = claim::push_from(git, &format!("{tested}:{name}"), &lease) {
+        return match read(git, &me.project)? {
+            Some(now) if now.sha == turn.sha => Err(why),
+            other => first(other),
+        };
+    }
+    let short = git.out(&["rev-parse", "--short", &head]).unwrap_or(head);
+    println!("turn: verified {short}");
     Ok(exit::OK)
 }

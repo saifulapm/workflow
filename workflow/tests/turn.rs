@@ -5,7 +5,7 @@ mod devices;
 
 use std::process::Output;
 
-use devices::{ROADMAP, World, complained, said};
+use devices::{ROADMAP, World, complained, said, tree};
 
 /// m55-b runs on nuc and m56-a on mini, or beside it on nuc.
 fn two_running(tag: &str, second: &str) -> World {
@@ -92,26 +92,7 @@ fn a_take_another_run_gets_in_before_is_lost() {
     turned(&w, "mini", "m56-a", "give", 0);
     w.local_hub("nuc", "live");
     // nuc sees a free turn, and mini's take lands before nuc's push starts.
-    w.work.script(
-        "bin/git",
-        &format!(
-            r#"
-PATH=${{PATH#*:}}
-if [ "$1" = push ] && [ ! -e "{once}" ]; then
-	touch "{once}"
-	git -C "{origin}" update-ref refs/heads/turn/gamma {minis}
-fi
-exec git "$@"
-"#,
-            once = w.work.at("once").display(),
-            origin = w.work.at("origin.git").display(),
-        ),
-    );
-    let path = format!(
-        "{}:{}",
-        w.work.at("bin").display(),
-        std::env::var("PATH").unwrap()
-    );
+    let path = w.before_a_push("refs/heads/turn/gamma", &minis);
 
     let out = w
         .in_run("nuc", "m55-b", &["turn", "take"])
@@ -319,4 +300,191 @@ fn a_run_nobody_can_tell_of_keeps_the_turn() {
     assert_eq!(turned(&w, "mini", "m56-a", "take", 3), said);
     w.local_hub("mini", "unknown");
     assert_eq!(turned(&w, "mini", "m56-a", "take", 3), said);
+}
+
+impl World {
+    /// A PATH whose git hands origin's turn to the commit `turn` right before
+    /// the first push that names `refspec`, and then leaves `once` behind.
+    fn before_a_push(&self, refspec: &str, turn: &str) -> String {
+        self.work.script(
+            "bin/git",
+            &format!(
+                r#"
+PATH=${{PATH#*:}}
+case "$*" in
+push*{refspec}*)
+	if [ ! -e "{once}" ]; then
+		touch "{once}"
+		git -C "{origin}" update-ref refs/heads/turn/gamma {turn}
+	fi
+	;;
+esac
+exec git "$@"
+"#,
+                once = self.work.at("once").display(),
+                origin = self.work.at("origin.git").display(),
+            ),
+        );
+        format!(
+            "{}:{}",
+            self.work.at("bin").display(),
+            std::env::var("PATH").unwrap()
+        )
+    }
+
+    /// Have the project's test command leave a line for each run of it.
+    fn count_tests(&self, device: &str, then: &str) {
+        let runs = self.work.at(&format!("{device}/runs"));
+        self.work.put(
+            &format!("{device}/verify"),
+            &format!("echo run >>{}; {then}", runs.display()),
+        );
+    }
+
+    fn tests_run(&self, device: &str) -> usize {
+        let runs = format!("{device}/runs");
+        if !self.work.has(&runs) {
+            return 0;
+        }
+        self.work.read(&runs).lines().count()
+    }
+
+    /// A commit that only a test file carries, which lands without a new walk.
+    fn commit_a_test(&self, device: &str, slug: &str) {
+        let tree = tree(self, device, slug);
+        std::fs::create_dir_all(tree.join("tests")).unwrap();
+        std::fs::write(tree.join("tests/later.txt"), "later\n").unwrap();
+        self.git(&tree, &["add", "."]);
+        self.git(&tree, &["commit", "-q", "-m", "Test it later"]);
+    }
+}
+
+/// m55-b holds the turn on nuc, built and walked, with its tests counted.
+fn walked(tag: &str) -> World {
+    let w = two_running(tag, "mini");
+    w.build("nuc", "m55-b");
+    w.count_tests("nuc", "true");
+    turned(&w, "nuc", "m55-b", "take", 0);
+    w
+}
+
+#[test]
+fn a_landing_of_the_verified_sha_runs_no_tests() {
+    let w = walked("turn-verified");
+    let head = w.git(&tree(&w, "nuc", "m55-b"), &["rev-parse", "--short", "HEAD"]);
+
+    assert_eq!(
+        turned(&w, "nuc", "m55-b", "verify", 0),
+        format!("turn: verified {head}\n")
+    );
+    assert_eq!(w.tests_run("nuc"), 1);
+    let out = w.in_run("nuc", "m55-b", &["land"]).output().unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    assert_eq!(w.on_main(), ["Build m55-b", "start"]);
+    assert_eq!(w.tests_run("nuc"), 1);
+}
+
+#[test]
+fn a_landing_with_a_commit_after_the_verified_sha_tests_it_once() {
+    let w = walked("turn-later");
+    turned(&w, "nuc", "m55-b", "verify", 0);
+    w.commit_a_test("nuc", "m55-b");
+
+    let out = w.in_run("nuc", "m55-b", &["land"]).output().unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    assert_eq!(w.tests_run("nuc"), 2);
+}
+
+#[test]
+fn a_landing_on_a_trunk_that_moved_after_the_verify_tests_it_again() {
+    let w = walked("turn-moved");
+    turned(&w, "nuc", "m55-b", "verify", 0);
+    let mini = w.checkout("mini");
+    w.git(&mini, &["commit", "-q", "--allow-empty", "-m", "Elsewhere"]);
+    w.git(&mini, &["push", "-q", "origin", "HEAD:main"]);
+
+    let out = w.in_run("nuc", "m55-b", &["land"]).output().unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    assert_eq!(w.on_main(), ["Build m55-b", "Elsewhere", "start"]);
+    assert_eq!(w.tests_run("nuc"), 2);
+}
+
+#[test]
+fn red_tests_verify_nothing() {
+    let w = walked("turn-red");
+    w.count_tests("nuc", "false");
+    let before = held(&w);
+
+    let out = turn(&w, "nuc", "m55-b", "verify");
+
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(
+        complained(&out).contains("the tests failed"),
+        "{}",
+        complained(&out)
+    );
+    assert_eq!(held(&w), before);
+}
+
+#[test]
+fn a_run_without_the_turn_verifies_nothing() {
+    let w = walked("turn-none");
+    w.local_hub("mini", "live");
+    w.count_tests("mini", "true");
+
+    let out = turn(&w, "mini", "m56-a", "verify");
+
+    assert_eq!(out.status.code(), Some(2), "{}", said(&out));
+    assert!(
+        complained(&out).contains("take the turn first"),
+        "{}",
+        complained(&out)
+    );
+    assert_eq!(w.tests_run("mini"), 0);
+}
+
+#[test]
+fn a_tree_with_uncommitted_work_is_not_verified() {
+    let w = walked("turn-dirty");
+    std::fs::write(tree(&w, "nuc", "m55-b").join("shared.txt"), "two\n").unwrap();
+
+    let out = turn(&w, "nuc", "m55-b", "verify");
+
+    assert_eq!(out.status.code(), Some(2), "{}", said(&out));
+    assert!(
+        complained(&out).contains("commit or drop"),
+        "{}",
+        complained(&out)
+    );
+    assert_eq!(w.tests_run("nuc"), 0);
+}
+
+#[test]
+fn a_turn_lost_while_the_tests_ran_is_not_written_over() {
+    let w = two_running("turn-lost", "mini");
+    turned(&w, "mini", "m56-a", "take", 0);
+    let minis = held(&w);
+    turned(&w, "mini", "m56-a", "give", 0);
+    turned(&w, "nuc", "m55-b", "take", 0);
+    let origin = w.work.at("origin.git");
+    w.count_tests(
+        "nuc",
+        &format!(
+            "git -C {} update-ref refs/heads/turn/gamma {minis}",
+            origin.display()
+        ),
+    );
+
+    let out = turn(&w, "nuc", "m55-b", "verify");
+
+    assert_eq!(out.status.code(), Some(2), "{}", said(&out));
+    assert!(
+        complained(&out).contains("held by mini gamma-m56-a"),
+        "{}",
+        complained(&out)
+    );
+    assert_eq!(held(&w), minis);
 }
