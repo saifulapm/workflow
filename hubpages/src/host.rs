@@ -25,6 +25,10 @@ pub enum Command {
         project: String,
         #[serde(default, skip_serializing_if = "is_false")]
         cloud: bool,
+        /// The milestone of a parallel project to start again, whichever
+        /// other is ready; an older hub passes it over.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        milestone: Option<String>,
     },
     Resume {
         project: String,

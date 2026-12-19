@@ -14,12 +14,14 @@ use crate::html::{
     project_url,
 };
 use crate::http::Response;
-use crate::live::{self, CloudRun, CloudState, Run};
+use crate::live::{self, CloudRun, CloudState, Run, Stand};
 use crate::mem::{Mem, Outcome, Source};
 use crate::model;
 use crate::page_decisions::{ruling_block, ruling_rows};
 use crate::page_evidence::{FindingRow, finding_rows, findings_section};
-use crate::page_home::{ProjectSummary, project_summaries, stage_pill};
+use crate::page_home::{
+    ProjectSummary, handoff_of, place, project_summaries, run_list, stage_pill,
+};
 use crate::page_questions::question_rows;
 use crate::page_roadmap::{roadmap_body, roadmap_rows};
 use crate::pages::{PageCtx, page_shell};
@@ -65,7 +67,7 @@ pub fn get(ctx: &PageCtx) -> Response {
         "grilling" => grilling_body(ctx, project),
         "spec" => spec_body(ctx, project),
         "planning" => roadmap_body(ctx),
-        "dogfooding" => walk_body(ctx, project),
+        "dogfooding" => walk_body(ctx, &summary),
         "execution" => building_body(ctx, project),
         // done
         _ => backlog_body(ctx, project),
@@ -81,11 +83,7 @@ pub fn stage_header(s: &ProjectSummary) -> String {
         stage_pill(s.stage),
         esc(s.stage)
     );
-    let mut parts = Vec::new();
-    let (done, total) = s.milestones;
-    if total > 0 {
-        parts.push(format!("milestone {} of {total}", (done + 1).min(total)));
-    }
+    let mut parts: Vec<String> = place(s).into_iter().collect();
     let (ticked, total) = s.tasks;
     if total > 0 {
         parts.push(format!("tasks {ticked} of {total}"));
@@ -97,7 +95,8 @@ pub fn stage_header(s: &ProjectSummary) -> String {
 }
 
 /// The roadmap as a timeline: the landed milestones, the live one with its
-/// plan's ticks, then the one after it. A milestone with a stored plan links
+/// plan's ticks, then the one after it. A parallel project's live ones are
+/// those that run, and the first open one of the others is next. A milestone with a stored plan links
 /// to it. Two spawns, and the walk body finds the roadmap cached.
 fn timeline(ctx: &PageCtx, project: &str, s: &ProjectSummary) -> String {
     let roadmap = ctx.site.mem.roadmap(project);
@@ -115,7 +114,8 @@ fn timeline(ctx: &PageCtx, project: &str, s: &ProjectSummary) -> String {
         .filter_map(|row| row["slug"].as_str().map(str::to_string))
         .collect();
     let mut out = String::from("<h2>Roadmap</h2>\n<ul class=\"tl\">\n");
-    let mut open = 0;
+    let running: Vec<&ProjectSummary> = s.running_here().collect();
+    let mut open = if running.is_empty() { 0 } else { 1 };
     for row in roadmap_rows(text) {
         let name = if plans.contains(&row.slug) {
             format!(
@@ -131,6 +131,18 @@ fn timeline(ctx: &PageCtx, project: &str, s: &ProjectSummary) -> String {
             (
                 " class=\"done\"",
                 "<span class=\"pill ok\">landed</span>".to_string(),
+            )
+        } else if let Some(run) = running
+            .iter()
+            .find(|run| run.milestone.as_deref() == Some(row.slug.as_str()))
+        {
+            let ticks = match run.tasks {
+                (_, 0) => "live".to_string(),
+                (ticked, total) => format!("{ticked} of {total} tasks"),
+            };
+            (
+                " class=\"live\"",
+                format!("<span class=\"pill\">{ticks}</span>"),
             )
         } else {
             open += 1;
@@ -174,6 +186,9 @@ fn live_pill(s: &ProjectSummary, slug: &str, project: &str) -> String {
 /// is read only when nothing runs it, so a running project's page costs no
 /// extra read for it.
 fn orchestrator_line(ctx: &PageCtx, s: &ProjectSummary) -> String {
+    if !s.runs.is_empty() {
+        return runs_lines(ctx, s);
+    }
     let project = s.name.as_str();
     let paused = s.paused.is_some();
     let paused_pill = if paused {
@@ -224,6 +239,30 @@ fn orchestrator_line(ctx: &PageCtx, s: &ProjectSummary) -> String {
         );
     }
     device_line(ctx, s)
+}
+
+/// The milestones a parallel project runs, a line each, with Pause for all
+/// of them. A paused one is pausing while any still runs, as far as the hub
+/// can tell: an offline machine may be running its own.
+fn runs_lines(ctx: &PageCtx, s: &ProjectSummary) -> String {
+    let agents = ctx.site.host.fleet();
+    let paused = s.paused.is_some();
+    let held = s.runs.iter().any(|run| {
+        matches!(
+            live::stand(run, agents, ctx.site.now),
+            Stand::Running | Stand::Away(_)
+        )
+    });
+    let pill = match (paused, held) {
+        (false, _) => "",
+        (true, true) => "<p class=\"row\"><span class=\"pill wait\">pausing</span></p>\n",
+        (true, false) => "<p class=\"row\"><span class=\"pill wait\">paused</span></p>\n",
+    };
+    format!(
+        "{pill}{}{}",
+        run_list(s, agents, ctx.site.now),
+        controls(ctx, pause_form(&s.name, paused))
+    )
 }
 
 /// The detail routes under `GET /p/<project>/`: everything after the
@@ -331,10 +370,7 @@ fn device_line(ctx: &PageCtx, s: &ProjectSummary) -> String {
             live::away(machine, project, agents),
         ),
         _ if live::idle(s, &run) => {
-            let handoff = match &*ctx.site.mem.handoff(project) {
-                Outcome::Json(doc) => doc["body"].as_str().unwrap_or_default().to_string(),
-                _ => String::new(),
-            };
+            let handoff = handoff_of(ctx.site.mem, s).unwrap_or_default();
             let milestone = s.milestone.as_deref().unwrap_or_default();
             let parked = handoff.trim_start().starts_with("parked");
             // `workflow go` refuses a paused project unless its run parked,
@@ -413,10 +449,7 @@ fn device_line(ctx: &PageCtx, s: &ProjectSummary) -> String {
 /// `s`'s cloud run, its handoff read only when one was written since it
 /// began.
 pub fn cloud_run(ctx: &PageCtx, s: &ProjectSummary) -> Option<CloudRun> {
-    let handoff = || match &*ctx.site.mem.handoff(&s.name) {
-        Outcome::Json(doc) => doc["body"].as_str().map(str::to_string),
-        _ => None,
-    };
+    let handoff = || handoff_of(ctx.site.mem, s);
     live::cloud_run(s, handoff, ctx.site.now).map(|run| live::heard(run, ctx.site.host.fleet()))
 }
 
@@ -650,14 +683,20 @@ fn building_body(ctx: &PageCtx, project: &str) -> String {
 
 /// The open milestone's Show path as numbered steps, each marked by the
 /// milestone's open findings, then those findings and the way to file one.
-fn walk_body(ctx: &PageCtx, project: &str) -> String {
+fn walk_body(ctx: &PageCtx, s: &ProjectSummary) -> String {
+    let project = s.name.as_str();
+    // The one that runs, which in a parallel project need not be the first.
+    let runs = s.running_here().next().and_then(|r| r.milestone.clone());
     let roadmap = ctx.site.mem.roadmap(project);
     let text = match &*roadmap {
         Outcome::Broken(why) => return degraded_banner(why),
         Outcome::Json(doc) => doc["text"].as_str().unwrap_or_default(),
         Outcome::Absent => "",
     };
-    let Some(milestone) = roadmap_rows(text).into_iter().find(|row| !row.ticked) else {
+    let Some(milestone) = roadmap_rows(text)
+        .into_iter()
+        .find(|row| !row.ticked && runs.as_ref().is_none_or(|slug| *slug == row.slug))
+    else {
         return "<p class=\"empty\">No open milestone.</p>\n".to_string();
     };
     let slug = &milestone.slug;

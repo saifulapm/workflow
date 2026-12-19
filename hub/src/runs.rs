@@ -234,6 +234,7 @@ fn run(job: &Job) {
         Job::Start {
             project,
             cloud: true,
+            ..
         } => {
             eprintln!(
                 "hub: commands: start {project}: refused, the Claude Project carries every cloud run"

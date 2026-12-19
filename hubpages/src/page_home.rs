@@ -10,7 +10,7 @@ use serde_json::Value;
 use crate::host::{Fleet, Kind, NoMachine, Saved};
 use crate::html::{self, Banner, esc};
 use crate::http::Response;
-use crate::live::{self, CloudRun, CloudState, Run, Runner};
+use crate::live::{self, CloudRun, CloudState, Run, Runner, Stand};
 use crate::mem::{Mem, Outcome, Source};
 use crate::model::{self, list_fault};
 use crate::page_questions::{pending_block, question_row};
@@ -82,6 +82,31 @@ pub struct ProjectSummary {
     pub handoff_at: Option<String>,
     /// RFC 3339, when a cloud machine last wrote to the project.
     pub cloud_write_at: Option<String>,
+    /// The first line of the running milestone's own latest handoff in a
+    /// parallel project, empty when it has none. None in any other project,
+    /// whose one handoff mem is asked for.
+    pub own_handoff: Option<String>,
+    /// The milestones a parallel project runs while it runs several, each as
+    /// the summary of a project that runs it alone. Empty otherwise: a
+    /// milestone that runs alone is what the fields above describe.
+    pub runs: Vec<ProjectSummary>,
+}
+
+impl ProjectSummary {
+    /// Each run of the project: the several it has, or its one.
+    pub fn each_run(&self) -> &[ProjectSummary] {
+        match self.runs.is_empty() {
+            true => std::slice::from_ref(self),
+            false => &self.runs,
+        }
+    }
+
+    /// The milestones mem lists as running in a parallel project.
+    pub fn running_here(&self) -> impl Iterator<Item = &ProjectSummary> {
+        self.each_run()
+            .iter()
+            .filter(|run| run.own_handoff.is_some() && run.runner.is_some())
+    }
 }
 
 pub fn get(ctx: &PageCtx) -> Response {
@@ -112,8 +137,62 @@ pub fn project_summaries(mem: &dyn Source) -> Vec<ProjectSummary> {
         .collect()
 }
 
-/// One `projects --json` row.
+/// One `projects --json` row. A parallel project's milestones run side by
+/// side, each with a runner, a checklist and a handoff of its own: one that
+/// runs alone reads as a serial project's, and several are listed in `runs`.
 pub fn summary_of(row: &Value) -> ProjectSummary {
+    let mut project = plain_summary(row);
+    if row["parallel"] != true {
+        return project;
+    }
+    project.own_handoff = Some(String::new());
+    let mut runs: Vec<ProjectSummary> = row["runners"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|run| one_run(&project, run))
+        .collect();
+    match runs.len() {
+        0 => project,
+        1 => runs.remove(0),
+        _ => ProjectSummary {
+            stage: match project.stage {
+                "dogfooding" => "execution",
+                stage => stage,
+            },
+            runs,
+            ..project
+        },
+    }
+}
+
+/// `project` as if the milestone of `run`, a row of its `runners`, were the
+/// only one. None for a landed one, whose runner its machine has yet to
+/// clear, and for a row that names no runner.
+fn one_run(project: &ProjectSummary, run: &Value) -> Option<ProjectSummary> {
+    if run["landed"] == true {
+        return None;
+    }
+    let runner: Runner = serde_json::from_value(run.clone()).ok()?;
+    let slug = runner.milestone.clone()?;
+    let tasks = (count(run, "plan_ticked"), count(run, "plan_total"));
+    Some(ProjectSummary {
+        stage: match project.stage {
+            "execution" | "dogfooding" if tasks.1 > 0 && tasks.0 == tasks.1 => "dogfooding",
+            "execution" | "dogfooding" => "execution",
+            stage => stage,
+        },
+        milestone: Some(slug.clone()),
+        plan_slug: Some(slug),
+        tasks,
+        runner: Some(runner),
+        handoff_at: text(run, "handoff_at"),
+        own_handoff: Some(text(run, "handoff").unwrap_or_default()),
+        ..project.clone()
+    })
+}
+
+fn plain_summary(row: &Value) -> ProjectSummary {
     ProjectSummary {
         name: text(row, "name").unwrap_or_default(),
         stage: lifecycle_stage(row),
@@ -134,6 +213,8 @@ pub fn summary_of(row: &Value) -> ProjectSummary {
         runner: serde_json::from_value(row["runner"].clone()).ok(),
         handoff_at: text(row, "handoff_at"),
         cloud_write_at: text(row, "cloud_write_at"),
+        own_handoff: None,
+        runs: Vec::new(),
     }
 }
 
@@ -226,19 +307,13 @@ pub fn render(
     }
 
     // Each project's run, from its runner and that machine's report.
-    let runs: Vec<Run> = projects
-        .iter()
-        .map(|p| live::run(p.runner.as_ref(), &p.name, p.milestone.as_deref(), agents))
-        .collect();
+    let run_of =
+        |p: &ProjectSummary| live::run(p.runner.as_ref(), &p.name, p.milestone.as_deref(), agents);
     // A cloud run, which no agent reports, from its runner and handoff.
     let now = jiff::Timestamp::from_millisecond(now_ms).unwrap_or_default();
-    let clouds: Vec<Option<CloudRun>> = projects
-        .iter()
-        .map(|p| {
-            live::cloud_run(p, || handoff_body(mem, &p.name), now)
-                .map(|run| live::heard(run, agents))
-        })
-        .collect();
+    let cloud_of = |p: &ProjectSummary| {
+        live::cloud_run(p, || handoff_of(mem, p), now).map(|run| live::heard(run, agents))
+    };
     let showing = |run: &Run, cloud: &Option<CloudRun>| {
         matches!(run, Run::Live(_))
             || cloud
@@ -246,12 +321,24 @@ pub fn render(
                 .is_some_and(|c| matches!(c.state, CloudState::Live | CloudState::Parked))
     };
     body.push_str("<h2>Running</h2>\n");
-    let running: Vec<String> = projects
-        .iter()
-        .zip(runs.iter().zip(&clouds))
-        .filter(|(_, (run, cloud))| showing(run, cloud))
-        .map(|(project, (_, cloud))| running_line(project, cloud.as_ref(), tz))
-        .collect();
+    let mut running = Vec::new();
+    // What is not listed as running, and so gets a card.
+    let mut resting: Vec<(&ProjectSummary, Run)> = Vec::new();
+    for project in &projects {
+        for one in project.each_run() {
+            let (run, cloud) = (run_of(one), cloud_of(one));
+            if showing(&run, &cloud) {
+                let several = !project.runs.is_empty();
+                running.push(running_line(one, cloud.as_ref(), several, tz));
+            } else if project.runs.is_empty() {
+                resting.push((project, run));
+            }
+        }
+        // Several runs stand in as many states, so their card lists them all.
+        if !project.runs.is_empty() {
+            resting.push((project, Run::Unrun));
+        }
+    }
     if running.is_empty() {
         body.push_str("<p class=\"empty\">Nothing running.</p>\n");
     } else {
@@ -274,17 +361,8 @@ pub fn render(
             .filter(|q| q["project"].as_str() == Some(name))
             .count()
     };
-    // A live project is listed under Running only.
-    let projects: Vec<(&ProjectSummary, &Run)> = projects
-        .iter()
-        .zip(runs.iter().zip(&clouds))
-        .filter(|(_, (run, cloud))| !showing(run, cloud))
-        .map(|(project, (run, _))| (project, run))
-        .collect();
-    let waits = projects
-        .iter()
-        .filter(|(p, _)| waiting(&p.name) > 0)
-        .count();
+    // A project whose one run is live is listed under Running only.
+    let waits = resting.iter().filter(|(p, _)| waiting(&p.name) > 0).count();
     body.push_str("<h2>Projects");
     if waits > 0 {
         body.push_str(&format!(
@@ -293,11 +371,11 @@ pub fn render(
         ));
     }
     body.push_str("</h2>\n");
-    if projects.is_empty() {
+    if resting.is_empty() {
         body.push_str("<p class=\"empty\">No projects registered.</p>\n");
     } else {
         body.push_str("<div class=\"cards\">\n");
-        for (project, run) in &projects {
+        for (project, run) in &resting {
             // No agent ever polls as the cloud, so a cloud runner is never
             // offline.
             let away = match run {
@@ -310,6 +388,7 @@ pub fn render(
                 project,
                 waiting(&project.name),
                 away.as_deref(),
+                &run_list(project, agents, now),
                 now_ms,
             ));
         }
@@ -372,9 +451,11 @@ pub fn route_post(ctx: &PageCtx) -> Response {
 /// One live project under Running: `<project> · <machine> · <milestone> ·
 /// since <HH:MM>`, the time in the hub's own zone, linking to its page. A
 /// cloud run names the milestone it runs, and ends ` · parked` once parked.
+/// One of `several` in its project says its ticks too.
 fn running_line(
     project: &ProjectSummary,
     cloud: Option<&CloudRun>,
+    several: bool,
     tz: &jiff::tz::TimeZone,
 ) -> String {
     let mut parts = vec![project.name.clone()];
@@ -384,6 +465,9 @@ fn running_line(
     match cloud {
         Some(cloud) => parts.push(cloud.milestone.clone()),
         None => parts.extend(project.milestone.clone()),
+    }
+    if several {
+        parts.extend(ticks(project));
     }
     let since = project
         .runner
@@ -404,13 +488,59 @@ fn running_line(
     )
 }
 
+/// `3 of 7 tasks`, once the run has a checklist.
+fn ticks(run: &ProjectSummary) -> Option<String> {
+    let (ticked, total) = run.tasks;
+    (total > 0).then(|| format!("{ticked} of {total} tasks"))
+}
+
+/// The runs of a project that has several, a line each: its state, its
+/// milestone, its machine and its ticks. Empty for any other project.
+pub fn run_list(project: &ProjectSummary, agents: &dyn Fleet, now: jiff::Timestamp) -> String {
+    if project.runs.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("<ul class=\"runs\">\n");
+    for run in &project.runs {
+        let stand = live::stand(run, agents, now);
+        let machine = match &stand {
+            Stand::Away(why) => Some(why.clone()),
+            _ => run.runner.as_ref().map(|r| r.machine.clone()),
+        };
+        let meta: Vec<String> = machine.into_iter().chain(ticks(run)).collect();
+        let (class, word) = stand.pill();
+        out.push_str(&format!(
+            "<li class=\"row\"><span class=\"{class}\">{word}</span> <b>{}</b> \
+             <span class=\"meta\">{}</span></li>\n",
+            esc(run.milestone.as_deref().unwrap_or_default()),
+            esc(&meta.join(" · "))
+        ));
+    }
+    out.push_str("</ul>\n");
+    out
+}
+
+/// Where the roadmap stands: the open milestone's place, the last one once
+/// every milestone is ticked. Several open at once have no one place, so
+/// the landed ones are counted.
+pub fn place(project: &ProjectSummary) -> Option<String> {
+    let (done, total) = project.milestones;
+    match (total, project.runs.is_empty()) {
+        (0, _) => None,
+        (_, true) => Some(format!("milestone {} of {total}", (done + 1).min(total))),
+        (_, false) => Some(format!("{done} of {total} milestones landed")),
+    }
+}
+
 /// One project as a card: its name, its stage, whatever waits on the owner
 /// and an away runner as pills, the open milestone, then a bar filled by
-/// the plan's ticks, or the roadmap's when there is no plan.
+/// the plan's ticks, or the roadmap's when there is no plan. `runs` lists
+/// the milestones it runs when it runs several.
 fn project_card(
     project: &ProjectSummary,
     waiting: usize,
     away: Option<&str>,
+    runs: &str,
     now_ms: i64,
 ) -> String {
     let mut pills = format!(
@@ -428,15 +558,11 @@ fn project_card(
         pills.push_str(&format!("<span class=\"pill wait\">{}</span>", esc(away)));
     }
     let mut parts = Vec::new();
-    if let Some(milestone) = &project.milestone {
+    if let Some(milestone) = project.milestone.as_ref().filter(|_| runs.is_empty()) {
         parts.push(esc(milestone));
     }
     let (done, total) = project.milestones;
-    if total > 0 {
-        // The open milestone's place; the last one once every milestone is
-        // ticked.
-        parts.push(format!("milestone {} of {total}", (done + 1).min(total)));
-    }
+    parts.extend(place(project));
     let (ticked, tasks) = project.tasks;
     if tasks > 0 {
         parts.push(format!("tasks {ticked} of {tasks}"));
@@ -462,7 +588,7 @@ fn project_card(
         "<article class=\"card\">\n\
          <div class=\"row\"><h3><a href=\"{href}\">{name}</a></h3>{pills}\
          <span class=\"sp\"></span>{age}</div>\n\
-         {meta}{bar}</article>\n",
+         {meta}{bar}{runs}</article>\n",
         href = esc(&html::project_url(&project.name)),
         name = esc(&project.name),
     )
@@ -540,6 +666,15 @@ fn text(row: &Value, key: &str) -> Option<String> {
 
 fn count(row: &Value, key: &str) -> u64 {
     row[key].as_u64().unwrap_or(0)
+}
+
+/// The latest handoff of what `s` runs: a running milestone's own in a
+/// parallel project, else the project's.
+pub fn handoff_of(mem: &dyn Source, s: &ProjectSummary) -> Option<String> {
+    match &s.own_handoff {
+        Some(own) => Some(own.clone()),
+        None => handoff_body(mem, &s.name),
+    }
 }
 
 /// The text of `project`'s latest handoff, when mem gave it.

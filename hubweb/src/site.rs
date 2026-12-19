@@ -541,7 +541,8 @@ mod tests {
             fleet.pending("mini"),
             [Command::Start {
                 project: "walk".into(),
-                cloud: false
+                cloud: false,
+                milestone: None,
             }]
         );
         assert_eq!(fleet.pending("nuc"), [Command::Sync]);
@@ -757,6 +758,7 @@ mod tests {
         let start = Command::Start {
             project: "walk".into(),
             cloud: false,
+            milestone: None,
         };
         host.queue("mini", start.clone());
         assert_eq!(

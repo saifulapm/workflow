@@ -14,7 +14,7 @@ use crate::html::{esc, project_url};
 use crate::http::Response;
 use crate::live::{self, CloudState};
 use crate::mem::{Mem, Outcome, Written};
-use crate::page_home::summary_of;
+use crate::page_home::{handoff_of, summary_of};
 use crate::page_project;
 use crate::pages::{PageCtx, page_shell, write_through};
 
@@ -118,6 +118,16 @@ fn go(ctx: &PageCtx, project: &str, machine: &str) -> Response {
     let Some(mut summary) = summary else {
         return Response::not_found();
     };
+    if !summary.runs.is_empty() {
+        return conflict(
+            ctx,
+            &format!("{project} runs several milestones; start one of them on its machine."),
+        );
+    }
+    let milestone = summary
+        .running_here()
+        .next()
+        .and_then(|run| run.milestone.clone());
     // A landed, ended or local-only cloud run holds the project no more, as
     // on the page.
     if page_project::cloud_run(ctx, &summary).is_some_and(|run| {
@@ -137,12 +147,7 @@ fn go(ctx: &PageCtx, project: &str, machine: &str) -> Response {
     );
     // Only a paused project needs the handoff, to tell whether it parked.
     let parked = summary.paused.is_some()
-        && match &*mem.handoff(project) {
-            Outcome::Json(doc) => doc["body"]
-                .as_str()
-                .is_some_and(|body| body.trim_start().starts_with("parked")),
-            _ => false,
-        };
+        && handoff_of(mem, &summary).is_some_and(|body| body.trim_start().starts_with("parked"));
     let machines = live::start_machines(&summary, &run, parked, agents);
     if !machines.iter().any(|m| m == machine) {
         let why = match &run {
@@ -160,6 +165,7 @@ fn go(ctx: &PageCtx, project: &str, machine: &str) -> Response {
     let start = Command::Start {
         project: project.to_string(),
         cloud: false,
+        milestone,
     };
     if !agents.pending(machine).contains(&start) {
         ctx.site.host.queue(machine, start);

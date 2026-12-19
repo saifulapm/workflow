@@ -40,7 +40,8 @@ pub struct Runner {
     pub id: String,
     #[serde(default)]
     pub since: Option<String>,
-    /// The milestone a cloud run was started on; a device runner names none.
+    /// The milestone a cloud run, or any run of a parallel project, was
+    /// started on; another device runner names none.
     #[serde(default)]
     pub milestone: Option<String>,
     /// When a cloud run of this milestone first started, before any park
@@ -240,6 +241,54 @@ pub fn run(
     }
 }
 
+/// Where one of several running milestones stands, as its line says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stand {
+    Running,
+    /// Its machine is offline, or has a start waiting.
+    Away(String),
+    Parked,
+    Stalled,
+    /// A cloud run whose session is over.
+    Ended,
+    /// Nothing runs it, and nothing is wrong: its project is paused.
+    Idle,
+}
+
+impl Stand {
+    /// The class and the word of its pill.
+    pub fn pill(&self) -> (&'static str, &'static str) {
+        match self {
+            Stand::Running => ("pill", "running"),
+            Stand::Away(_) => ("pill wait", "away"),
+            Stand::Parked => ("pill wait", "parked"),
+            Stand::Stalled => ("pill bad", "stalled"),
+            Stand::Ended => ("pill mut", "ended"),
+            Stand::Idle => ("pill mut", "idle"),
+        }
+    }
+}
+
+/// Where the run of `s`, one running milestone of a parallel project, stands.
+pub fn stand(s: &ProjectSummary, agents: &dyn Fleet, now: jiff::Timestamp) -> Stand {
+    let handoff = s.own_handoff.clone().unwrap_or_default();
+    if let Some(cloud) = cloud_run(s, || Some(handoff.clone()), now).map(|r| heard(r, agents)) {
+        return match cloud.state {
+            CloudState::Live => Stand::Running,
+            CloudState::Parked | CloudState::LocalOnly => Stand::Parked,
+            CloudState::Landed | CloudState::Ended => Stand::Ended,
+        };
+    }
+    let run = run(s.runner.as_ref(), &s.name, s.milestone.as_deref(), agents);
+    match &run {
+        Run::Live(_) => Stand::Running,
+        Run::Away(machine) => Stand::Away(away(machine, &s.name, agents)),
+        _ if handoff.starts_with("parked") => Stand::Parked,
+        _ if stalled(s, &run, &handoff) => Stand::Stalled,
+        _ => Stand::Idle,
+    }
+}
+
 /// A name amx accepts, as `workflow go` makes it: lowercase letters, digits
 /// and `-`.
 fn amx_name(text: &str) -> String {
@@ -353,6 +402,8 @@ mod tests {
             runner: None,
             handoff_at: None,
             cloud_write_at: None,
+            own_handoff: None,
+            runs: Vec::new(),
         }
     }
 
