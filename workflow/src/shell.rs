@@ -325,6 +325,17 @@ pub fn argv(words: &[String]) -> &[String] {
     &words[at.min(words.len())..]
 }
 
+/// The command line `argv` hands to a shell: `bash -c '<line>'`, `sh -lc`.
+pub fn handed_line(argv: &[String]) -> Option<&str> {
+    if !matches!(program_name(argv.first()?), "bash" | "sh" | "zsh" | "dash") {
+        return None;
+    }
+    let at = argv
+        .iter()
+        .position(|w| w.starts_with('-') && !w.starts_with("--") && w.contains('c'))?;
+    argv.get(at + 1).map(String::as_str)
+}
+
 /// A program's name without its folder: `node_modules/.bin/vitest` is vitest.
 pub fn program_name(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)

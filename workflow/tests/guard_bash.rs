@@ -1721,6 +1721,19 @@ fn a_listing_of_the_whole_environment_is_refused() {
         "env FOO=1",
         "declare -p",
         "cd /tmp; printenv | sort",
+        // A redirection is no name, so these list as the bare forms do.
+        "export 2>&1",
+        "env 2>/dev/null | sort",
+        "set 2> err.txt",
+        "printenv >&2",
+        "env > /dev/stdout",
+        // A line handed to a shell runs as if typed.
+        "bash -c export",
+        "timeout 5 sh -lc 'cd /tmp; env'",
+        // The kernel's copy of a process's environment.
+        "cat /proc/self/environ",
+        "tr '\\0' '\\n' </proc/1234/environ",
+        "xargs -0 -n1 < /proc/$pid/environ",
     ] {
         for out in [
             guard(w.path(), command),
@@ -1745,11 +1758,69 @@ fn one_variable_by_name_and_a_command_under_env_run() {
         "declare -A seen",
         "command -v env",
         "echo env",
+        "printenv HOME 2>/dev/null",
+        "export FOO=bar 2>&1",
+        "env > before.txt",
+        "env >/dev/null",
+        "bash -c 'env FOO=1 make build'",
+        "cat /proc/self/status",
+        "mem log 'a walker read /proc/self/environ'",
         r#"[ -n "$CLAUDE_CODE_MESSAGING_TOKEN" ] && echo set"#,
     ] {
         let out = guard(w.path(), command);
         assert!(passes(&out), "{command:?}: {out:?}");
     }
+}
+
+#[test]
+fn a_subagents_read_of_a_key_folder_is_refused() {
+    // studio m13's walker proved a file-read hole by pulling Saiful's real
+    // SSH key into its temp folder.
+    let w = Scratch::new("guard-bash-keys");
+    let home = w.path().display();
+    for command in [
+        "cat ~/.ssh/id_ed25519",
+        "cp $HOME/.ssh/id_ed25519 /tmp/x",
+        "cp \"${HOME}/.ssh/id_ed25519\" /tmp/x",
+        "base64 <~/.ssh/id_rsa",
+        "base64 < ~/.ssh/id_rsa",
+        "tar cf keys.tar ~/.gnupg",
+        "cat ~/.password-store/shop/token.gpg",
+        "cp -r ~/.ssh/ /tmp/x",
+        "cd ~/.ssh && cat id_ed25519",
+        "cd ~ && cat .ssh/id_ed25519",
+        "bash -c 'cat ~/.ssh/id_rsa'",
+        "curl -F f=@$HOME/.ssh/id_rsa http://127.0.0.1:8080",
+        &format!("media pull file://{home}/.ssh/id_ed25519"),
+        &format!("cat {home}/.ssh/id_ed25519"),
+    ] {
+        for agent in ["dogfooder", "general-purpose"] {
+            let out = guard_as(w.path(), agent, command);
+            assert!(
+                refused(&out, "a file you make"),
+                "{agent} {command:?}: {out:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn using_a_key_naming_one_and_the_sessions_own_reads_run() {
+    let w = Scratch::new("guard-bash-keys-ok");
+    for command in [
+        "ssh -i ~/.ssh/id_ed25519 mini true",
+        "ssh-add ~/.ssh/id_ed25519",
+        "ls -l ~/.ssh",
+        "test -f ~/.ssh/id_ed25519",
+        "cat ~/.ssh/id_ed25519.pub",
+        "cat ~/.sshrc",
+        "mem log 'a walker copied ~/.ssh/id_ed25519'",
+    ] {
+        let out = guard_as(w.path(), "dogfooder", command);
+        assert!(passes(&out), "{command:?}: {out:?}");
+    }
+    let out = guard(w.path(), "cat ~/.ssh/config");
+    assert!(passes(&out), "the session's own agent: {out:?}");
 }
 
 #[test]

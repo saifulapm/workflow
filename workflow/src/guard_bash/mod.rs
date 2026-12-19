@@ -14,6 +14,7 @@ mod checks;
 mod cited;
 mod devserver;
 mod env;
+mod keys;
 mod lint_pipe;
 mod mem_text;
 mod pkill;
@@ -64,6 +65,7 @@ const RULES: &[fn(&Call) -> Option<&'static str>] = &[
     chain::refusal,
     pkill::refusal,
     env::refusal,
+    keys::refusal,
     lint_pipe::refusal,
     attach::refusal,
     playwright::refusal,
