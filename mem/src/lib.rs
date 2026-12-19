@@ -157,6 +157,9 @@ fn dispatch(cli: &cli::Cli) -> anyhow::Result<i32> {
                     milestone.as_deref(),
                     account.as_deref(),
                 ),
+                cli::ProjectSetCommand::Parallel { value } => {
+                    verbs::project_set(&app, "parallel", value)
+                }
                 cli::ProjectSetCommand::Share => verbs::project_share(&app),
                 cli::ProjectSetCommand::Cloud { .. } => Err(exit::usage(
                     "the Claude Project carries every cloud run: type \"Run the next milestone \
@@ -168,7 +171,9 @@ of <project>.\" in the project's Claude Project; `mem project unset cloud` clear
             cli::ProjectCommand::Delete { project, yes } => {
                 verbs::project_delete(&app, project, *yes)
             }
-            cli::ProjectCommand::Unset { key } => verbs::project_unset(&app, key.stored()),
+            cli::ProjectCommand::Unset { key, milestone } => {
+                verbs::project_unset(&app, key.stored(), milestone.as_deref())
+            }
             cli::ProjectCommand::Worktree { path, clear } => {
                 verbs::project_worktree(&app, path.as_deref(), *clear)
             }

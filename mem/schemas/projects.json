@@ -35,6 +35,8 @@
           "stage",
           "stage_by",
           "runner",
+          "parallel",
+          "runners",
           "milestone",
           "milestones_done",
           "milestones_total",
@@ -215,6 +217,38 @@
                   "main",
                   null
                 ]
+              }
+            }
+          },
+          "parallel": {
+            "description": "Whether the project runs several milestones at once, set with `mem project set parallel on`.",
+            "type": "boolean"
+          },
+          "runners": {
+            "description": "A parallel project's orchestrators, one for each running milestone, sorted by milestone; empty when none runs, and for a project that is not parallel.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "machine",
+                "id",
+                "since",
+                "milestone"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "machine": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "since": {
+                  "type": "string"
+                },
+                "milestone": {
+                  "type": "string"
+                }
               }
             }
           },

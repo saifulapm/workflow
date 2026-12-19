@@ -50,6 +50,11 @@ pub fn context(
         })
         .flatten();
     let mut sources = Sources::gather(&index, &app.store, identity.id(), staleness)?;
+    if let Some(id) = identity.id()
+        && crate::project::is_parallel(&app.store, id)
+    {
+        sources.in_parallel(&index, &app.store, id, app.milestone(id))?;
+    }
 
     if brief {
         let text = crate::digest::brief(&sources, jiff::Timestamp::now());
@@ -433,6 +438,11 @@ fn project_summary(
         ),
         ("stage_by", json!(declared("stage_by"))),
         ("runner", runner_json(&app.store, id)),
+        (
+            "parallel",
+            json!(crate::project::is_parallel(&app.store, id)),
+        ),
+        ("runners", runners_json(&app.store, id)),
         (
             "milestone",
             json!(roadmap.iter().find(|(_, done)| !done).map(|(slug, _)| slug)),
@@ -988,6 +998,9 @@ pub fn project_pause(app: &App, who: &str) -> Result<i32> {
 /// session that sets its own milestone again, a parked thread woken, keeps
 /// it. `runner_earlier` lists the cloud sessions that ran that milestone
 /// before the one recorded, so a woken thread can tell its run was taken.
+///
+/// A parallel project records the runner of the milestone named and touches
+/// no other's.
 pub fn project_runner(
     app: &App,
     machine: &str,
@@ -1007,6 +1020,38 @@ pub fn project_runner(
     };
     let now = jiff::Timestamp::now().round(jiff::Unit::Second)?;
     let milestone = milestone.map(str::trim).filter(|m| !m.is_empty());
+    if crate::project::is_parallel(&app.store, project) {
+        let Some(milestone) = milestone else {
+            return Err(exit::usage(
+                "this project is parallel, so a runner is one milestone's: add --milestone <slug>",
+            ));
+        };
+        check_slug(milestone, "milestone")?;
+        let runner = crate::project::Runner {
+            machine: machine.to_string(),
+            id: id.to_string(),
+            since: now.to_string(),
+            account: account.map(str::to_string),
+        };
+        let path = crate::project::write_runner(&app.store, project, milestone, &runner)?;
+        crate::sync::trigger(&app.dirs.qshell_status_json());
+        let name = identity.name().unwrap_or(project);
+        if app.json {
+            println!(
+                "{}",
+                serde_json::to_string(&json!({
+                    "id": project,
+                    "name": name,
+                    "runner": format!("{machine} {id}"),
+                    "milestone": milestone,
+                    "path": path.to_string_lossy(),
+                }))?
+            );
+        } else if !app.quiet {
+            println!("runner of {milestone} for {name}: {machine} {id}");
+        }
+        return Ok(exit::OK);
+    }
     let declared = |key| crate::project::declared(&app.store, project, key);
     // The cloud session recorded now, when it ran this same milestone.
     let before = declared("runner")
@@ -1090,10 +1135,26 @@ fn runner_json(store: &crate::store::Store, id: &str) -> serde_json::Value {
     }
 }
 
+/// The milestones' runners as `projects --json` lists them.
+fn runners_json(store: &crate::store::Store, id: &str) -> serde_json::Value {
+    crate::project::runners(store, id)
+        .iter()
+        .map(|(milestone, runner)| {
+            json!({
+                "machine": runner.machine,
+                "id": runner.id,
+                "since": runner.since,
+                "milestone": milestone,
+            })
+        })
+        .collect()
+}
+
 /// `mem project unset <key>` -- the way back to absent. `set` refuses an
 /// empty value, so without this the only way to take a key off a project
-/// was to edit project.toml by hand.
-pub fn project_unset(app: &App, key: &str) -> Result<i32> {
+/// was to edit project.toml by hand. A parallel project's `runner` is every
+/// milestone's, or with `milestone` that one's alone.
+pub fn project_unset(app: &App, key: &str, milestone: Option<&str>) -> Result<i32> {
     if matches!(key, "device" | "cloud_secrets" | "stage") {
         on_a_device(app, &key.replace('_', "-"))?;
     }
@@ -1101,8 +1162,31 @@ pub fn project_unset(app: &App, key: &str) -> Result<i32> {
     let Some(id) = identity.id() else {
         return Err(exit::usage(unregistered_project_note(app, &identity)));
     };
-    let (path, had) = crate::project::unset_key(&app.store, id, key)?;
-    if key == "runner" {
+    let parallel_runner = key == "runner" && crate::project::is_parallel(&app.store, id);
+    let (path, had) = if let Some(milestone) = milestone {
+        if !parallel_runner {
+            return Err(exit::usage(
+                "--milestone goes with `unset runner` in a parallel project",
+            ));
+        }
+        check_slug(milestone, "milestone")?;
+        let path = app.store.run_runner(id, milestone);
+        let had = path.exists();
+        crate::atomic::remove_file(&path)?;
+        (path, had)
+    } else {
+        let (path, mut had) = crate::project::unset_key(&app.store, id, key)?;
+        if parallel_runner {
+            for file in crate::store::read_dir_sorted(&app.store.runs_dir(id)) {
+                if file.extension().is_some_and(|e| e == "toml") {
+                    crate::atomic::remove_file(&file)?;
+                    had = true;
+                }
+            }
+        }
+        (path, had)
+    };
+    if key == "runner" && milestone.is_none() {
         crate::project::unset_key(&app.store, id, "runner_since")?;
         crate::project::unset_key(&app.store, id, "runner_first")?;
         crate::project::unset_key(&app.store, id, "runner_earlier")?;
@@ -1370,7 +1454,8 @@ pub fn log(
     Ok(exit::OK)
 }
 
-/// `mem handoff` — latest wins per project, and setting one asks for a sync.
+/// `mem handoff` — latest wins per project, or per milestone in a session of
+/// one, and setting one asks for a sync.
 pub fn handoff(app: &App, set: Option<&str>, stdin: bool, title: Option<&str>) -> Result<i32> {
     let text = match (set, stdin) {
         (Some(t), _) => Some(t.to_string()),
@@ -1380,13 +1465,14 @@ pub fn handoff(app: &App, set: Option<&str>, stdin: bool, title: Option<&str>) -
     let Some(text) = text else {
         let identity = app.identity(Mode::Read)?;
         let index = app.read_index()?;
-        let Some(row) = index
-            .recent("handoff", identity.id(), 1)?
-            .into_iter()
-            .next()
-        else {
+        let milestone = identity.id().and_then(|id| app.milestone(id));
+        let row = match (identity.id(), &milestone) {
+            (Some(id), Some(milestone)) => index.milestone_handoff(id, milestone)?,
+            (id, _) => index.recent("handoff", id, 1)?.into_iter().next(),
+        };
+        let Some(row) = row else {
             if !app.quiet {
-                eprintln!("mem: no handoff recorded for this project");
+                eprintln!("mem: no handoff recorded for {}", whose(&milestone));
             }
             return Ok(exit::NOT_FOUND);
         };
@@ -1400,7 +1486,7 @@ pub fn handoff(app: &App, set: Option<&str>, stdin: bool, title: Option<&str>) -
         return Ok(exit::OK);
     };
 
-    let written = crate::write::save(
+    let (identity, mut meta) = crate::write::new_meta(
         app,
         crate::item::Kind::Handoff,
         &text,
@@ -1409,8 +1495,18 @@ pub fn handoff(app: &App, set: Option<&str>, stdin: bool, title: Option<&str>) -
         &[],
         None,
     )?;
+    meta.milestone = identity.id().and_then(|id| app.milestone(id));
+    let written = crate::write::write_item(app, &identity, meta, text)?;
     crate::sync::trigger(&app.dirs.qshell_status_json());
     report_written(app, &written, crate::item::Kind::Handoff)
+}
+
+/// Whose record a message says is missing.
+fn whose(milestone: &Option<String>) -> String {
+    match milestone {
+        Some(milestone) => format!("the milestone {milestone}"),
+        None => "this project".to_string(),
+    }
 }
 
 /// The plan singletons: the current plan, and the roadmap of milestones
@@ -1423,20 +1519,34 @@ struct Singleton {
     /// What one line of it ticks: "task" for the plan, "milestone" for the
     /// roadmap.
     item: &'static str,
-    /// What the file is called, for the messages that name it.
-    file: &'static str,
     /// The project.toml key its status lives under, for the roadmap. The text
     /// is parsed by more readers than mem, so the status stays out of it.
     status_key: Option<&'static str>,
     path: fn(&crate::store::Store, &str) -> std::path::PathBuf,
+    /// Where one milestone's own copy is, for the plan: milestones run at
+    /// once each tick a checklist of their own, and share the roadmap.
+    milestone_path: Option<fn(&crate::store::Store, &str, &str) -> std::path::PathBuf>,
+}
+
+impl Singleton {
+    /// The file this call acts on, and the milestone it belongs to when it
+    /// is one milestone's own.
+    fn file(&self, app: &App, id: &str) -> (std::path::PathBuf, Option<String>) {
+        if let Some(path) = self.milestone_path
+            && let Some(milestone) = app.milestone(id)
+        {
+            return (path(&app.store, id, &milestone), Some(milestone));
+        }
+        ((self.path)(&app.store, id), None)
+    }
 }
 
 const PLAN: Singleton = Singleton {
     noun: "plan",
     item: "task",
-    file: "plan.md",
     status_key: None,
     path: |store, id| store.plan_path(id),
+    milestone_path: Some(|store, id, slug| store.run_plan(id, slug)),
 };
 
 /// Where the roadmap's status lives in project.toml.
@@ -1445,9 +1555,9 @@ const ROADMAP_STATUS: &str = "roadmap_status";
 const ROADMAP: Singleton = Singleton {
     noun: "roadmap",
     item: "milestone",
-    file: "roadmap.md",
     status_key: Some(ROADMAP_STATUS),
     path: |store, id| store.roadmap_path(id),
+    milestone_path: None,
 };
 
 /// What `mem plan` was asked for. The verb reaches from the current plan to
@@ -1587,10 +1697,10 @@ fn singleton(
     clear: bool,
 ) -> Result<i32> {
     if !clear && set_file.is_none() && !stdin {
-        return print_singleton(app, which.noun, which.path, which.status_key);
+        return print_singleton(app, which);
     }
     let id = writable_project(app, which.noun)?;
-    let path = (which.path)(&app.store, &id);
+    let (path, _) = which.file(app, &id);
     if clear {
         return clear_file(&path, which.noun);
     }
@@ -1628,7 +1738,7 @@ fn singleton(
             which.noun
         );
     }
-    land(&path, &text, seen, which.file)
+    land(&path, &text, seen)
 }
 
 /// Whether a line is a checklist task: `- [ ] t<n>` or `* [x] t<n>`, the id
@@ -1696,7 +1806,7 @@ fn stored_plan(
             crate::search::truncate_bytes(line.trim(), 60)
         )));
     }
-    land(&path, &text, seen, &format!("{slug}.md"))
+    land(&path, &text, seen)
 }
 
 /// The slug of a `# <noun>: <slug>` header line, read as the plan parser
@@ -1733,18 +1843,16 @@ fn set_text(set_file: Option<&std::path::Path>) -> Result<String> {
     }
 }
 
-/// The CAS write every plan file lands through, named so the conflict says
-/// which file changed under the caller.
-fn land(
-    path: &std::path::Path,
-    text: &str,
-    seen: Option<std::time::SystemTime>,
-    file: &str,
-) -> Result<i32> {
+/// The CAS write every plan file lands through. A conflict says which file
+/// changed under the caller.
+fn land(path: &std::path::Path, text: &str, seen: Option<std::time::SystemTime>) -> Result<i32> {
     match crate::write::write_singleton_since(path, text, seen)? {
         crate::write::SingletonWrite::Conflict => Err(exit::coded(
             exit::CAS_CONFLICT,
-            format!("{file} changed since it was read — re-read it and try again"),
+            format!(
+                "{} changed since it was read — re-read it and try again",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            ),
         )),
         _ => Ok(exit::OK),
     }
@@ -1762,7 +1870,7 @@ fn tick_singleton(app: &App, which: Singleton, task: &str) -> Result<i32> {
             which.noun
         )));
     };
-    let path = (which.path)(&app.store, id);
+    let (path, _) = which.file(app, id);
     let outcome = crate::write::tick_task(&path, task, which.item)?;
     let flipped = outcome == crate::write::Ticked::Flipped;
     // The roadmap is done, so no orchestrator runs this project any more. A
@@ -2227,12 +2335,7 @@ fn wiki_write(
 
 /// plan.md and roadmap.md are printed byte for byte: the hub and the skills
 /// parse them, so this is a contract, not a display.
-fn print_singleton(
-    app: &App,
-    noun: &str,
-    which: fn(&crate::store::Store, &str) -> std::path::PathBuf,
-    status_key: Option<&str>,
-) -> Result<i32> {
+fn print_singleton(app: &App, which: Singleton) -> Result<i32> {
     let identity = app.identity(Mode::Read)?;
     let Some(id) = identity.id() else {
         if !app.quiet {
@@ -2240,7 +2343,7 @@ fn print_singleton(
         }
         return Ok(exit::NOT_FOUND);
     };
-    let path = which(&app.store, id);
+    let (path, milestone) = which.file(app, id);
     match std::fs::read(&path) {
         Ok(bytes) => {
             if app.json {
@@ -2248,8 +2351,9 @@ fn print_singleton(
                     "text": String::from_utf8_lossy(&bytes),
                     "path": path.to_string_lossy(),
                 });
-                if let Some(status) =
-                    status_key.and_then(|key| crate::project::declared(&app.store, id, key))
+                if let Some(status) = which
+                    .status_key
+                    .and_then(|key| crate::project::declared(&app.store, id, key))
                 {
                     out["status"] = json!(status);
                 }
@@ -2261,7 +2365,12 @@ fn print_singleton(
         }
         Err(_) => {
             if !app.quiet && !app.json {
-                eprintln!("mem: no {noun} recorded for this project{}", remedy(noun));
+                let noun = which.noun;
+                eprintln!(
+                    "mem: no {noun} recorded for {}{}",
+                    whose(&milestone),
+                    remedy(noun)
+                );
             }
             Ok(exit::NOT_FOUND)
         }

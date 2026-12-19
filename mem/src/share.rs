@@ -1018,8 +1018,8 @@ fn status_only(here: &str, body: &str) -> bool {
 }
 
 /// Whether `rel` is where mem keeps a record of a project: its project.toml,
-/// roadmap or plan, an item, a wiki page or a milestone plan. Bytes travel
-/// on their own, never in an outbox file.
+/// roadmap or plan, an item, a wiki page, a milestone plan, or a milestone's
+/// checklist or runner. Bytes travel on their own, never in an outbox file.
 fn is_record(rel: &str) -> bool {
     let parts: Vec<&str> = rel.split('/').collect();
     let named = |name: &str| {
@@ -1035,6 +1035,7 @@ fn is_record(rel: &str) -> bool {
                     .all(|c| c.is_ascii_digit() || c.is_ascii_uppercase())
         }),
         ["projects", _, "wiki" | "plans", name] => named(name),
+        ["projects", _, "runs", name] => crate::store::is_run_file(name),
         _ => false,
     }
 }

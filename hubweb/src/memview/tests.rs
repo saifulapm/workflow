@@ -381,6 +381,47 @@ runner = \"mini alpha-{milestone}\"\nrunner_milestone = \"{milestone}\"\n"
     assert_eq!(listed(&store)["milestone"], "checks-next");
 }
 
+/// As mem lists them: a parallel project's runners, by milestone, each from a
+/// file of its own; a project that is not parallel lists none.
+#[test]
+fn the_projects_listing_names_each_milestones_runner() {
+    let mut store = Store::default();
+    store.project(ALPHA, "alpha");
+    let runner = |machine: &str, id: &str| {
+        format!("machine = \"{machine}\"\nid = \"{id}\"\nsince = \"2026-10-02T10:00:00Z\"\n")
+    };
+    for (name, body) in [
+        ("m1-auth.toml", runner("nuc", "alpha-m1-auth")),
+        ("m1.toml", runner("mini", "alpha-m1")),
+        ("m1.md", "# plan: m1\n\n- [ ] t1 Sign in\n".to_string()),
+        ("m2.toml", "machine = \"mini\"\n".to_string()),
+        ("M3.toml", runner("mini", "alpha-m3")),
+    ] {
+        store
+            .0
+            .insert(format!("projects/{ALPHA}/runs/{name}"), body);
+    }
+    let listed =
+        |store: &Store| json(read(store, &["projects", "--json"], now()))["projects"][0].clone();
+    let p = listed(&store);
+    assert_eq!(p["parallel"], false, "{p}");
+    assert_eq!(p["runners"], json!([]), "{p}");
+
+    let record = format!("projects/{ALPHA}/project.toml");
+    let on = store.0[&record].clone() + "parallel = \"on\"\n";
+    store.0.insert(record, on);
+    let p = listed(&store);
+    assert_eq!(p["parallel"], true, "{p}");
+    let since = "2026-10-02T10:00:00Z";
+    assert_eq!(
+        p["runners"],
+        json!([
+            {"machine": "mini", "id": "alpha-m1", "since": since, "milestone": "m1"},
+            {"machine": "nuc", "id": "alpha-m1-auth", "since": since, "milestone": "m1-auth"},
+        ])
+    );
+}
+
 /// As mem lists it: when a cloud machine last made an item in the project,
 /// by its `created`, which a device's later write leaves as it was.
 #[test]

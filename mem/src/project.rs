@@ -110,6 +110,21 @@ impl Registry {
             .max_by_key(|p| p.name.len())
     }
 
+    /// The milestone a run's `cloud/<project>-<milestone>` branch names, when
+    /// the branch is project `id`'s: `cloud/shop-eu-m1` is milestone `m1` of
+    /// `shop-eu`, not `eu-m1` of the `shop` in the same repository.
+    pub fn cloud_milestone(&self, id: &str, branch: &str) -> Option<String> {
+        let project = self.by_id(id)?;
+        let slug = branch.strip_prefix(&format!("cloud/{}-", project.name))?;
+        let owner = project
+            .remote
+            .as_deref()
+            .and_then(|remote| self.by_cloud_branch(remote, branch));
+        (owner.is_none_or(|p| p.name.len() <= project.name.len())
+            && crate::store::is_valid_slug(slug))
+        .then(|| slug.to_string())
+    }
+
     /// The one parent-less project with `remote`'s owner/repo. A cloud VM's
     /// origin is a proxy URL, so the exact match in `by_remote` misses it.
     pub fn by_owner_repo(&self, remote: &str) -> Option<&Project> {
@@ -676,6 +691,50 @@ pub fn unset_key(store: &Store, project_id: &str, key: &str) -> Result<(PathBuf,
         write_atomic(&path, out.as_bytes())?;
     }
     Ok((path, had))
+}
+
+/// Whether the project runs several milestones at once, each with a
+/// checklist, a handoff and a runner of its own.
+pub fn is_parallel(store: &Store, project_id: &str) -> bool {
+    declared(store, project_id, "parallel").as_deref() == Some("on")
+}
+
+/// One milestone's runner in a parallel project, a file of its own: two
+/// machines starting two milestones in the same second would lose one of the
+/// writes in project.toml, which is rewritten whole.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Runner {
+    pub machine: String,
+    pub id: String,
+    pub since: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+}
+
+pub fn write_runner(store: &Store, id: &str, slug: &str, runner: &Runner) -> Result<PathBuf> {
+    let path = store.run_runner(id, slug);
+    let text = toml::to_string(runner).context("serializing the runner")?;
+    write_atomic(&path, text.as_bytes())?;
+    Ok(path)
+}
+
+/// Every milestone's runner, by milestone; none in a project that is not
+/// parallel.
+pub fn runners(store: &Store, project_id: &str) -> Vec<(String, Runner)> {
+    if !is_parallel(store, project_id) {
+        return Vec::new();
+    }
+    let mut out: Vec<(String, Runner)> = read_dir_sorted(&store.runs_dir(project_id))
+        .iter()
+        .filter_map(|path| {
+            let slug = path.file_name()?.to_str()?.strip_suffix(".toml")?;
+            let runner = toml::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+            crate::store::is_valid_slug(slug).then(|| (slug.to_string(), runner))
+        })
+        .collect();
+    // By slug, not by file name: `m1-auth.toml` sorts before `m1.toml`.
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
 }
 
 /// A choice this project declared with `mem project set <key>`, or a key an

@@ -467,7 +467,13 @@ pub enum ProjectCommand {
     /// Forget something `set` recorded, so the project is back on the
     /// default. `set` refuses an empty value, so this is the way back to
     /// absent.
-    Unset { key: ProjectKey },
+    Unset {
+        key: ProjectKey,
+        /// With `runner`, in a parallel project: this milestone's runner
+        /// alone. Without it, every milestone's.
+        #[arg(long)]
+        milestone: Option<String>,
+    },
 }
 
 /// The keys `set` records and `unset` clears. `remote` is not one: it is the
@@ -485,6 +491,7 @@ pub enum ProjectKey {
     Device,
     CloudSecrets,
     Stage,
+    Parallel,
 }
 
 impl ProjectKey {
@@ -501,6 +508,7 @@ impl ProjectKey {
             ProjectKey::Device => "device",
             ProjectKey::CloudSecrets => "cloud_secrets",
             ProjectKey::Stage => "stage",
+            ProjectKey::Parallel => "parallel",
         }
     }
 }
@@ -532,6 +540,8 @@ pub enum ProjectSetCommand {
     Runner {
         machine: String,
         id: String,
+        /// The milestone it runs. A parallel project needs it: each
+        /// milestone there has a runner of its own.
         #[arg(long)]
         milestone: Option<String>,
         #[arg(long, value_parser = ["work", "main"])]
@@ -556,6 +566,13 @@ pub enum ProjectSetCommand {
     /// a passing walk with no question, or live, the default, where it asks.
     /// mem also records which machine wrote it, as `stage_by`.
     Stage { stage: String },
+    /// Let this project run several milestones at once: each then has its own
+    /// checklist, handoff and runner, and a session names its milestone in
+    /// `MEM_MILESTONE` or by its `cloud/<project>-<milestone>` branch.
+    Parallel {
+        #[arg(value_parser = ["on"])]
+        value: String,
+    },
 }
 
 /// Who a question is for. An orchestrator's question never reaches the hub;

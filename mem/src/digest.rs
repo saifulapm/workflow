@@ -25,7 +25,8 @@ pub const BRIEF: usize = 480;
 /// What the small digest is shaped to stay under on a populated project.
 pub const SMALL_TARGET: usize = 2_000;
 /// What it cannot exceed: every line is cut at SMALL_LINE and the line count is
-/// fixed by the shape, so the bound holds without a truncation pass.
+/// fixed by the shape, so the bound holds without a truncation pass. A parallel
+/// project adds one line for each running milestone.
 pub const SMALL_CEILING: usize = 3_000;
 /// The longest line the small digest prints.
 pub const SMALL_LINE: usize = 120;
@@ -84,6 +85,10 @@ pub struct Sources {
     /// The workflow project's count of lessons not yet enforced, set beside
     /// `stale_findings` and left `None` by `gather`.
     pub unenforced_checks: Option<String>,
+    /// The milestone the session runs, and a line for each milestone running,
+    /// both set by `in_parallel`.
+    pub milestone: Option<String>,
+    pub running: Vec<String>,
 }
 
 impl Sources {
@@ -128,7 +133,38 @@ impl Sources {
             logs: recent_non_run_logs(index, project_id, 5)?,
             stale_findings: None,
             unenforced_checks: None,
+            milestone: None,
+            running: Vec::new(),
         })
+    }
+
+    /// What a parallel project's digest has besides: every running milestone,
+    /// and in a session of `milestone` its own checklist and handoff, even
+    /// when it has none, since the project's are another session's.
+    pub fn in_parallel(
+        &mut self,
+        index: &Index,
+        store: &Store,
+        id: &str,
+        milestone: Option<String>,
+    ) -> Result<()> {
+        for (slug, runner) in crate::project::runners(store, id) {
+            let mut line = format!("running {slug} on {}", runner.machine);
+            if let Some(row) = index.milestone_handoff(id, &slug)?
+                && let Ok(item) = crate::store::read_item(&row.path)
+                && let Some(first) = item.body_str().lines().find(|l| !l.trim().is_empty())
+            {
+                line.push_str(": ");
+                line.push_str(first.trim());
+            }
+            self.running.push(truncate_bytes(&line, SMALL_LINE));
+        }
+        if let Some(slug) = &milestone {
+            self.plan = std::fs::read_to_string(store.run_plan(id, slug)).ok();
+            self.handoff = index.milestone_handoff(id, slug)?;
+        }
+        self.milestone = milestone;
+        Ok(())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -141,6 +177,7 @@ impl Sources {
             && self.rulings.is_empty()
             && self.facts.is_empty()
             && self.logs.is_empty()
+            && self.running.is_empty()
     }
 }
 
@@ -276,6 +313,7 @@ pub fn build(sources: &Sources, store: &Store, budget: usize) -> Digest {
             mandatory.push(format!("plan: {line}"));
         }
     }
+    mandatory.extend(sources.running.iter().cloned());
     for q in &sources.questions {
         // An orchestrator's question says whose it is.
         let who = match &q.audience {
@@ -446,6 +484,7 @@ pub fn build_small(sources: &Sources, _store: &Store) -> Digest {
         lines.push(format!("project: {name}"));
     }
     lines.extend(position(sources));
+    lines.extend(sources.running.iter().cloned());
     // An orchestrator's question is not the reader's; a person's, Saiful's
     // included, is waiting on the person reading this.
     let for_you: Vec<&Row> = sources
@@ -498,8 +537,9 @@ pub fn build_small(sources: &Sources, _store: &Store) -> Digest {
     }
 }
 
-/// Where the project stands: the first open milestone of the roadmap and its
-/// place in it, else the plan by name, with the plan's tasks merged so far.
+/// Where the project stands: the session's own milestone, else the first open
+/// one of the roadmap, and its place in it, else the plan by name, with the
+/// plan's tasks merged so far.
 fn position(sources: &Sources) -> Option<String> {
     let tasks = sources
         .plan
@@ -512,12 +552,18 @@ fn position(sources: &Sources) -> Option<String> {
         .unwrap_or_default();
     if let Some(roadmap) = &sources.roadmap {
         let milestones = top_level_boxes(roadmap);
-        if let Some(n) = milestones.iter().position(|(done, _)| !done) {
-            let name = milestones[n]
-                .1
-                .split_whitespace()
+        let slug = |text: &str| {
+            text.split_whitespace()
                 .next()
-                .unwrap_or_default();
+                .unwrap_or_default()
+                .to_string()
+        };
+        let at = match &sources.milestone {
+            Some(own) => milestones.iter().position(|(_, text)| slug(text) == *own),
+            None => milestones.iter().position(|(done, _)| !done),
+        };
+        if let Some(n) = at {
+            let name = slug(milestones[n].1);
             return Some(format!(
                 "roadmap: {name} ({} of {}){tasks}",
                 n + 1,

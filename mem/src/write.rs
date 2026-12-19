@@ -280,10 +280,10 @@ pub enum Ticked {
 
 /// Ticks one line, a task in `plan.md` or a milestone in `roadmap.md`, found
 /// by an exact id. `noun` names what was not found ("task", "milestone") in
-/// the "no `<noun>` '`<id>`' in the `<document>`" error; the document word is
-/// the file's own name. The read-modify-write is internal, so the CAS is
-/// retried rather than surfaced: exit 5 is not a thing a caller can act on
-/// here.
+/// the "no `<noun>` '`<id>`' in the `<document>`" error; the document is the
+/// one that holds such lines, since a milestone's checklist is filed under
+/// its slug. The read-modify-write is internal, so the CAS is retried rather
+/// than surfaced: exit 5 is not a thing a caller can act on here.
 pub fn tick_task(path: &Path, id: &str, noun: &str) -> Result<Ticked> {
     mark_task(path, id, noun, true)
 }
@@ -291,7 +291,10 @@ pub fn tick_task(path: &Path, id: &str, noun: &str) -> Result<Ticked> {
 /// [`tick_task`], or with `check` false its undoing: one line's box opened
 /// again, for the standing milestone that runs more than once.
 pub fn mark_task(path: &Path, id: &str, noun: &str, check: bool) -> Result<Ticked> {
-    let document = path.file_stem().and_then(|s| s.to_str()).unwrap_or("plan");
+    let document = match noun {
+        "milestone" => "roadmap",
+        _ => "plan",
+    };
     for _ in 0..3 {
         let seen = read_mtime(path);
         let text = std::fs::read_to_string(path)

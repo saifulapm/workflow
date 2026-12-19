@@ -33,7 +33,9 @@ use crate::store::{Store, is_valid_slug, page_title, read_dir_sorted};
 /// the part of a page that matched instead of all of it.
 /// 6 added `idx_items_answers`: listing every project's open questions was a
 /// full scan per question, 12 s at 72,670 items, over the hub's 10 s limit.
-const SCHEMA_VERSION: &str = "6";
+/// 7 added an item's milestone, so a milestone's own handoff is one query
+/// however many another milestone wrote since.
+const SCHEMA_VERSION: &str = "7";
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS items(
@@ -44,7 +46,7 @@ CREATE TABLE IF NOT EXISTS items(
       path TEXT, size INT, mtime INT, ctime INT,
       supersedes TEXT, answers TEXT,
       active INT, superseded_by TEXT,
-      archived INT, audience TEXT, task TEXT);
+      archived INT, audience TEXT, task TEXT, milestone TEXT);
 CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(
       title, body, tags,
       content='', contentless_delete=1,
@@ -356,6 +358,19 @@ impl Index {
     /// Rows of one kind, newest first.
     pub fn recent(&self, kind: &str, project_id: Option<&str>, limit: usize) -> Result<Vec<Row>> {
         self.recent_filtered(Some(kind), None, project_id, limit)
+    }
+
+    /// The newest handoff a session of `milestone` wrote.
+    pub fn milestone_handoff(&self, project_id: &str, milestone: &str) -> Result<Option<Row>> {
+        let sql = format!(
+            "SELECT {ROW_COLUMNS} FROM items WHERE items.active = 1 AND items.kind = 'handoff' \
+             AND items.project_id = ?1 AND items.milestone = ?2 \
+             ORDER BY items.modified_epoch DESC, items.id DESC LIMIT 1"
+        );
+        Ok(self
+            .conn
+            .query_row(&sql, params![project_id, milestone], Row::from_sql)
+            .optional()?)
     }
 
     /// Rows newest first, narrowed by kind, by type, by both or by neither.
@@ -790,9 +805,9 @@ fn insert_row(
         "INSERT INTO items(id, short_id, project_id, project, kind, type, title, tags, machine,
                            created_epoch, modified_epoch, path, size, mtime, ctime,
                            supersedes, answers, active, superseded_by, archived,
-                           audience, task)
+                           audience, task, milestone)
          VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,1,NULL,?18,
-                ?19,?20)",
+                ?19,?20,?21)",
         params![
             item.meta.id,
             short_id(&item.meta.id),
@@ -814,6 +829,7 @@ fn insert_row(
             i64::from(item.meta.is_archived()),
             item.meta.audience,
             item.meta.task,
+            item.meta.milestone,
         ],
     )?;
     let rowid = tx.last_insert_rowid();

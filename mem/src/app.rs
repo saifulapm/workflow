@@ -159,6 +159,24 @@ impl App {
         Some(here)
     }
 
+    /// The milestone this call is for: `MEM_MILESTONE`, else the one the
+    /// checkout's `cloud/<project>-<milestone>` branch names. Only a parallel
+    /// project keeps records for each milestone, so neither is read in any
+    /// other.
+    pub fn milestone(&self, project_id: &str) -> Option<String> {
+        if !crate::project::is_parallel(&self.store, project_id) {
+            return None;
+        }
+        std::env::var("MEM_MILESTONE")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| crate::store::is_valid_slug(v))
+            .or_else(|| {
+                let branch = crate::git::branch(&self.cwd)?;
+                Registry::load(&self.store).cloud_milestone(project_id, &branch)
+            })
+    }
+
     /// An index brought up to date with the store. A reindex that cannot take
     /// the lock leaves the existing index in place and serves it stale.
     pub fn read_index(&self) -> Result<Index> {

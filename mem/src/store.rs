@@ -79,6 +79,22 @@ impl Store {
             .collect()
     }
 
+    /// Where a parallel project keeps each milestone's checklist and runner.
+    pub fn runs_dir(&self, project_id: &str) -> PathBuf {
+        self.project_dir(project_id).join("runs")
+    }
+
+    /// One milestone's checklist. Every caller checks the slug first, as for
+    /// `plan_slot`.
+    pub fn run_plan(&self, project_id: &str, slug: &str) -> PathBuf {
+        self.runs_dir(project_id).join(format!("{slug}.md"))
+    }
+
+    /// One milestone's runner. Every caller checks the slug first.
+    pub fn run_runner(&self, project_id: &str, slug: &str) -> PathBuf {
+        self.runs_dir(project_id).join(format!("{slug}.toml"))
+    }
+
     pub fn wiki_dir(&self, project_id: &str) -> PathBuf {
         self.project_dir(project_id).join("wiki")
     }
@@ -140,6 +156,15 @@ impl Store {
                     if entry.is_file() && read_page(&entry).is_none() {
                         out.push(entry);
                     }
+                }
+            }
+            for entry in read_dir_sorted(&project.join("runs")) {
+                let known = entry
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(is_run_file);
+                if entry.is_file() && !known {
+                    out.push(entry);
                 }
             }
             for dir in [project.join("evidence"), project.join("raw")] {
@@ -221,6 +246,13 @@ pub fn is_valid_slug(slug: &str) -> bool {
     slug.len() <= SLUG_MAX
         && (first.is_ascii_lowercase() || first.is_ascii_digit())
         && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// Whether `name` is a milestone's checklist or runner in a `runs` directory.
+pub fn is_run_file(name: &str) -> bool {
+    name.strip_suffix(".md")
+        .or_else(|| name.strip_suffix(".toml"))
+        .is_some_and(is_valid_slug)
 }
 
 /// A wiki page as the read verbs report it. The text is not carried: a listing

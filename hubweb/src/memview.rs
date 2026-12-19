@@ -580,6 +580,11 @@ impl<F: Files> View<'_, F> {
             }),
             None => Value::Null,
         };
+        let parallel = p.declared("parallel").as_deref() == Some("on");
+        let runners = match parallel {
+            true => self.runners(p),
+            false => Vec::new(),
+        };
         vec![
             ("items", json!(count)),
             ("roadmap_status", json!(p.declared("roadmap_status"))),
@@ -595,6 +600,8 @@ impl<F: Files> View<'_, F> {
             ),
             ("stage_by", json!(p.declared("stage_by"))),
             ("runner", runner),
+            ("parallel", json!(parallel)),
+            ("runners", json!(runners)),
             (
                 "milestone",
                 json!(roadmap.iter().find(|(_, done)| !done).map(|(slug, _)| slug)),
@@ -623,6 +630,33 @@ impl<F: Files> View<'_, F> {
             ),
             ("has_spec", json!(has_page("spec", |s| s == "spec"))),
         ]
+    }
+
+    /// A parallel project's runners, by milestone, each from its own
+    /// `runs/<milestone>.toml`. A file mem cannot read as a runner is passed
+    /// over, as mem passes it over.
+    fn runners(&self, p: &Project) -> Vec<Value> {
+        let prefix = format!("projects/{}/runs/", p.id);
+        let mut found: Vec<(String, Value)> = self
+            .files
+            .list(&prefix)
+            .into_iter()
+            .filter_map(|(path, text)| {
+                let slug = path.strip_prefix(&prefix)?.strip_suffix(".toml")?;
+                let toml: toml::Table = toml::from_str(&text).ok()?;
+                let word = |key: &str| toml.get(key)?.as_str();
+                let runner = json!({
+                    "machine": word("machine")?,
+                    "id": word("id")?,
+                    "since": word("since")?,
+                    "milestone": slug,
+                });
+                is_valid_slug(slug).then(|| (slug.to_string(), runner))
+            })
+            .collect();
+        // By slug, not by path: `m1-auth.toml` sorts before `m1.toml`.
+        found.sort_by(|a, b| a.0.cmp(&b.0));
+        found.into_iter().map(|(_, runner)| runner).collect()
     }
 
     /// The `<slug>.md` files of a project's `wiki` or `plans` directory, in
