@@ -1845,7 +1845,7 @@ fn set_text(set_file: Option<&std::path::Path>) -> Result<String> {
 
 /// The CAS write every plan file lands through. A conflict says which file
 /// changed under the caller.
-fn land(path: &std::path::Path, text: &str, seen: Option<std::time::SystemTime>) -> Result<i32> {
+fn land(path: &std::path::Path, text: &str, seen: Option<crate::atomic::Seen>) -> Result<i32> {
     match crate::write::write_singleton_since(path, text, seen)? {
         crate::write::SingletonWrite::Conflict => Err(exit::coded(
             exit::CAS_CONFLICT,

@@ -89,27 +89,86 @@ pub fn temp_path(dir: &Path) -> PathBuf {
     dir.join(format!(".tmp-{}-{}", std::process::id(), Ulid::generate()))
 }
 
-/// Replaces a store file, putting the write in the sharing outbox first when
-/// its project shares.
-pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
-    let shared = crate::share::before_write(path, Some(bytes))?;
-    write_replica(path, bytes)?;
-    if shared {
-        crate::share::kick();
-    }
-    Ok(())
+/// The directory of a file, held against every other process that holds it,
+/// so what was read of the file is still there when the change is written.
+///
+/// The lock is a flock on the directory itself: a lock file would sync with
+/// the store. The kernel frees it when its holder dies. A directory that
+/// cannot be locked is written without, as before there was a lock.
+///
+/// A second `hold` of one directory in one process would wait for the first
+/// for ever, so whoever has one writes through it, never through
+/// `write_atomic_cas` or `remove_file`.
+pub struct Held {
+    lock: Option<File>,
+    shared: bool,
 }
 
-/// Removes a store file, sharing the removal like a write.
+/// Waits for the directory `path` is in, and holds it until the result drops.
+pub fn hold(path: &Path) -> Held {
+    let lock = path
+        .parent()
+        .and_then(|dir| File::open(dir).ok())
+        .filter(|dir| dir.lock().is_ok());
+    Held {
+        lock,
+        shared: false,
+    }
+}
+
+impl Held {
+    /// Replaces a file, putting the write in the sharing outbox first when
+    /// its project shares.
+    pub fn write(&mut self, path: &Path, bytes: &[u8]) -> Result<()> {
+        let shared = crate::share::before_write(path, Some(bytes))?;
+        write_replica(path, bytes)?;
+        self.shared |= shared;
+        Ok(())
+    }
+
+    /// Replaces a file only if it is still the one `expected` was read from.
+    /// Another machine's write lands without holding the directory, so even
+    /// here the compare can fail.
+    pub fn swap(&mut self, path: &Path, bytes: &[u8], expected: Option<Seen>) -> Result<bool> {
+        if read_mtime(path) != expected {
+            return Ok(false);
+        }
+        self.write(path, bytes)?;
+        Ok(true)
+    }
+}
+
+impl Drop for Held {
+    /// The hub is told last: it may take 200 ms to answer, and the next
+    /// writer need not wait for that.
+    fn drop(&mut self) {
+        drop(self.lock.take());
+        if self.shared {
+            crate::share::kick();
+        }
+    }
+}
+
+/// Replaces a store file whatever it holds, and waits for no other writer:
+/// for a file only one process writes, or one written whole each time.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut unheld = Held {
+        lock: None,
+        shared: false,
+    };
+    unheld.write(path, bytes)
+}
+
+/// Removes a store file, sharing the removal like a write. It waits for a
+/// writer that has read the file, whose write would bring it back.
 pub fn remove_file(path: &Path) -> Result<()> {
+    let mut held = hold(path);
     if !path.exists() {
         return Ok(());
     }
     let shared = crate::share::before_write(path, None)?;
     fs::remove_file(path).with_context(|| format!("removing {}", path.display()))?;
-    if shared {
-        crate::share::kick();
-    }
+    held.shared = shared;
     Ok(())
 }
 
@@ -164,21 +223,30 @@ pub fn sync_dir(dir: &Path) -> Result<()> {
 }
 
 /// Replaces a file only if it has not changed since it was read, the
-/// compare-and-swap every in-place file uses. `expected` is the mtime
-/// observed at read time, or None if the file was absent.
-pub fn write_atomic_cas(
-    path: &Path,
-    bytes: &[u8],
-    expected: Option<std::time::SystemTime>,
-) -> Result<bool> {
-    let current = fs::metadata(path).ok().and_then(|m| m.modified().ok());
-    if current != expected {
-        return Ok(false);
+/// compare-and-swap every in-place file uses. `expected` is what
+/// `read_mtime` saw at read time, or None if the file was absent.
+pub fn write_atomic_cas(path: &Path, bytes: &[u8], expected: Option<Seen>) -> Result<bool> {
+    // Made here rather than by the write: the first file of a directory has
+    // to be held too.
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
-    write_atomic(path, bytes)?;
-    Ok(true)
+    hold(path).swap(path, bytes, expected)
 }
 
-pub fn read_mtime(path: &Path) -> Option<std::time::SystemTime> {
-    fs::metadata(path).ok().and_then(|m| m.modified().ok())
+/// Which version of a file a reader saw. Two writes in one clock tick leave
+/// one mtime, but each write renames a new file into place, so the inode
+/// tells them apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Seen {
+    modified: std::time::SystemTime,
+    inode: u64,
+}
+
+pub fn read_mtime(path: &Path) -> Option<Seen> {
+    let meta = fs::metadata(path).ok()?;
+    Some(Seen {
+        modified: meta.modified().ok()?,
+        inode: std::os::unix::fs::MetadataExt::ino(&meta),
+    })
 }

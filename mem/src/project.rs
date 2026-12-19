@@ -12,7 +12,7 @@ use anyhow::{Context, Result};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::atomic::{read_mtime, write_atomic, write_atomic_cas};
+use crate::atomic::{hold, read_mtime, write_atomic};
 use crate::exit;
 use crate::git::Checkout;
 use crate::ids::ShortIds;
@@ -265,18 +265,23 @@ impl PathMap {
     }
 }
 
-/// Applies an edit to `paths.toml` and writes it back atomically. If someone
-/// else rewrote the file in between, re-read — which merges their entries in,
-/// since the edit is applied to their version — and try once more. If that also
-/// races, leave their file alone: the entry we wanted to add is rediscoverable
-/// on the next invocation.
+/// Applies an edit to `paths.toml` and writes it back atomically, holding the
+/// file from the read to the write. If someone who does not hold it rewrote
+/// it in between, re-read — which merges their entries in, since the edit is
+/// applied to their version — and try once more. If that also races, leave
+/// their file alone: the entry we wanted to add is rediscoverable on the next
+/// invocation.
 pub fn update_path_map(path: &Path, edit: impl Fn(&mut PathMap)) -> Result<bool> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
+    let mut held = hold(path);
     for _ in 0..2 {
         let seen = read_mtime(path);
         let mut map = PathMap::load(path);
         edit(&mut map);
         let text = toml::to_string(&map).context("serializing paths.toml")?;
-        if write_atomic_cas(path, text.as_bytes(), seen)? {
+        if held.swap(path, text.as_bytes(), seen)? {
             return Ok(true);
         }
     }
@@ -590,66 +595,70 @@ pub fn write_project(store: &Store, project: &Project) -> Result<PathBuf> {
 /// a key a later version of mem writes and this one has never heard of survives
 /// the write instead of being silently dropped.
 pub fn set_key(store: &Store, project_id: &str, key: &str, value: &str) -> Result<PathBuf> {
-    let path = store.project_toml(project_id);
-    let text = std::fs::read_to_string(&path)
-        .with_context(|| format!("reading {}", path.display()))
-        .map_err(|e| exit::store_error(format!("{e:#}")))?;
-    let mut doc: toml::Table = toml::from_str(&text)
-        .map_err(|e| exit::store_error(format!("{} is not valid toml: {e}", path.display())))?;
-    doc.insert(key.to_string(), toml::Value::String(value.to_string()));
-    let out = toml::to_string(&doc).context("serializing project.toml")?;
-    write_atomic(&path, out.as_bytes())?;
-    Ok(path)
+    set_keys(store, project_id, &[(key, value)])
 }
 
 /// Insert several keys in one write of project.toml, so a sync never carries
 /// one without the others.
 pub fn set_keys(store: &Store, project_id: &str, pairs: &[(&str, &str)]) -> Result<PathBuf> {
+    let (path, _) = edit_project(store, project_id, |doc| {
+        for (key, value) in pairs {
+            doc.insert(key.to_string(), toml::Value::String(value.to_string()));
+        }
+        true
+    })?;
+    Ok(path)
+}
+
+/// Every change to a project.toml that exists: read, edited and written back
+/// while its directory is held, so two processes that each set a key both
+/// keep theirs. `edit` says whether there is anything to write.
+fn edit_project(
+    store: &Store,
+    project_id: &str,
+    edit: impl FnOnce(&mut toml::Table) -> bool,
+) -> Result<(PathBuf, bool)> {
     let path = store.project_toml(project_id);
+    let mut held = hold(&path);
     let text = std::fs::read_to_string(&path)
         .with_context(|| format!("reading {}", path.display()))
         .map_err(|e| exit::store_error(format!("{e:#}")))?;
     let mut doc: toml::Table = toml::from_str(&text)
         .map_err(|e| exit::store_error(format!("{} is not valid toml: {e}", path.display())))?;
-    for (key, value) in pairs {
-        doc.insert(key.to_string(), toml::Value::String(value.to_string()));
+    let changed = edit(&mut doc);
+    if changed {
+        let out = toml::to_string(&doc).context("serializing project.toml")?;
+        held.write(&path, out.as_bytes())?;
     }
-    let out = toml::to_string(&doc).context("serializing project.toml")?;
-    write_atomic(&path, out.as_bytes())?;
-    Ok(path)
+    Ok((path, changed))
 }
 
 /// Name `project_id` `new`, its old names kept as aliases. Through the
 /// parsed document, as `set_key` writes, so a key this mem does not know
 /// survives.
 pub fn rename(store: &Store, project_id: &str, new: &str) -> Result<PathBuf> {
-    let path = store.project_toml(project_id);
-    let text = std::fs::read_to_string(&path)
-        .with_context(|| format!("reading {}", path.display()))
-        .map_err(|e| exit::store_error(format!("{e:#}")))?;
-    let mut doc: toml::Table = toml::from_str(&text)
-        .map_err(|e| exit::store_error(format!("{} is not valid toml: {e}", path.display())))?;
-    let old = doc.get("name").and_then(|v| v.as_str()).map(str::to_string);
-    let mut aliases: Vec<String> = doc
-        .get("aliases")
-        .and_then(|v| v.as_array())
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default();
-    if let Some(old) = old.filter(|old| !aliases.contains(old)) {
-        aliases.push(old);
-    }
-    aliases.retain(|a| a != new);
-    doc.insert("name".to_string(), toml::Value::String(new.to_string()));
-    doc.insert(
-        "aliases".to_string(),
-        toml::Value::Array(aliases.into_iter().map(toml::Value::String).collect()),
-    );
-    let out = toml::to_string(&doc).context("serializing project.toml")?;
-    write_atomic(&path, out.as_bytes())?;
+    let (path, _) = edit_project(store, project_id, |doc| {
+        let old = doc.get("name").and_then(|v| v.as_str()).map(str::to_string);
+        let mut aliases: Vec<String> = doc
+            .get("aliases")
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some(old) = old.filter(|old| !aliases.contains(old)) {
+            aliases.push(old);
+        }
+        aliases.retain(|a| a != new);
+        doc.insert("name".to_string(), toml::Value::String(new.to_string()));
+        doc.insert(
+            "aliases".to_string(),
+            toml::Value::Array(aliases.into_iter().map(toml::Value::String).collect()),
+        );
+        true
+    })?;
     Ok(path)
 }
 
@@ -679,18 +688,7 @@ pub fn relabel_items(store: &Store, project_id: &str, name: &str) -> Result<usiz
 /// there to drop: clearing what was never set is not an error, and the caller
 /// says which it was.
 pub fn unset_key(store: &Store, project_id: &str, key: &str) -> Result<(PathBuf, bool)> {
-    let path = store.project_toml(project_id);
-    let text = std::fs::read_to_string(&path)
-        .with_context(|| format!("reading {}", path.display()))
-        .map_err(|e| exit::store_error(format!("{e:#}")))?;
-    let mut doc: toml::Table = toml::from_str(&text)
-        .map_err(|e| exit::store_error(format!("{} is not valid toml: {e}", path.display())))?;
-    let had = doc.remove(key).is_some();
-    if had {
-        let out = toml::to_string(&doc).context("serializing project.toml")?;
-        write_atomic(&path, out.as_bytes())?;
-    }
-    Ok((path, had))
+    edit_project(store, project_id, |doc| doc.remove(key).is_some())
 }
 
 /// Whether the project runs several milestones at once, each with a

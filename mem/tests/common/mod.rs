@@ -158,6 +158,16 @@ pub fn mem(w: &World, cwd: &Path, args: &[&str]) -> std::process::Output {
 /// is already set for the outer cargo process, does not leak it into the mem
 /// it spawns.
 pub fn mem_env(w: &World, cwd: &Path, args: &[&str], env: &[(&str, &str)]) -> std::process::Output {
+    mem_command(w, cwd, args, env).output().expect("run mem")
+}
+
+/// `mem_env`'s command, not yet run, for a test that starts several at once.
+pub fn mem_command(
+    w: &World,
+    cwd: &Path,
+    args: &[&str],
+    env: &[(&str, &str)],
+) -> std::process::Command {
     let dirs = w.dirs();
     let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_mem"));
     cmd.current_dir(cwd)
@@ -175,7 +185,7 @@ pub fn mem_env(w: &World, cwd: &Path, args: &[&str], env: &[(&str, &str)]) -> st
     for (key, value) in env {
         cmd.env(key, value);
     }
-    cmd.output().expect("run mem")
+    cmd
 }
 
 pub fn stdout(out: &std::process::Output) -> String {

@@ -165,7 +165,7 @@ pub enum SingletonWrite {
 pub fn write_singleton_since(
     path: &Path,
     text: &str,
-    seen: Option<std::time::SystemTime>,
+    seen: Option<crate::atomic::Seen>,
 ) -> Result<SingletonWrite> {
     let body = if text.ends_with('\n') {
         text.to_string()
@@ -295,6 +295,9 @@ pub fn mark_task(path: &Path, id: &str, noun: &str, check: bool) -> Result<Ticke
         "milestone" => "roadmap",
         _ => "plan",
     };
+    // Held from the read to the write, so ticks at the same moment queue up
+    // instead of running out of tries.
+    let mut held = crate::atomic::hold(path);
     for _ in 0..3 {
         let seen = read_mtime(path);
         let text = std::fs::read_to_string(path)
@@ -325,11 +328,11 @@ pub fn mark_task(path: &Path, id: &str, noun: &str, check: bool) -> Result<Ticke
         if !flipped {
             return Ok(Ticked::Already);
         }
-        if write_atomic_cas(path, lines.join("\n").as_bytes(), seen)? {
+        if held.swap(path, lines.join("\n").as_bytes(), seen)? {
             return Ok(Ticked::Flipped);
         }
-        // Someone rewrote the plan between the read and the write: read their
-        // version and apply the tick to it instead.
+        // Another machine's write landed between the read and the write: read
+        // that version and apply the tick to it instead.
     }
     Err(exit::coded(
         exit::CAS_CONFLICT,

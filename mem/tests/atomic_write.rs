@@ -136,6 +136,23 @@ fn cas_refuses_to_clobber_a_changed_file() {
     assert_eq!(std::fs::read(&path).unwrap(), b"theirs");
 }
 
+/// A clock tick is longer than a write, so a file can be replaced and keep
+/// the mtime it had.
+#[test]
+fn cas_refuses_a_file_replaced_within_the_same_clock_tick() {
+    let dir = TempDir::new("atomic-cas-tick");
+    let path = dir.join("plan.md");
+    write_atomic(&path, b"first").unwrap();
+    let written = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let seen = read_mtime(&path);
+
+    write_atomic(&path, b"other").unwrap();
+    let file = std::fs::File::options().write(true).open(&path).unwrap();
+    file.set_modified(written).unwrap();
+    assert!(!write_atomic_cas(&path, b"mine", seen).unwrap());
+    assert_eq!(std::fs::read(&path).unwrap(), b"other");
+}
+
 #[test]
 fn cas_on_a_file_that_appeared_since_the_read_refuses() {
     let dir = TempDir::new("atomic-cas-new");
