@@ -354,6 +354,7 @@ mod tests {
             project: "gamma".to_string(),
             id: "gamma-m1".to_string(),
             message: "say \"hi\"\\there\nagain".to_string(),
+            milestone: None,
         };
         let agents = Agents::open(path.clone(), DEFAULT_WINDOW);
         agents.queue("mini", Command::Sync);

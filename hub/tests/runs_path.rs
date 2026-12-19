@@ -33,8 +33,8 @@ fn start_and_resume_run_with_the_user_managers_path() {
         std::env::set_var("WORKFLOW_AMX", &amx);
         std::env::set_var("WORKFLOW_SYSTEMD_RUN", &run);
     }
-    assert!(start_project("gamma"));
-    assert!(resume("gamma", "s1", "go on"));
+    assert!(start_project("gamma", None));
+    assert!(resume("gamma", None, "s1", "go on"));
     let ran = std::fs::read_to_string(dir.join("ran")).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     let lines: Vec<&str> = ran.lines().collect();

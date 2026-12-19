@@ -9,9 +9,9 @@ use crate::agents::{Agents, Command};
 use crate::config::Config;
 use crate::html;
 use crate::http::{Request, Response};
-use crate::live::Runner;
 use crate::memcli::MemCli;
 use crate::origin::Guard;
+use crate::page_home::ProjectSummary;
 use crate::route::{Kind, NoMachine, Route, Saved};
 use crate::{api, pages};
 
@@ -129,7 +129,8 @@ impl App {
     /// the project's runner machine, carrying every answer it got. The sync
     /// sits ahead of it, so the agent's mem holds the answers first.
     pub fn after_answer(&self, project: &str, session: Option<&str>) {
-        let runner = self.runner_of(project);
+        let run = self.run_of(project, session);
+        let runner = run.as_ref().and_then(|s| s.runner.clone());
         // A cloud run takes its answers over Tailscale, from its own hub.
         if runner.as_ref().is_some_and(|r| r.machine == "cloud") {
             return;
@@ -168,19 +169,28 @@ impl App {
                 project: project.to_string(),
                 id: session.to_string(),
                 message,
+                milestone: run
+                    .filter(|s| s.own_handoff.is_some())
+                    .and_then(|s| s.milestone),
             }
         });
     }
 
-    /// The runner record of `project`, if it has one.
-    fn runner_of(&self, project: &str) -> Option<Runner> {
-        self.mem
+    /// The run of `project` that `session` is, or the project's one run.
+    fn run_of(&self, project: &str, session: Option<&str>) -> Option<ProjectSummary> {
+        let whole = self
+            .mem
             .projects()
             .rows("projects")
             .iter()
             .map(crate::page_home::summary_of)
-            .find(|s| s.name == project)
-            .and_then(|s| s.runner)
+            .find(|s| s.name == project)?;
+        let own = whole
+            .each_run()
+            .iter()
+            .find(|s| s.runner.as_ref().map(|r| r.id.as_str()) == session)
+            .cloned();
+        Some(own.unwrap_or(whole))
     }
 
     /// Queues for `machine` the command `make` builds from the answers of

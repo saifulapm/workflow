@@ -572,12 +572,14 @@ impl Local {
             }
             // A Resume tap that reached another machine's hub.
             ("POST", "/resume") => {
-                let project = serde_json::from_slice::<serde_json::Value>(&request.body)
-                    .ok()
-                    .and_then(|v| v["project"].as_str().map(str::to_string));
-                match project {
-                    Some(project) if project_name(&project) => {
-                        let status = crate::runs::resume_stalled(&project);
+                let body =
+                    serde_json::from_slice::<serde_json::Value>(&request.body).unwrap_or_default();
+                let milestone = body["milestone"].as_str();
+                match body["project"].as_str() {
+                    Some(project)
+                        if project_name(project) && milestone.is_none_or(crate::model::is_slug) =>
+                    {
+                        let status = crate::runs::resume_stalled(project, milestone);
                         Response::text(
                             status,
                             if status == 200 {
@@ -1021,9 +1023,13 @@ impl Local {
     /// peer, runs the project again, and the message loses its button.
     fn on_resume(&self, tap: &Tap, resume: &crate::slack::Resume) {
         let status = if tap.machine == self.host {
-            crate::runs::resume_stalled(&resume.project)
+            crate::runs::resume_stalled(&resume.project, resume.milestone.as_deref())
         } else {
-            let body = serde_json::json!({ "project": resume.project }).to_string();
+            let body = serde_json::json!({
+                "project": resume.project,
+                "milestone": resume.milestone,
+            })
+            .to_string();
             match request(
                 &tap.machine,
                 "POST",
@@ -1035,22 +1041,21 @@ impl Local {
                 Err(e) => {
                     eprintln!(
                         "hub: local: Resume {} did not reach {}: {e:#}",
-                        resume.project, tap.machine
+                        resume.what(),
+                        tap.machine
                     );
                     return;
                 }
             }
         };
         let line = match status {
-            200 => format!("{} resumed on {}", resume.project, resume.runner),
-            409 => format!(
-                "{} needs no Resume on {} now",
-                resume.project, resume.runner
-            ),
+            200 => format!("{} resumed on {}", resume.what(), resume.runner),
+            409 => format!("{} needs no Resume on {} now", resume.what(), resume.runner),
             status => {
                 eprintln!(
                     "hub: local: {} answered {status} to Resume {}",
-                    tap.machine, resume.project
+                    tap.machine,
+                    resume.what()
                 );
                 return;
             }

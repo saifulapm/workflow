@@ -154,12 +154,17 @@ pub(crate) fn succeeds(program: &str, args: &[&str]) -> bool {
 }
 
 /// `workflow go` in a scope of its own, so stopping the hub's unit never
-/// stops the orchestrator it started.
-pub fn start_project(project: &str) -> bool {
-    let args = ["--user", "--scope", "--quiet", "workflow", "go", project];
+/// stops the orchestrator it started. In a parallel project it starts the
+/// `milestone` named, which others may run beside, and not the next ready.
+pub fn start_project(project: &str, milestone: Option<&str>) -> bool {
+    let mut args = vec!["--user", "--scope", "--quiet", "workflow", "go", project];
+    if let Some(slug) = milestone {
+        args.extend(["--milestone", slug, "--beside"]);
+    }
     let ok = succeeds(&bin("WORKFLOW_SYSTEMD_RUN", "systemd-run"), &args);
+    let what = milestone.map(|slug| format!(" {slug}")).unwrap_or_default();
     eprintln!(
-        "hub: commands: start {project}: {}",
+        "hub: commands: start {project}{what}: {}",
         if ok { "started" } else { "failed" }
     );
     ok
@@ -193,11 +198,11 @@ pub fn session(id: &str) -> Session {
 }
 
 /// Resumes session `id` with `message` once it has stopped; starts the
-/// project afresh when amx has lost it. A live session reads its answers
-/// itself. False when amx could not say, so nothing was done and the
-/// caller tries again: a session amx merely failed to list must not lose
-/// its answers to a fresh start.
-pub fn resume(project: &str, id: &str, message: &str) -> bool {
+/// project afresh when amx has lost it, or its `milestone` in a parallel
+/// one. A live session reads its answers itself. False when amx could not
+/// say, so nothing was done and the caller tries again: a session amx merely
+/// failed to list must not lose its answers to a fresh start.
+pub fn resume(project: &str, milestone: Option<&str>, id: &str, message: &str) -> bool {
     match session(id) {
         Session::Live => eprintln!("hub: commands: resume {id}: live, it reads its answers itself"),
         Session::Stopped => {
@@ -210,12 +215,12 @@ pub fn resume(project: &str, id: &str, message: &str) -> bool {
                 eprintln!("hub: commands: resume {id}: resumed");
             } else {
                 eprintln!("hub: commands: resume {id}: amx failed, start {project}");
-                start_project(project);
+                start_project(project, milestone);
             }
         }
         Session::Gone => {
             eprintln!("hub: commands: resume {id}: session gone, start {project}");
-            start_project(project);
+            start_project(project, milestone);
         }
         Session::Unknown => {
             eprintln!("hub: commands: resume {id}: amx cannot say, trying later");
@@ -240,15 +245,18 @@ fn run(job: &Job) {
                 "hub: commands: start {project}: refused, the Claude Project carries every cloud run"
             );
         }
-        Job::Start { project, .. } => {
-            start_project(project);
+        Job::Start {
+            project, milestone, ..
+        } => {
+            start_project(project, milestone.as_deref());
         }
         Job::Resume {
             project,
             id,
             message,
+            milestone,
         } => {
-            resume(project, id, message);
+            resume(project, milestone.as_deref(), id, message);
         }
         Job::FollowUp {
             project,
@@ -256,7 +264,7 @@ fn run(job: &Job) {
             message,
         } => {
             if session(id) != Session::Live {
-                resume(project, id, message);
+                resume(project, None, id, message);
                 return;
             }
             let mut command = Command::new(fleet::amx_bin());
@@ -281,37 +289,40 @@ fn run(job: &Job) {
     }
 }
 
-/// When each project was last resumed from a Resume tap, so a second tap
-/// on the same button starts no second orchestrator.
+/// When each project, or one milestone of it, was last resumed from a
+/// Resume tap, so a second tap on the same button starts no second
+/// orchestrator.
 static RESUMED: Mutex<Vec<(String, std::time::Instant)>> = Mutex::new(Vec::new());
 
 /// How long after a resume another for the same project is refused.
 const RESUME_AGAIN_AFTER: Duration = Duration::from_secs(60);
 
-/// A Resume tap on a stall: `workflow go <project>` here, when this machine
-/// is its runner and it is stalled by the bell's own rule (so a finished
-/// orchestrator idle in amx does not count as running, and a run that has
-/// parked since is left to its answers). The HTTP status says how it went:
-/// 200 started, 404 not a run of this machine, 409 not stalled (or resumed a
-/// moment ago), 502 mem or amx could not say, or the start failed.
-pub fn resume_stalled(project: &str) -> u16 {
+/// A Resume tap on a stall: `workflow go <project>` here, of the `milestone`
+/// that stalled in a parallel project, when this machine is its runner and
+/// it is stalled by the bell's own rule (so a finished orchestrator idle in
+/// amx does not count as running, and a run that has parked since is left to
+/// its answers). The HTTP status says how it went: 200 started, 404 not a run
+/// of this machine, 409 not stalled (or resumed a moment ago), 502 mem or amx
+/// could not say, or the start failed.
+pub fn resume_stalled(project: &str, milestone: Option<&str>) -> u16 {
     let Some(machine) = MACHINE.get().cloned().or_else(fleet::runner_name) else {
         return 404;
     };
-    match crate::stalls::standing(&machine, project) {
+    match crate::stalls::standing(&machine, project, milestone) {
         crate::stalls::Standing::NotHere => return 404,
         crate::stalls::Standing::NotStalled => return 409,
         crate::stalls::Standing::Unknown => return 502,
         crate::stalls::Standing::Stalled => {}
     }
+    let key = format!("{project} {}", milestone.unwrap_or_default());
     let mut resumed = RESUMED.lock().unwrap_or_else(|e| e.into_inner());
     resumed.retain(|(_, at)| at.elapsed() < RESUME_AGAIN_AFTER);
-    if resumed.iter().any(|(p, _)| p == project) {
+    if resumed.iter().any(|(k, _)| *k == key) {
         return 409;
     }
-    if !start_project(project) {
+    if !start_project(project, milestone) {
         return 502;
     }
-    resumed.push((project.to_string(), std::time::Instant::now()));
+    resumed.push((key, std::time::Instant::now()));
     200
 }

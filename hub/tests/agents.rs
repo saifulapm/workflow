@@ -218,6 +218,7 @@ fn a_queued_resume_comes_back_byte_for_byte_after_a_restart() {
             project: "gamma".to_string(),
             id: "gamma-m1".to_string(),
             message: message.to_string(),
+            milestone: None,
         },
     );
     drop(agents);

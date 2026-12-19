@@ -1467,15 +1467,20 @@ fn spawn_runner(dir: &TempDir, slack: &Fake, log: &Path) -> Hub {
 
 /// `spawn_runner` with the runner's amx id and what amx lists.
 fn spawn_runner_with(dir: &TempDir, slack: &Fake, log: &Path, runner: &str, amx: &str) -> Hub {
+    let project = json!({
+        "name": "walk01", "checkouts": ["/x"], "roadmap_status": "approved",
+        "milestone": "w2", "milestones_done": 1, "milestones_total": 3,
+        "runner": {"machine": "mini", "id": runner, "milestone": null,
+                   "since": "2026-10-16T00:00:00Z"}});
+    spawn_runner_of(dir, slack, log, project, amx)
+}
+
+/// `spawn_runner` of `project`, its row as mem lists it.
+fn spawn_runner_of(dir: &TempDir, slack: &Fake, log: &Path, project: Value, amx: &str) -> Hub {
     let bin = dir.join("bin");
     std::fs::write(
         dir.join("projects.json"),
-        json!({"projects": [{
-            "name": "walk01", "checkouts": ["/x"], "roadmap_status": "approved",
-            "milestone": "w2", "milestones_done": 1, "milestones_total": 3,
-            "runner": {"machine": "mini", "id": runner, "milestone": null,
-                       "since": "2026-10-16T00:00:00Z"}}]})
-        .to_string(),
+        json!({ "projects": [project] }).to_string(),
     )
     .unwrap();
     std::fs::write(dir.join("amx.json"), amx).unwrap();
@@ -1604,6 +1609,46 @@ fn a_resume_tap_on_the_runners_own_connection_starts_it_there() {
     slack.tap(SAIFUL, &value);
     wait_until("the start", || !ran(&dir).is_empty());
     assert_eq!(ran(&dir), ["--user --scope --quiet workflow go walk01"]);
+}
+
+/// The milestone that stalled starts again, from either machine's Slack
+/// connection, and not whichever other one is ready.
+#[test]
+fn a_resume_tap_on_a_parallel_milestones_stall_starts_that_milestone() {
+    let runner_dir = TempDir::new("ls-resume-par");
+    let taker_dir = TempDir::new("ls-resume-par-taker");
+    let runner_slack = fake();
+    let taker_slack = fake_on(Arc::clone(&runner_slack.dm));
+    let run = |slug: &str| {
+        json!({"machine": "mini", "id": format!("walk01-{slug}"), "milestone": slug,
+               "since": "2026-12-20T00:00:00Z", "landed": false, "handoff": null})
+    };
+    let project = json!({
+        "name": "walk01", "checkouts": ["/x"], "roadmap_status": "approved",
+        "milestone": "m55-b", "milestones_done": 1, "milestones_total": 4,
+        "parallel": true, "runner": null, "runners": [run("m55-b"), run("m56-a")]});
+    let _runner = spawn_runner_of(
+        &runner_dir,
+        &runner_slack,
+        &runner_dir.join("err.log"),
+        project,
+        r#"[{"id":"walk01-m55-b","state":"working","ended":0,"created":5},
+            {"id":"walk01-m56-a","state":"stopped","ended":9,"created":5}]"#,
+    );
+    let _taker = spawn_local(&taker_dir, "nuc", &taker_slack, &taker_dir.join("err.log"));
+    let value = resume_value(&runner_slack);
+    taker_slack.tap(SAIFUL, &value);
+    wait_until("the start", || !ran(&runner_dir).is_empty());
+    assert_eq!(
+        ran(&runner_dir),
+        ["--user --scope --quiet workflow go walk01 --milestone m56-a --beside"]
+    );
+    wait_until("the stall message updated", || {
+        taker_slack
+            .calls_to("chat.update")
+            .iter()
+            .any(|u| u.contains("walk01: m56-a resumed on mini"))
+    });
 }
 
 #[test]

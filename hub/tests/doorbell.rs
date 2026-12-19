@@ -1096,6 +1096,63 @@ fn a_dead_orchestrator_rings_once_and_its_successors_death_rings_again() {
     assert_eq!(fake.rings(), [STALLED, STALLED]);
 }
 
+/// The one of a parallel project's milestones that died rings, by name,
+/// while the others run on, are parked or sit on a machine that is away.
+#[test]
+fn one_dead_milestone_of_several_rings_once_by_its_name() {
+    let fake = Fake::new("bell-parallel");
+    let hub = fake.hub();
+    let run = |slug: &str, machine: &str, handoff: &str| {
+        format!(
+            "{{\"machine\":\"{machine}\",\"id\":\"proj-alpha-{slug}\",\"milestone\":\"{slug}\",\
+              \"since\":\"2026-12-20T08:00:00Z\",\"landed\":false,\"handoff\":\"{handoff}\"}}"
+        )
+    };
+    let runs = [
+        run("m2", "mini", ""),
+        run("m3", "mini", "t1 done"),
+        run("m4", "mini", "parked: on #Q1"),
+        run("m5", "nuc", ""),
+    ];
+    let agents = |m3: &str| {
+        let rows: Vec<String> = [("m2", "working"), ("m3", m3), ("m4", "stopped")]
+            .iter()
+            .map(|(slug, state)| {
+                format!(
+                    "{{\"id\":\"proj-alpha-{slug}\",\"state\":\"{state}\",\"ended\":0,\"created\":1}}"
+                )
+            })
+            .collect();
+        hub.poll_agent(&format!(
+            "{{\"machine\":\"mini\",\"agents\":[{}],\"checkouts\":[\"proj-alpha\"]}}",
+            rows.join(",")
+        ));
+    };
+    agents("working");
+    fake.put(
+        "projects.json",
+        &format!(
+            "{{\"projects\":[{{\"name\":\"proj-alpha\",\"roadmap_status\":\"approved\",\
+              \"milestone\":\"m2\",\"milestones_done\":1,\"milestones_total\":5,\"checkouts\":[],\
+              \"parallel\":true,\"runner\":null,\"runners\":[{}]}}]}}",
+            runs.join(",")
+        ),
+    );
+    fake.settle();
+    assert!(fake.rings().is_empty(), "{:?}", fake.rings());
+    agents("stopped");
+    wait_for("the stall to ring", Duration::from_secs(15), || {
+        !fake.rings().is_empty()
+    });
+    for _ in 0..3 {
+        fake.settle();
+    }
+    assert_eq!(
+        fake.rings(),
+        ["m3 stalled on mini (proj-alpha) — http://hub.test:8787/p/proj-alpha"]
+    );
+}
+
 #[test]
 fn a_runner_whose_machine_is_away_never_rings_its_stall() {
     let fake = Fake::new("bell-away");

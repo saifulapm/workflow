@@ -34,6 +34,10 @@ pub enum Command {
         project: String,
         id: String,
         message: String,
+        /// The milestone of a parallel project the session runs, started
+        /// again when the session is lost.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        milestone: Option<String>,
     },
     /// A desktop notification on the machine the route names.
     Notify {

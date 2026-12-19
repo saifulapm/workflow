@@ -323,6 +323,7 @@ fn aged_store(dir: &TempDir) {
     for d in [
         store.join("global"),
         store.join("projects"),
+        items.parent().unwrap().join("runs"),
         items.parent().unwrap().to_path_buf(),
         items.clone(),
     ] {
@@ -397,4 +398,164 @@ fn a_round_amx_could_not_settle_runs_again_with_the_store_unchanged() {
     wait_for("the resume", Duration::from_secs(5), || {
         !ran(&dir).is_empty()
     });
+}
+
+/// walk01 set parallel, running m55-b and m56-a on `machines`.
+fn set_two_runners(dir: &TempDir, machines: [&str; 2]) {
+    let run = |slug: &str, machine: &str| {
+        json!({"machine": machine, "id": format!("walk01-{slug}"), "milestone": slug,
+               "since": "2026-12-20T00:00:00Z", "landed": false,
+               "handoff": "parked: on a question"})
+    };
+    let runners = json!([run("m55-b", machines[0]), run("m56-a", machines[1])]);
+    std::fs::write(
+        dir.join("projects.json"),
+        json!({"projects": [{"name": "walk01", "checkouts": [], "parallel": true,
+            "runner": null, "runners": runners}]})
+        .to_string(),
+    )
+    .unwrap();
+}
+
+/// The question of one milestone's session. mem stamps it with its own name
+/// for the machine, which is not the one the runner has.
+fn asked_by(slug: &str, id: &str, answer: Option<(&str, &str)>) -> Value {
+    json!({"id": id, "short_id": &id[2..], "body": format!("{slug} asks"),
+           "session": format!("walk01-{slug}"), "project": "walk01", "audience": "human",
+           "machine": "mac-mini-m2", "answered": answer.is_some(),
+           "answer": answer.map(|a| a.0), "answer_id": answer.map(|a| a.1)})
+}
+
+/// Both milestones' sessions, stopped at `ended` seconds, or gone.
+fn set_two_sessions(dir: &TempDir, ended: Option<u64>) {
+    let rows: Vec<Value> = ended
+        .iter()
+        .flat_map(|at| {
+            ["m55-b", "m56-a"].map(|slug| {
+                json!({"id": format!("walk01-{slug}"), "state": "stopped", "ended": at, "created": 5})
+            })
+        })
+        .collect();
+    std::fs::write(dir.join("amx.json"), json!(rows).to_string()).unwrap();
+}
+
+/// An answer of late 2025, and a second long after it, when both stopped.
+const ANSWER_ID: &str = "01KCXB9X000000000000000000";
+const LONG_AFTER: u64 = 4_000_000_000;
+
+fn two_parked(dir: &TempDir, machines: [&str; 2]) -> Hub {
+    let bin = bins(dir);
+    let qshell = dir.join("home/config/qshell");
+    std::fs::create_dir_all(&qshell).unwrap();
+    std::fs::write(qshell.join("machine"), "mac-mini-m2").unwrap();
+    set_two_runners(dir, machines);
+    set_two_sessions(dir, Some(LONG_AFTER));
+    set_questions(
+        dir,
+        &[
+            asked_by("m55-b", "01QA", None),
+            asked_by("m56-a", "01QB", None),
+        ],
+    );
+    let hub = spawn(dir, &bin);
+    std::thread::sleep(Duration::from_millis(500));
+    hub
+}
+
+/// Two milestones of one project wait, each on its own question: the answer
+/// wakes the one that asked, however long ago it stopped, and no other.
+#[test]
+fn an_answer_resumes_the_milestone_that_asked_and_leaves_the_other_parked() {
+    let dir = TempDir::new("parked-two");
+    let _hub = two_parked(&dir, ["mini", "mini"]);
+    set_questions(
+        &dir,
+        &[
+            asked_by("m55-b", "01QA", None),
+            asked_by("m56-a", "01QB", Some(("teal", ANSWER_ID))),
+        ],
+    );
+    wait_for("the resume", Duration::from_secs(5), || {
+        !ran(&dir).is_empty()
+    });
+    std::thread::sleep(Duration::from_millis(600));
+    let ran = ran(&dir);
+    assert_eq!(ran.len(), 1, "{ran:?}");
+    assert!(
+        ran[0].starts_with("--user --scope --quiet amx resume walk01-m56-a "),
+        "{ran:?}"
+    );
+    assert!(ran[0].contains("m56-a asks\nAnswer: teal"), "{ran:?}");
+}
+
+#[test]
+fn an_answer_to_another_machines_milestone_resumes_nothing_here() {
+    let dir = TempDir::new("parked-two-nuc");
+    let _hub = two_parked(&dir, ["mini", "nuc"]);
+    set_questions(
+        &dir,
+        &[
+            asked_by("m55-b", "01QA", None),
+            asked_by("m56-a", "01QB", Some(("teal", ANSWER_ID))),
+        ],
+    );
+    std::thread::sleep(Duration::from_millis(1000));
+    assert!(ran(&dir).is_empty(), "{:?}", ran(&dir));
+}
+
+#[test]
+fn a_milestones_lost_session_starts_that_milestone_again() {
+    let dir = TempDir::new("parked-two-lost");
+    let _hub = two_parked(&dir, ["mini", "mini"]);
+    set_two_sessions(&dir, None);
+    set_questions(
+        &dir,
+        &[
+            asked_by("m55-b", "01QA", None),
+            asked_by("m56-a", "01QB", Some(("teal", ANSWER_ID))),
+        ],
+    );
+    wait_for("the start", Duration::from_secs(5), || {
+        !ran(&dir).is_empty()
+    });
+    assert_eq!(
+        ran(&dir),
+        ["--user --scope --quiet workflow go walk01 --milestone m56-a --beside"]
+    );
+}
+
+/// A milestone's runner is a file in the project's runs directory: one that
+/// moves here is seen though nothing else in the store changed.
+#[test]
+fn a_changed_runner_in_the_runs_directory_is_a_changed_store() {
+    let dir = TempDir::new("parked-runs-dir");
+    aged_store(&dir);
+    let _hub = two_parked(&dir, ["mini", "nuc"]);
+    set_questions(
+        &dir,
+        &[
+            asked_by("m55-b", "01QA", None),
+            asked_by("m56-a", "01QB", Some(("teal", ANSWER_ID))),
+        ],
+    );
+    store_write(&dir, "01ANSWER.md");
+    // Until the round after the write has settled and mem rests again.
+    wait_for("mem to rest", Duration::from_secs(10), || {
+        let before = mem_calls(&dir);
+        std::thread::sleep(Duration::from_millis(500));
+        mem_calls(&dir) == before
+    });
+    assert!(ran(&dir).is_empty(), "nuc's: {:?}", ran(&dir));
+    set_two_runners(&dir, ["mini", "mini"]);
+    let runs = store_items(&dir).parent().unwrap().join("runs");
+    std::fs::write(runs.join(".m56-a.tmp"), "x").unwrap();
+    std::fs::rename(runs.join(".m56-a.tmp"), runs.join("m56-a.toml")).unwrap();
+    wait_for("the resume", Duration::from_secs(5), || {
+        !ran(&dir).is_empty()
+    });
+    assert!(
+        ran(&dir)[0].contains("amx resume walk01-m56-a "),
+        "{:?}",
+        ran(&dir)
+    );
 }

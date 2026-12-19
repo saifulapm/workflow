@@ -79,10 +79,12 @@ fn bins(dir: &TempDir) -> PathBuf {
             "case \"$1 $2\" in\n\
              'projects --json') cat '{projects}' ;;\n\
              'handoff --project') cat '{handoff}' ;;\n\
+             'roadmap --project') cat '{roadmap}' ;;\n\
              'questions --json') echo '{{\"questions\":[]}}' ;;\n\
              esac",
             projects = dir.join("projects.json").display(),
             handoff = dir.join("handoff.json").display(),
+            roadmap = dir.join("roadmap.json").display(),
         ),
     );
     fixture_bin(
@@ -131,25 +133,26 @@ fn set_handoff(dir: &TempDir, body: &str) {
 }
 
 fn spawn(dir: &TempDir, bin: &Path, api: &str, after_ms: &str) -> Hub {
+    spawn_with(dir, bin, api, after_ms, &[])
+}
+
+fn spawn_with(dir: &TempDir, bin: &Path, api: &str, after_ms: &str, more: &[(&str, &str)]) -> Hub {
     let home = dir.join("home");
     std::fs::create_dir_all(&home).unwrap();
     let socket = dir.join("local.sock");
-    Hub::spawn_env(
-        &home,
-        &[bin],
-        &["local", "--port", "0"],
-        &[
-            ("HUB_PEER_TOKEN", PEER_TOKEN),
-            ("HUB_LOCAL_SOCKET", socket.to_str().unwrap()),
-            ("WORKFLOW_MACHINE", "mini"),
-            ("HUB_STALL_CHECK_MS", "100"),
-            ("HUB_STALL_AFTER_MS", after_ms),
-            ("SLACK_BOT_TOKEN", "xoxb-test"),
-            ("SLACK_APP_TOKEN", "xapp-test"),
-            ("SLACK_USER_ID", "U0SAIFUL"),
-            ("SLACK_API_URL", api),
-        ],
-    )
+    let mut env = vec![
+        ("HUB_PEER_TOKEN", PEER_TOKEN),
+        ("HUB_LOCAL_SOCKET", socket.to_str().unwrap()),
+        ("WORKFLOW_MACHINE", "mini"),
+        ("HUB_STALL_CHECK_MS", "100"),
+        ("HUB_STALL_AFTER_MS", after_ms),
+        ("SLACK_BOT_TOKEN", "xoxb-test"),
+        ("SLACK_APP_TOKEN", "xapp-test"),
+        ("SLACK_USER_ID", "U0SAIFUL"),
+        ("SLACK_API_URL", api),
+    ];
+    env.extend(more);
+    Hub::spawn_env(&home, &[bin], &["local", "--port", "0"], &env)
 }
 
 fn posts_saying(posts: &Mutex<Vec<Value>>, what: &str) -> Vec<Value> {
@@ -409,4 +412,162 @@ fn a_milestone_landed_in_the_cloud_starts_nothing_here() {
     let _hub = spawn(&dir, &bin, &api, "60000");
     std::thread::sleep(Duration::from_millis(1500));
     assert!(started(&dir).is_empty(), "{:?}", started(&dir));
+}
+
+/// One running milestone of walk01 as mem lists it.
+fn run_of(slug: &str, machine: &str, handoff: &str) -> Value {
+    json!({"machine": machine, "id": format!("walk01-{slug}"), "milestone": slug,
+           "since": "2026-12-20T00:00:00Z", "landed": false, "plan_ticked": 1,
+           "plan_total": 5, "handoff": handoff, "handoff_at": null})
+}
+
+/// walk01 set parallel with `runs`, the milestones in `ticked` ticked and
+/// amx listing each session of `amx` as `(slug, live)`. The project's newest
+/// handoff is a parked one, which is no run's of these.
+fn set_parallel(dir: &TempDir, runs: &[Value], ticked: &[&str], amx: &[(&str, bool)]) {
+    let row = json!({
+        "name": "walk01", "checkouts": ["/x"], "roadmap_status": "approved",
+        "milestone": "m55-b", "milestones_done": ticked.len(), "milestones_total": 4,
+        "paused": null, "parallel": true, "runner": null, "runners": runs,
+    });
+    let roadmap: String = ["m55-b", "m56-a", "m57-a", "m58-a"]
+        .iter()
+        .map(|slug| {
+            let tick = if ticked.contains(slug) { "x" } else { " " };
+            format!("- [{tick}] {slug} Title\n")
+        })
+        .collect();
+    let agents: Vec<Value> = amx
+        .iter()
+        .map(|(slug, live)| {
+            let state = if *live { "working" } else { "stopped" };
+            json!({"id": format!("walk01-{slug}"), "state": state, "ended": 0, "created": 5})
+        })
+        .collect();
+    // Renamed into place, so no round reads half a file.
+    for (name, text) in [
+        ("roadmap.json", json!({"text": roadmap}).to_string()),
+        ("amx.json", json!(agents).to_string()),
+        ("projects.json", json!({"projects": [row]}).to_string()),
+    ] {
+        let staged = dir.join(&format!(".{name}"));
+        std::fs::write(&staged, text).unwrap();
+        std::fs::rename(&staged, dir.join(name)).unwrap();
+    }
+    set_handoff(dir, "parked: another milestone's");
+}
+
+#[test]
+fn one_dead_milestone_beside_a_live_one_rings_once_by_its_name() {
+    let dir = TempDir::new("stall-par");
+    let bin = bins(&dir);
+    let runs = [
+        run_of("m55-b", "mini", ""),
+        run_of("m56-a", "mini", "t1 done"),
+    ];
+    set_parallel(&dir, &runs, &[], &[("m55-b", true), ("m56-a", false)]);
+    let (api, posts) = fake_slack();
+    let _hub = spawn(&dir, &bin, &api, "300");
+    wait_for("the stall post", Duration::from_secs(5), || {
+        !posts_saying(&posts, "stalled").is_empty()
+    });
+    std::thread::sleep(Duration::from_millis(1200));
+    let rung = posts_saying(&posts, "stalled");
+    assert_eq!(rung.len(), 1, "{rung:?}");
+    assert_eq!(rung[0]["text"], "walk01: m56-a stalled on mini");
+    let button = &rung[0]["blocks"][1]["elements"][0];
+    let value: Value = serde_json::from_str(button["value"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        (&value["p"], &value["s"]),
+        (&json!("walk01"), &json!("m56-a"))
+    );
+}
+
+/// Two that die each ring, once each.
+#[test]
+fn each_of_two_dead_milestones_rings() {
+    let dir = TempDir::new("stall-par-two");
+    let bin = bins(&dir);
+    let runs = [run_of("m55-b", "mini", ""), run_of("m56-a", "mini", "")];
+    set_parallel(&dir, &runs, &[], &[("m55-b", false), ("m56-a", false)]);
+    let (api, posts) = fake_slack();
+    let _hub = spawn(&dir, &bin, &api, "300");
+    wait_for("both stall posts", Duration::from_secs(5), || {
+        posts_saying(&posts, "stalled").len() >= 2
+    });
+    std::thread::sleep(Duration::from_millis(800));
+    assert_eq!(posts_saying(&posts, "m55-b stalled").len(), 1);
+    assert_eq!(posts_saying(&posts, "m56-a stalled").len(), 1);
+}
+
+#[test]
+fn a_parked_landed_or_other_machines_milestone_rings_no_stall_beside_a_live_one() {
+    let mut landed = run_of("m56-a", "mini", "");
+    landed["landed"] = json!(true);
+    for (case, run, ticked) in [
+        (
+            "parked",
+            run_of("m56-a", "mini", "parked: waiting on #Q1"),
+            &[][..],
+        ),
+        ("landed", landed, &["m56-a"][..]),
+        ("nuc's", run_of("m56-a", "nuc", ""), &[][..]),
+    ] {
+        let dir = TempDir::new(&format!("stall-par-{}", case.trim_end_matches("'s")));
+        let bin = bins(&dir);
+        let runs = [run_of("m55-b", "mini", ""), run];
+        set_parallel(&dir, &runs, ticked, &[("m55-b", true), ("m56-a", false)]);
+        let (api, posts) = fake_slack();
+        let _hub = spawn(&dir, &bin, &api, "200");
+        std::thread::sleep(Duration::from_millis(1200));
+        assert!(posts_saying(&posts, "stalled").is_empty(), "{case}");
+    }
+}
+
+/// A machine that was away holds a store from before the landing: it rings
+/// nothing for a run its replica still shows open until it has caught up.
+#[test]
+fn a_milestone_rings_no_stall_while_the_replica_is_behind_the_store() {
+    let dir = TempDir::new("stall-par-behind");
+    let bin = bins(&dir);
+    let runs = [run_of("m55-b", "mini", ""), run_of("m56-a", "mini", "")];
+    set_parallel(&dir, &runs, &[], &[("m55-b", true), ("m56-a", false)]);
+    let (api, posts) = fake_slack();
+    let store = [
+        ("HUB_STORE_URL", "ws://127.0.0.1:9/store/share"),
+        ("HUB_STORE_TOKEN", "store-token-for-tests"),
+    ];
+    let _hub = spawn_with(&dir, &bin, &api, "200", &store);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(posts_saying(&posts, "stalled").is_empty());
+}
+
+#[test]
+fn a_milestone_run_here_rings_its_landing_while_another_still_runs() {
+    let dir = TempDir::new("landed-par");
+    let bin = bins(&dir);
+    let (a, b) = (run_of("m55-b", "mini", ""), run_of("m56-a", "mini", ""));
+    let live = [("m55-b", true), ("m56-a", true)];
+    set_parallel(&dir, &[a.clone(), b], &[], &live);
+    let (api, posts) = fake_slack();
+    let _hub = spawn(&dir, &bin, &api, "60000");
+    let noted = dir.join("home/state/hub/rung");
+    wait_for("both noted as run here", Duration::from_secs(5), || {
+        std::fs::read_to_string(&noted).is_ok_and(|t| t.matches("open walk01 ").count() == 2)
+    });
+    // m56-a goes to another machine unticked, which is no landing here.
+    set_parallel(&dir, &[a.clone(), run_of("m56-a", "nuc", "")], &[], &live);
+    std::thread::sleep(Duration::from_millis(500));
+    set_parallel(&dir, std::slice::from_ref(&a), &[], &live);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(posts_saying(&posts, "landed").is_empty());
+    // m55-b lands: its runner is cleared and the roadmap ticks it.
+    set_parallel(&dir, &[run_of("m57-a", "mini", "")], &["m55-b"], &live);
+    wait_for("the landed post", Duration::from_secs(5), || {
+        !posts_saying(&posts, "landed").is_empty()
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    let rung = posts_saying(&posts, "landed");
+    assert_eq!(rung.len(), 1, "{rung:?}");
+    assert_eq!(rung[0]["text"], "walk01: m55-b landed on mini");
 }

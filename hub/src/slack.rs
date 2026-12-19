@@ -86,14 +86,35 @@ pub struct Tap {
     pub resume: Option<Resume>,
 }
 
-/// What a stall's Resume button names: the project, and its runner by the
-/// name workflow records.
+/// What a stall's Resume button names: the project, the milestone when it
+/// is a parallel project's, and its runner by the name workflow records.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Resume {
     #[serde(rename = "p")]
     pub project: String,
     #[serde(rename = "m")]
     pub runner: String,
+    #[serde(rename = "s", default, skip_serializing_if = "Option::is_none")]
+    pub milestone: Option<String>,
+}
+
+impl Resume {
+    /// The resume of what `s` runs on `runner`.
+    pub fn of(s: &hubpages::page_home::ProjectSummary, runner: &str) -> Resume {
+        Resume {
+            project: s.name.clone(),
+            runner: runner.to_string(),
+            milestone: s.milestone.clone().filter(|_| s.own_handoff.is_some()),
+        }
+    }
+
+    /// `shop`, or `shop: m56-a` for one milestone of several.
+    pub fn what(&self) -> String {
+        match &self.milestone {
+            Some(milestone) => format!("{}: {milestone}", self.project),
+            None => self.project.clone(),
+        }
+    }
 }
 
 /// A Resume button's `value`: `k` is `resume`, `h` the runner's local hub.
@@ -294,15 +315,11 @@ impl Slack {
     }
 
     /// Posts a stall to the bot's DM with Saiful, with one Resume button
-    /// that names the project and the machine to run it on again.
-    pub fn post_stall(
-        &self,
-        text: &str,
-        project: &str,
-        machine: &str,
-        hub: &str,
-    ) -> Result<Posted> {
-        let value = json!({"k": "resume", "m": machine, "h": hub, "p": project});
+    /// that names what to run again and the machine to run it on.
+    pub fn post_stall(&self, text: &str, resume: &Resume, hub: &str) -> Result<Posted> {
+        let mut value = json!(resume);
+        value["k"] = json!("resume");
+        value["h"] = json!(hub);
         let body = json!({
             "channel": self.user_id,
             "text": cut(text, TEXT_MAX),

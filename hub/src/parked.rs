@@ -20,6 +20,8 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, SystemTime};
 
+use hubpages::live::Runner;
+use hubpages::page_home::{ProjectSummary, summary_of};
 use serde_json::Value;
 
 use crate::proc::{self, Ended};
@@ -331,28 +333,31 @@ fn round(
 ) -> Option<bool> {
     let projects = mem_json(&["projects", "--json"])?;
     let mut changed = false;
-    let runners: HashSet<String> = projects["projects"]
+    // Each run with the milestone it is of in a parallel project, where
+    // several run; a landed one is nobody's to resume.
+    let rows: Vec<ProjectSummary> = projects["projects"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|p| p["runner"]["id"].as_str())
-        .filter(|id| !id.is_empty())
-        .map(str::to_string)
+        .map(summary_of)
         .collect();
+    let runs: Vec<(&ProjectSummary, &Runner)> = rows
+        .iter()
+        .flat_map(ProjectSummary::each_run)
+        .filter_map(|s| Some((s, s.runner.as_ref()?)))
+        .filter(|(_, runner)| !runner.id.is_empty())
+        .collect();
+    let runners: HashSet<String> = runs.iter().map(|(_, r)| r.id.clone()).collect();
     let (told_more, mut settled) = askers(machine, &runners, told, waiting, seeding, live);
     if told_more {
         write_told(told);
     }
-    for project in projects["projects"].as_array().into_iter().flatten() {
-        let (Some(name), Some(runner)) = (project["name"].as_str(), project.get("runner")) else {
-            continue;
-        };
-        let (Some(on), Some(session)) = (runner["machine"].as_str(), runner["id"].as_str()) else {
-            continue;
-        };
-        if on != machine || session.is_empty() {
+    for (s, runner) in runs {
+        let (name, session) = (s.name.as_str(), runner.id.as_str());
+        if runner.machine != machine {
             continue;
         }
+        let milestone = s.milestone.as_deref().filter(|_| s.own_handoff.is_some());
         let Some(questions) = mem_json(&["questions", "--json", "--project", name]) else {
             settled = false;
             continue;
@@ -380,7 +385,7 @@ fn round(
             eprintln!("hub: parked: {name}: every answer is in, resuming {session}");
             // Told only once it was handled: amx that could not say is
             // asked again next round.
-            if !runs::resume(name, session, &message(&asked)) {
+            if !runs::resume(name, milestone, session, &message(&asked)) {
                 settled = false;
                 continue;
             }
@@ -424,8 +429,9 @@ fn mem_store() -> Option<PathBuf> {
 const FRESH: Duration = Duration::from_secs(2);
 
 /// The stamps of the store's projects directory, of each project's
-/// directory (its project.toml names the runner) and of every items
-/// directory (the questions and their answers): each write mem makes is a
+/// directory (its project.toml names the runner), of its runs directory (a
+/// parallel project's runners) and of every items directory (the questions
+/// and their answers): each write mem makes is a
 /// rename into one of them. None when the store is not there or a directory
 /// was written within FRESH, so the round runs.
 fn store_signature() -> Option<String> {
@@ -437,6 +443,7 @@ fn store_signature() -> Option<String> {
         let dir = entry.ok()?.path();
         if dir.is_dir() {
             dirs.push(dir.join("items"));
+            dirs.push(dir.join("runs"));
             dirs.push(dir);
         }
     }

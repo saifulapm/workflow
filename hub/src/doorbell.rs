@@ -36,7 +36,7 @@ use crate::agents::{Agents, Command as AgentCommand};
 use crate::app::App;
 use crate::live::{self, CloudState, Run};
 use crate::memcli::{MemCli, Outcome};
-use crate::page_home::summary_of;
+use crate::page_home::{ProjectSummary, summary_of};
 use crate::route::{Kind, Route};
 
 pub const DEFAULT_POLL: Duration = Duration::from_secs(15);
@@ -174,34 +174,8 @@ impl Doorbell {
                 ));
             }
 
-            match self.stall(mem, &project) {
-                // Keyed by the dead agent and when amx made it, so the resumed
-                // orchestrator's own death rings again, and so does a name amx
-                // forgot and `workflow go` took again.
-                Some((Stall::Died(key), machine)) => {
-                    state.unstarted.remove(name);
-                    if self.record(state, &key) {
-                        self.deliver(&self.event_body("stalled", &machine, name));
-                    }
-                }
-                // The runner's machine does not list its id. Right after
-                // `workflow go` records a runner, that is the moment before the
-                // agent's next report lists it, so it rings only once it has
-                // lasted the grace.
-                Some((Stall::Unstarted(key), machine)) => {
-                    let since = *state
-                        .unstarted
-                        .entry(name.to_string())
-                        .or_insert_with(Instant::now);
-                    if since.elapsed() >= self.poll * UNSTARTED_GRACE_POLLS
-                        && self.record(state, &key)
-                    {
-                        self.deliver(&self.event_body("stalled", &machine, name));
-                    }
-                }
-                None => {
-                    state.unstarted.remove(name);
-                }
+            for run in s.each_run() {
+                self.ring_stall(mem, state, run);
             }
         }
         if quiet_finishes {
@@ -210,27 +184,65 @@ impl Doorbell {
         true
     }
 
-    /// Whether this project has stalled, the seen key to ring it under, and
+    /// Rings once for the run of `s` when it has stalled, by its milestone
+    /// in a parallel project.
+    fn ring_stall(&self, mem: &MemCli, state: &mut State, s: &ProjectSummary) {
+        let name = s.name.as_str();
+        let named = s.milestone.as_ref().filter(|_| s.own_handoff.is_some());
+        let event = named.map_or("stalled".to_string(), |slug| format!("{slug} stalled"));
+        let run = named.map_or(name.to_string(), |slug| format!("{name} {slug}"));
+        match self.stall(mem, s) {
+            // Keyed by the dead agent and when amx made it, so the resumed
+            // orchestrator's own death rings again, and so does a name amx
+            // forgot and `workflow go` took again.
+            Some((Stall::Died(key), machine)) => {
+                state.unstarted.remove(&run);
+                if self.record(state, &key) {
+                    self.deliver(&self.event_body(&event, &machine, name));
+                }
+            }
+            // The runner's machine does not list its id. Right after
+            // `workflow go` records a runner, that is the moment before the
+            // agent's next report lists it, so it rings only once it has
+            // lasted the grace.
+            Some((Stall::Unstarted(key), machine)) => {
+                let since = *state.unstarted.entry(run).or_insert_with(Instant::now);
+                if since.elapsed() >= self.poll * UNSTARTED_GRACE_POLLS && self.record(state, &key)
+                {
+                    self.deliver(&self.event_body(&event, &machine, name));
+                }
+            }
+            None => {
+                state.unstarted.remove(&run);
+            }
+        }
+    }
+
+    /// Whether this run has stalled, the seen key to ring it under, and
     /// its runner's machine. Only a runner whose machine is online and lists
     /// its id dead, or not at all, stalls: an away machine may still be
     /// running it.
-    fn stall(&self, mem: &MemCli, project: &serde_json::Value) -> Option<(Stall, String)> {
-        let s = summary_of(project);
+    fn stall(&self, mem: &MemCli, s: &ProjectSummary) -> Option<(Stall, String)> {
         s.milestone.as_deref()?;
         let runner = s.runner.as_ref()?;
         let run = live::run(Some(runner), &s.name, s.milestone.as_deref(), &*self.agents);
         let Run::Dead(dead) = &run else {
             return None;
         };
-        if !live::idle(&s, &run) {
+        if !live::idle(s, &run) {
             return None;
         }
-        let handoff = mem.refresh(&["handoff", &format!("--project={}", s.name), "--json"]);
-        let handoff = match &*handoff {
-            Outcome::Json(doc) => doc["body"].as_str().unwrap_or_default(),
-            _ => return None,
+        let handoff = match &s.own_handoff {
+            Some(own) => own.clone(),
+            None => {
+                let asked = mem.refresh(&["handoff", &format!("--project={}", s.name), "--json"]);
+                match &*asked {
+                    Outcome::Json(doc) => doc["body"].as_str().unwrap_or_default().to_string(),
+                    _ => return None,
+                }
+            }
         };
-        if !live::stalled(&s, &run, handoff) {
+        if !live::stalled(s, &run, &handoff) {
             return None;
         }
         let stall = match dead {
@@ -352,7 +364,7 @@ const FINISHES_SEEDED: &str = "finished roadmaps seeded";
 /// two minutes at the 15 s poll.
 const UNSTARTED_GRACE_POLLS: u32 = 8;
 
-/// A stalled project, by its seen key.
+/// A stalled run, by its seen key.
 enum Stall {
     /// Its runner's machine lists the orchestrator dead.
     Died(String),
@@ -369,7 +381,7 @@ struct State {
     /// Whether the last attempt to record an id failed, so the log says so once
     /// rather than every fifteen seconds.
     record_failed: bool,
-    /// When each project was first seen stalled with no orchestrator ever
+    /// When each run was first seen stalled with no orchestrator ever
     /// run, so it rings only once that has lasted.
     unstarted: BTreeMap<String, Instant>,
 }

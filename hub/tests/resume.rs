@@ -347,3 +347,33 @@ fn approving_the_roadmap_a_session_asked_about_resumes_it() {
         ))
     );
 }
+
+/// Two milestones of a parallel project wait on one question each: the
+/// answer wakes the session that asked, on its own machine.
+#[test]
+fn an_answer_to_one_of_two_milestones_resumes_that_one_on_its_machine() {
+    let world = World::new("resume-parallel", Value::Null);
+    let run = |slug: &str, machine: &str| {
+        json!({"machine": machine, "id": format!("gamma-{slug}"), "milestone": slug,
+               "since": "2026-12-20T07:00:00Z", "landed": false, "handoff": "parked: on it"})
+    };
+    world.put(
+        "projects.json",
+        json!({"projects": [{"name": "gamma", "roadmap_status": "approved",
+            "checkouts": [], "milestone": "m4-x", "milestones_done": 3,
+            "milestones_total": 5, "parallel": true, "runner": null,
+            "runners": [run("m4-x", "nuc"), run("m5-y", "mini")]}]}),
+    );
+    let hub = world.hub(&[]);
+    assert_eq!(poll(&hub), json!([]));
+    let q1 = |a| question(Q1, "Which port?", Some("gamma-m5-y"), a);
+    let q2 = question(Q2, "Keep the route?", Some("gamma-m4-x"), None);
+    world.questions(&[q1(None), q2.clone()], &[q2, q1(Some("8787"))]);
+    answer(&hub, Q1, "8787");
+    assert_eq!(
+        poll(&hub),
+        json!([{"kind": "sync"},
+            {"kind": "resume", "project": "gamma", "id": "gamma-m5-y", "milestone": "m5-y",
+             "message": format!("{HEAD}#Q1AAAAAA Which port?\nAnswer: 8787")}])
+    );
+}
