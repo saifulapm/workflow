@@ -499,6 +499,20 @@ pub fn unset_runner(project: &str) -> bool {
     silent(&["project", "unset", "runner", "--project", project])
 }
 
+/// `mem project unset runner --milestone <slug>`: the run of one milestone of
+/// a parallel project is over.
+pub fn unset_milestone_runner(project: &str, slug: &str) -> bool {
+    silent(&[
+        "project",
+        "unset",
+        "runner",
+        "--milestone",
+        slug,
+        "--project",
+        project,
+    ])
+}
+
 pub fn unset_paused(project: &str) -> bool {
     silent(&["project", "unset", "paused", "--project", project])
 }

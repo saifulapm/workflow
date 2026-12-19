@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use crate::cloud;
 use crate::gitcmd::Git;
 use crate::memcli;
-use crate::{exit, go, walked, warn};
+use crate::{exit, go, parallel, walked, warn};
 
 /// The repo's trunk, which a project with a trunk of its own moves onto.
 const MAIN: &str = "main";
@@ -46,6 +46,14 @@ pub fn cmd_land() -> i32 {
     };
     let git = Git::at(&dir);
     let on = git.out(&["branch", "--show-current"]).unwrap_or_default();
+    // Several milestones of a parallel project are open at once, so the
+    // branch says which one this is, not the roadmap's first open line.
+    let mut row = row.clone();
+    if row.parallel {
+        row.milestone = memcli::roadmap(&project)
+            .and_then(|text| parallel::open_on(&text, &project, &on))
+            .or(row.milestone);
+    }
     // A milestone ticked by a landing that asked once it was on the app's
     // trunk, because main moved or the app's branch could not follow, lands
     // again from its own branch: what is left is the move onto main.
@@ -116,6 +124,14 @@ pub fn cmd_land() -> i32 {
     }
     let trunk_name = cloud::trunk(&project, &dir.to_string_lossy());
     let trunk_name = trunk_name.as_str();
+    let on_main = || {
+        let main = format!("origin/{MAIN}");
+        git.quiet(&["merge-base", "--is-ancestor", "HEAD", &main])
+    };
+    // A landing that stopped after its push left its claim and its worktree.
+    if ticked && trunk_name == MAIN && row.parallel && on_main() {
+        return finish(&row, &slug, &dir);
+    }
     if ticked && trunk_name == MAIN {
         let next = row.milestone.clone().unwrap_or_default();
         warn(format!(
@@ -126,19 +142,12 @@ pub fn cmd_land() -> i32 {
     }
     // The milestone on main already, its app's branch left behind: only
     // that branch moves.
-    if ticked
-        && git.quiet(&[
-            "merge-base",
-            "--is-ancestor",
-            "HEAD",
-            &format!("origin/{MAIN}"),
-        ])
-    {
+    if ticked && on_main() {
         if let Err(code) = follow_main(&git, &dir, &project, &slug, None) {
             return code;
         }
         carry_outbox(&git, &dir, &[trunk_name, MAIN]);
-        return finish(&project);
+        return finish(&row, &slug, &dir);
     }
     if let Some(line) = claude_line(&git, &format!("origin/{trunk_name}..HEAD")) {
         println!("{line}");
@@ -254,7 +263,7 @@ nothing was pushed to {trunk_name}"
         landed.push(MAIN);
     }
     carry_outbox(&git, &dir, &landed);
-    finish(&project)
+    finish(&row, &slug, &dir)
 }
 
 /// How long a logout may run before land kills it and goes on.
@@ -265,8 +274,13 @@ const LOGOUT_SECONDS: u64 = 30;
 /// that logout itself, Claude Code's safety check blocks it. The line is
 /// read first, because mem needs the tailnet, and the logout prints nothing
 /// of its own, so the line stays the last one. A logout that fails or hangs
-/// never fails the landing.
-fn finish(project: &str) -> i32 {
+/// never fails the landing. A device's milestone of a parallel project is
+/// cleared away instead, and the next one started.
+fn finish(row: &memcli::ProjectRow, slug: &str, dir: &std::path::Path) -> i32 {
+    let project = row.name.as_str();
+    if row.parallel && cloud::this_session().is_none() {
+        return parallel::after_landing(row, slug, dir);
+    }
     let line = next_line(project);
     if cloud::this_session().is_some() {
         log_out_of_tailnet();

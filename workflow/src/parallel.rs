@@ -225,6 +225,85 @@ fn unmake_tree(repo: &Path, project: &str, slug: &str, tree: &Path) {
     git.quiet(&["branch", "-D", &cloud::branch(project, slug)]);
 }
 
+/// The open milestone that `branch`, `cloud/<project>-<slug>`, builds.
+pub fn open_on(roadmap: &str, project: &str, branch: &str) -> Option<String> {
+    let slug = branch.strip_prefix(&cloud::branch(project, ""))?;
+    go::open(roadmap, slug).then(|| slug.to_string())
+}
+
+/// What is left once `slug` is on the trunk and ticked: its claim and its
+/// runner go, then its worktrees on this device, and the next ready milestone
+/// starts in its place. None of it undoes the landing, so a step that fails
+/// is said and the rest go on. `dir` is the worktree that landed, where the
+/// caller may stand, so each step runs from the main checkout.
+pub fn after_landing(row: &ProjectRow, slug: &str, dir: &Path) -> i32 {
+    let project = row.name.as_str();
+    let Some(repo) = worktree::main_checkout(&Git::at(dir)) else {
+        warn(format!("land: {} has no main checkout", dir.display()));
+        return exit::FAILED;
+    };
+    if let Err(why) = std::env::set_current_dir(&repo) {
+        warn(format!("land: cannot enter {}: {why}", repo.display()));
+        return exit::FAILED;
+    }
+    let git = Git::at(&repo);
+    let dropped = claim::list(&git, project).and_then(|claims| {
+        match claims.iter().find(|c| c.milestone == slug) {
+            Some(held) => claim::drop(&git, project, slug, &held.sha),
+            None => Ok(()),
+        }
+    });
+    if let Err(why) = dropped {
+        warn(format!("land: the claim on {slug} stays on origin: {why}"));
+    }
+    if !memcli::unset_milestone_runner(project, slug) {
+        warn(format!("land: mem would not clear the runner of {slug}"));
+    }
+    println!("landed: {slug} of {project}");
+    for kept in clear_trees(&git, project, slug) {
+        println!("land: kept {}", kept.display());
+    }
+    // It takes the landed one's place, so another that still builds here does
+    // not hold it back.
+    let opts = Options {
+        project: Some(project),
+        milestone: None,
+        model: go::DEFAULT_MODEL,
+        effort: go::DEFAULT_EFFORT,
+        beside: true,
+    };
+    match memcli::projects().and_then(|rows| rows.into_iter().find(|r| r.name == project)) {
+        Some(row) => {
+            cmd_go(&opts, false, &row);
+        }
+        None => warn("land: mem cannot list its projects; run workflow go yourself"),
+    }
+    exit::OK
+}
+
+/// Remove each worktree under the run's folder that holds no uncommitted
+/// file, and name the others. Walks keep their logs and images in plain
+/// folders beside them, which stay.
+fn clear_trees(git: &Git, project: &str, slug: &str) -> Vec<PathBuf> {
+    let Some(run) = run_folder(project, slug).and_then(|run| run.canonicalize().ok()) else {
+        return Vec::new();
+    };
+    let listed = git
+        .out(&["worktree", "list", "--porcelain"])
+        .unwrap_or_default();
+    let mut kept: Vec<PathBuf> = listed
+        .lines()
+        .filter_map(|line| line.strip_prefix("worktree "))
+        .map(PathBuf::from)
+        .filter(|tree| tree.starts_with(&run))
+        .collect();
+    kept.retain(|tree| !worktree::remove_clean(git, tree));
+    // Its commits are on the trunk. git keeps a branch that a kept worktree
+    // is on.
+    git.quiet(&["branch", "-D", &cloud::branch(project, slug)]);
+    kept
+}
+
 pub fn cmd_go(opts: &Options, dry_run: bool, row: &ProjectRow) -> i32 {
     let project = row.name.as_str();
     let refuse = |why: String| {

@@ -138,6 +138,16 @@ pub fn cmd_worktree_remove() -> i32 {
     exit::OK
 }
 
+/// Remove the worktree `tree` when no file in it, its submodules' included, is
+/// uncommitted or untracked; whether it went. `git` is at another checkout.
+pub fn remove_clean(git: &Git, tree: &Path) -> bool {
+    let clean = Git::at(tree).capture(&["status", "--porcelain", "--ignore-submodules=none"]);
+    // git removes a worktree holding a submodule only when forced.
+    clean.ok
+        && clean.stdout.is_empty()
+        && git.quiet(&["worktree", "remove", "--force", &tree.to_string_lossy()])
+}
+
 /// Link the trunk's root node_modules into `dir` and copy the rest: each
 /// folder with a tracked package.json or composer.json may hold its own.
 fn bring_installs(trunk: &Path, dir: &Path) {

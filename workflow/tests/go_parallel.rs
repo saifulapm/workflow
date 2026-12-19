@@ -59,9 +59,16 @@ dir=$(dirname "$0")
 echo "$*" >>"$dir/mem.log"
 case "$1" in
 projects) cat "$dir/projects.json" ;;
-roadmap) cat "$dir/../roadmap.md" ;;
+roadmap)
+	[ "$2" = --tick ] && { sed -i "s/^- \[ \] $3 /- [x] $3 /" "$dir/../roadmap.md"; exit; }
+	cat "$dir/../roadmap.md" ;;
 finding) [ -f "$dir/findings-$5.json" ] && cat "$dir/findings-$5.json" || echo '{"items":[]}' ;;
-project) [ "$2" = set ] ;;
+project)
+	[ "$2" = current ] || exit 0
+	printf '{"id":"01G","name":"gamma","root":"%s","verify":"%s"}' \
+		"$(git rev-parse --show-toplevel)" "$(cat "$dir/verify" 2>/dev/null || echo true)" ;;
+log) cat "$dir/log.json" ;;
+sync) echo '{"sync":"performed"}' ;;
 handoff) cat "$dir/handoff-$MEM_MILESTONE.md" 2>/dev/null ;;
 *) exit 1 ;;
 esac
@@ -540,4 +547,185 @@ fn a_run_stopped_at_its_six_hours_is_carried_on() {
         .put("nuc/handoff-m55-b.md", "parked: 6-hour stop, at t4\n");
 
     assert_eq!(said(&w.go("nuc", &[])), "gamma-m55-b\n");
+}
+
+impl World {
+    /// The milestone's work, committed in its worktree and walked.
+    fn build(&self, device: &str, slug: &str) -> PathBuf {
+        let tree = tree(self, device, slug);
+        std::fs::write(tree.join(format!("{slug}.txt")), "built\n").unwrap();
+        self.git(&tree, &["add", "."]);
+        self.git(&tree, &["commit", "-q", "-m", &format!("Build {slug}")]);
+        let sha = self.git(&tree, &["rev-parse", "HEAD"]);
+        self.work.put(
+            &format!("{device}/log.json"),
+            &format!(
+                r#"{{"items":[{{"id":"01KXXXXXXXXXXXXXXXXXXXXXXX","project":"gamma","title":"walked {slug} at {sha}"}}]}}"#
+            ),
+        );
+        tree
+    }
+
+    /// `workflow land` as the milestone's orchestrator runs it, standing in
+    /// its worktree.
+    fn land(&self, device: &str, slug: &str) -> Output {
+        let command = self.command(device, &[]);
+        let mut land = Command::new(command.get_program());
+        for (key, value) in command.get_envs() {
+            match value {
+                Some(value) => land.env(key, value),
+                None => land.env_remove(key),
+            };
+        }
+        land.arg("land")
+            .env_remove("WORKFLOW_ALLOW_PUSH")
+            .env_remove("CLAUDE_CODE_REMOTE_SESSION_ID")
+            .current_dir(tree(self, device, slug))
+            .output()
+            .unwrap()
+    }
+
+    fn on_main(&self) -> Vec<String> {
+        let log = self.git(
+            &self.work.at("origin.git"),
+            &["log", "--format=%p|%s", "main"],
+        );
+        // A merge commit would show two parents before the bar.
+        log.lines()
+            .map(|line| {
+                let (parents, subject) = line.split_once('|').unwrap();
+                assert!(!parents.contains(' '), "a merge commit: {line}");
+                subject.to_string()
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn two_milestones_of_one_device_both_land_on_main() {
+    let w = World::new("par-both", ROADMAP);
+    assert_eq!(said(&w.go("nuc", &[])), "gamma-m55-b\n");
+    assert_eq!(said(&w.go("nuc", &["--beside"])), "gamma-m56-a\n");
+    w.build("nuc", "m55-b");
+
+    // The roadmap's first open line is m55-b; m56-a lands by its branch.
+    w.build("nuc", "m56-a");
+    let first = w.land("nuc", "m56-a");
+    assert_eq!(first.status.code(), Some(0), "{}", complained(&first));
+    assert!(
+        said(&first).contains("landed: m56-a of gamma"),
+        "{}",
+        said(&first)
+    );
+    assert!(said(&first).contains("nothing ready: m55-c waits on m55-b"));
+    assert_eq!(w.claims(), ["claim/gamma-m55-b"]);
+
+    let tree = tree(&w, "nuc", "m55-b");
+    let sha = w.git(&tree, &["rev-parse", "HEAD"]);
+    w.work.put(
+        "nuc/log.json",
+        &format!(
+            r#"{{"items":[{{"id":"01KXXXXXXXXXXXXXXXXXXXXXXX","project":"gamma","title":"walked m55-b at {sha}"}}]}}"#
+        ),
+    );
+    let second = w.land("nuc", "m55-b");
+    assert_eq!(second.status.code(), Some(0), "{}", complained(&second));
+
+    assert_eq!(w.on_main(), ["Build m55-b", "Build m56-a", "start"]);
+    let roadmap = w.work.read("roadmap.md");
+    assert!(roadmap.contains("- [x] m55-b"), "{roadmap}");
+    assert!(roadmap.contains("- [x] m56-a"), "{roadmap}");
+    // What waited on it starts in its place.
+    assert!(said(&second).contains("gamma-m55-c\n"), "{}", said(&second));
+    assert_eq!(w.claims(), ["claim/gamma-m55-c"]);
+}
+
+#[test]
+fn a_landing_clears_its_worktrees_and_keeps_its_walk() {
+    let w = World::new("par-clear", ROADMAP);
+    assert_eq!(said(&w.go("nuc", &[])), "gamma-m55-b\n");
+    let tree = w.build("nuc", "m55-b");
+    let run = "nuc/home/.cache/gamma-m55-b";
+    w.work.put(&format!("{run}/walk.log"), "step 1\n");
+    w.work.put(&format!("{run}/step-1.png"), "png\n");
+    let main = w.checkout("nuc");
+    let walk = w.work.at(&format!("{run}/walk"));
+    w.git(
+        &main,
+        &["worktree", "add", "-q", "--detach", walk.to_str().unwrap()],
+    );
+
+    let out = w.land("nuc", "m55-b");
+
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    assert!(!tree.exists());
+    assert!(!walk.exists());
+    let listed = w.git(&main, &["worktree", "list"]);
+    assert!(!listed.contains("gamma-m55-b"), "{listed}");
+    assert_eq!(w.work.read(&format!("{run}/walk.log")), "step 1\n");
+    assert_eq!(w.work.read(&format!("{run}/step-1.png")), "png\n");
+    let calls = w.work.read("nuc/mem.log");
+    assert!(
+        calls.contains("project unset runner --milestone m55-b --project gamma"),
+        "{calls}"
+    );
+}
+
+#[test]
+fn a_worktree_with_an_uncommitted_file_stays_and_is_named() {
+    let w = World::new("par-kept", ROADMAP);
+    assert_eq!(said(&w.go("nuc", &[])), "gamma-m55-b\n");
+    let tree = w.build("nuc", "m55-b");
+    // The tree is clean when land starts; its test command leaves a file.
+    w.work.put("nuc/verify", "echo left >left.txt");
+
+    let out = w.land("nuc", "m55-b");
+
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    assert!(tree.join("left.txt").exists());
+    let kept = format!("land: kept {}", tree.canonicalize().unwrap().display());
+    assert!(said(&out).contains(&kept), "{}", said(&out));
+    assert!(!w.claims().contains(&"claim/gamma-m55-b".to_string()));
+}
+
+#[test]
+fn a_worktree_with_a_submodule_goes_too() {
+    let w = World::new("par-submodule", ROADMAP);
+    let main = w.checkout("nuc");
+    let engine = w.work.mkdir("engine");
+    w.git(&engine, &["init", "-q"]);
+    w.git(&engine, &["commit", "-q", "--allow-empty", "-m", "engine"]);
+    let engine = engine.to_str().unwrap();
+    let file = "protocol.file.allow=always";
+    w.git(
+        &main,
+        &["-c", file, "submodule", "--quiet", "add", engine, "engine"],
+    );
+    w.git(&main, &["commit", "-q", "-m", "Add the engine"]);
+    w.git(&main, &["push", "-q", "origin", "HEAD:main"]);
+    assert_eq!(said(&w.go("nuc", &[])), "gamma-m55-b\n");
+    let tree = w.build("nuc", "m55-b");
+    assert!(tree.join("engine/.git").exists());
+
+    let out = w.land("nuc", "m55-b");
+
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    assert!(!tree.exists(), "{}", said(&out));
+}
+
+#[test]
+fn a_landing_that_died_after_its_push_is_finished_by_the_next() {
+    let w = World::new("par-again", ROADMAP);
+    assert_eq!(said(&w.go("nuc", &[])), "gamma-m55-b\n");
+    let tree = w.build("nuc", "m55-b");
+    w.git(&tree, &["push", "-q", "origin", "HEAD:main"]);
+    w.work
+        .put("roadmap.md", &ROADMAP.replace("- [ ] m55-b", "- [x] m55-b"));
+
+    let out = w.land("nuc", "m55-b");
+
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    assert!(!tree.exists());
+    assert_eq!(w.on_main(), ["Build m55-b", "start"]);
+    assert_eq!(w.claims(), ["claim/gamma-m55-c"]);
 }
