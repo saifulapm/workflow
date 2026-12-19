@@ -1,186 +1,12 @@
-//! `workflow go` in a project set parallel, through the real binary. Two
-//! clones of one bare origin stand for two devices, each with a mem and an
-//! amx of its own: scripts that record their calls.
+//! `workflow go` in a project set parallel, through the real binary, on two
+//! devices.
 
-#[path = "../src/scratch.rs"]
-mod scratch;
+mod devices;
 
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
+use std::process::Child;
 
-use scratch::Scratch;
-
-const ROADMAP: &str = "\
-# roadmap: gamma
-
-- [x] m55-a One
-- [ ] m55-b Two  [after: m55-a]
-- [ ] m55-c Three  [after: m55-b]
-- [ ] m56-a Four  [after: m55-a]
-";
-
-/// An origin whose main holds one commit, and the clones `nuc` and `mini`.
-struct World {
-    work: Scratch,
-}
-
-impl World {
-    fn new(tag: &str, roadmap: &str) -> World {
-        let work = Scratch::new(tag);
-        work.put(
-            "gitconfig",
-            "[user]\n\tname = t\n\temail = t@t\n[init]\n\tdefaultBranch = main\n\
-[protocol \"file\"]\n\tallow = always\n",
-        );
-        work.put("roadmap.md", roadmap);
-        let w = World { work };
-        let origin = w.work.at("origin.git");
-        let origin = origin.to_str().unwrap();
-        w.git(w.work.path(), &["init", "-q", "--bare", origin]);
-        for device in ["nuc", "mini"] {
-            let clone = w.checkout(device);
-            let clone_arg = clone.to_str().unwrap();
-            w.git(w.work.path(), &["clone", "-q", origin, clone_arg]);
-            if device == "nuc" {
-                w.work.put("nuc/gamma/shared.txt", "one\n");
-                w.git(&clone, &["add", "."]);
-                w.git(&clone, &["commit", "-q", "-m", "start"]);
-                w.git(&clone, &["push", "-q", "origin", "HEAD:main"]);
-            }
-            w.work.put(
-                &format!("{device}/projects.json"),
-                &format!(
-                    r#"{{"projects":[{{"name":"gamma","parallel":true,"checkouts":["{clone_arg}"],"roadmap_status":"approved"}}]}}"#
-                ),
-            );
-            w.work.script(
-                &format!("{device}/mem"),
-                r#"
-dir=$(dirname "$0")
-echo "$*" >>"$dir/mem.log"
-case "$1" in
-projects) cat "$dir/projects.json" ;;
-roadmap)
-	[ "$2" = --tick ] && { sed -i "s/^- \[ \] $3 /- [x] $3 /" "$dir/../roadmap.md"; exit; }
-	cat "$dir/../roadmap.md" ;;
-finding) [ -f "$dir/findings-$5.json" ] && cat "$dir/findings-$5.json" || echo '{"items":[]}' ;;
-project)
-	[ "$2" = current ] || exit 0
-	printf '{"id":"01G","name":"gamma","root":"%s","verify":"%s"}' \
-		"$(git rev-parse --show-toplevel)" "$(cat "$dir/verify" 2>/dev/null || echo true)" ;;
-log) cat "$dir/log.json" ;;
-sync)
-	# What another machine wrote arrives with a sync, unless it is stuck.
-	if [ -f "$dir/stuck" ]; then
-		echo '{"sync":"not performed","outbox":2,"detail":"outbox 2, which the hub has not taken yet"}'
-	else
-		[ -f "$dir/arrives.md" ] && mv "$dir/arrives.md" "$dir/../roadmap.md"
-		echo '{"sync":"performed","outbox":0}'
-	fi ;;
-handoff) cat "$dir/handoff-$MEM_MILESTONE.md" 2>/dev/null ;;
-*) exit 1 ;;
-esac
-"#,
-            );
-            w.work.script(
-                &format!("{device}/amx"),
-                r#"
-dir=$(dirname "$0")
-echo "$*" >>"$dir/amx.log"
-case "$1" in
-ls) printf '['; paste -sd, "$dir/agents" 2>/dev/null; printf ']' ;;
-new)
-	[ -f "$dir/new-fails" ] && { cat "$dir/new-fails" >&2; exit 1; }
-	[ -f "$dir/new-kills" ] && kill -9 "$PPID" && exit 1
-	printf '{"id":"%s","state":"working","task":"/goal Milestone %s of gamma is landed."}\n' \
-		"$3" "${3#gamma-}" >>"$dir/agents"
-	echo "started $3"
-	;;
-esac
-"#,
-            );
-        }
-        w
-    }
-
-    fn checkout(&self, device: &str) -> PathBuf {
-        self.work.at(&format!("{device}/gamma"))
-    }
-
-    fn command(&self, device: &str, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_workflow"));
-        command
-            .args(["go", "gamma"])
-            .args(args)
-            .env("WORKFLOW_MEM", self.work.at(&format!("{device}/mem")))
-            .env("WORKFLOW_AMX", self.work.at(&format!("{device}/amx")))
-            .env("WORKFLOW_MACHINE", device)
-            .env("HOME", self.work.mkdir(&format!("{device}/home")))
-            .env("XDG_STATE_HOME", self.work.at(&format!("{device}/state")))
-            .env("GIT_CONFIG_GLOBAL", self.work.at("gitconfig"))
-            .env_remove("AMX_ID")
-            .env_remove("MEM_MILESTONE")
-            .current_dir(self.work.path())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        command
-    }
-
-    fn go(&self, device: &str, args: &[&str]) -> Output {
-        self.command(device, args).output().unwrap()
-    }
-
-    fn git(&self, dir: &Path, args: &[&str]) -> String {
-        let out = Command::new("git")
-            .args(args)
-            .current_dir(dir)
-            .env("GIT_CONFIG_GLOBAL", self.work.at("gitconfig"))
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8_lossy(&out.stdout).trim().to_string()
-    }
-
-    /// The claims origin holds, by branch name.
-    fn claims(&self) -> Vec<String> {
-        let refs = self.git(
-            &self.work.at("origin.git"),
-            &[
-                "for-each-ref",
-                "--format=%(refname:short)",
-                "refs/heads/claim",
-            ],
-        );
-        refs.lines().map(str::to_string).collect()
-    }
-
-    /// The agents amx was asked to start on a device.
-    fn started(&self, device: &str) -> Vec<String> {
-        let log = format!("{device}/amx.log");
-        if !self.work.has(&log) {
-            return Vec::new();
-        }
-        self.work
-            .read(&log)
-            .lines()
-            .filter_map(|line| line.strip_prefix("new --name "))
-            .filter_map(|rest| rest.split_whitespace().next())
-            .map(str::to_string)
-            .collect()
-    }
-}
-
-fn said(out: &Output) -> String {
-    String::from_utf8_lossy(&out.stdout).to_string()
-}
-
-fn complained(out: &Output) -> String {
-    String::from_utf8_lossy(&out.stderr).to_string()
-}
+use devices::{ROADMAP, World, complained, said, tree};
 
 #[test]
 fn a_second_device_takes_the_ready_milestone_of_another_group() {
@@ -359,12 +185,6 @@ fn open_findings_of_the_milestone_it_builds_on_hold_it_back() {
         "{why}"
     );
     assert!(w.claims().is_empty());
-}
-
-/// A milestone's worktree on a device.
-fn tree(w: &World, device: &str, slug: &str) -> PathBuf {
-    w.work
-        .at(&format!("{device}/home/.cache/gamma-{slug}/tree"))
 }
 
 #[test]
@@ -555,58 +375,6 @@ fn a_run_stopped_at_its_six_hours_is_carried_on() {
         .put("nuc/handoff-m55-b.md", "parked: 6-hour stop, at t4\n");
 
     assert_eq!(said(&w.go("nuc", &[])), "gamma-m55-b\n");
-}
-
-impl World {
-    /// The milestone's work, committed in its worktree and walked.
-    fn build(&self, device: &str, slug: &str) -> PathBuf {
-        let tree = tree(self, device, slug);
-        std::fs::write(tree.join(format!("{slug}.txt")), "built\n").unwrap();
-        self.git(&tree, &["add", "."]);
-        self.git(&tree, &["commit", "-q", "-m", &format!("Build {slug}")]);
-        let sha = self.git(&tree, &["rev-parse", "HEAD"]);
-        self.work.put(
-            &format!("{device}/log.json"),
-            &format!(
-                r#"{{"items":[{{"id":"01KXXXXXXXXXXXXXXXXXXXXXXX","project":"gamma","title":"walked {slug} at {sha}"}}]}}"#
-            ),
-        );
-        tree
-    }
-
-    /// `workflow land` as the milestone's orchestrator runs it, standing in
-    /// its worktree.
-    fn land(&self, device: &str, slug: &str) -> Output {
-        let command = self.command(device, &[]);
-        let mut land = Command::new(command.get_program());
-        for (key, value) in command.get_envs() {
-            match value {
-                Some(value) => land.env(key, value),
-                None => land.env_remove(key),
-            };
-        }
-        land.arg("land")
-            .env_remove("WORKFLOW_ALLOW_PUSH")
-            .env_remove("CLAUDE_CODE_REMOTE_SESSION_ID")
-            .current_dir(tree(self, device, slug))
-            .output()
-            .unwrap()
-    }
-
-    fn on_main(&self) -> Vec<String> {
-        let log = self.git(
-            &self.work.at("origin.git"),
-            &["log", "--format=%p|%s", "main"],
-        );
-        // A merge commit would show two parents before the bar.
-        log.lines()
-            .map(|line| {
-                let (parents, subject) = line.split_once('|').unwrap();
-                assert!(!parents.contains(' '), "a merge commit: {line}");
-                subject.to_string()
-            })
-            .collect()
-    }
 }
 
 #[test]
