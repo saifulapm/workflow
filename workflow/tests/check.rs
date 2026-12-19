@@ -74,7 +74,8 @@ case "$*" in
     [ -e "$dir/plan.md" ] || { echo "mem: no stored plan 'checks-next'" >&2; exit 1; }
     cat "$dir/plan.md" ;;
   "roadmap --project workflow")
-    [ -f "$dir/roadmap.md" ] && cat "$dir/roadmap.md" ;;
+    [ -f "$dir/roadmap-refused" ] && { echo "mem: refused" >&2; exit 1; }
+    [ ! -f "$dir/roadmap.md" ] || cat "$dir/roadmap.md" ;;
   "roadmap --project workflow --untick checks-next")
     sed -i 's/^- \[x\] checks-next /- [ ] checks-next /' "$dir/roadmap.md" ;;
   "plan checks-next --project workflow --stdin")
@@ -84,6 +85,8 @@ case "$*" in
     [ -f "$dir/c3.md" ] || { echo "mem: no stored plan 'c3-walks'" >&2; exit 1; }
     cat "$dir/c3.md" ;;
   "wiki spec-retro#c3 --project workflow") cat "$dir/spec.md" ;;
+  "wiki spec-retro#gone --project workflow")
+    echo "mem: no section 'gone' in spec-retro" >&2; exit 1 ;;
   *) echo "fake mem: unexpected $*" >&2; exit 9 ;;
 esac
 "#,
@@ -394,4 +397,42 @@ fn a_refill_passes_over_the_lessons_an_open_milestones_plan_holds() {
             format!("### 3. {}", HEADINGS[1]),
         ]
     );
+}
+
+/// A section's anchor holds its heading's ids, so an id added to the heading
+/// breaks the plans that cite it: two of k1's four no longer resolve. The
+/// refill runs after the tick, so a failure there left checks-next closed.
+#[test]
+fn a_spec_section_that_is_gone_is_named_and_stops_nothing() {
+    let w = world("check-spec-gone");
+    w.put("roadmap.md", C3_OPEN);
+    w.put(
+        "c3.md",
+        &C3.replace("spec-retro#c3", "spec-retro#gone, spec-retro#c3"),
+    );
+    w.put("spec.md", SPEC);
+    let out = add(&w, HEADINGS[4]);
+    assert_eq!(
+        stdout(&out),
+        format!("skipped, c3-walks builds it: {}\n", HEADINGS[4]),
+        "{}",
+        stderr(&out)
+    );
+    assert!(
+        stderr(&out).contains("mem cannot read c3-walks's spec spec-retro#gone"),
+        "{}",
+        stderr(&out)
+    );
+    let out = refill(&w);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(stdout(&out).ends_with("checks-next holds 3\n"), "{out:?}");
+}
+
+#[test]
+fn a_roadmap_mem_cannot_read_adds_nothing() {
+    let w = world("check-roadmap-refused");
+    w.put("roadmap-refused", "");
+    let out = add(&w, PLAN_VALUES);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(!w.at("plan.md").exists());
 }

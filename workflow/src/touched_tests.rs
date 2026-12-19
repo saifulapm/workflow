@@ -35,7 +35,7 @@ const NEAREST: usize = 40;
 /// What a test is written in; a golden or a fixture beside it is none.
 const CODE: &[&str] = &[
     "ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts", "rs", "sh", "py", "go", "php", "rb",
-    "swift", "kt", "java",
+    "swift", "kt", "java", "dart", "bats", "exs",
 ];
 
 /// What a diff line gives to look for: quoted strings, and for a removed

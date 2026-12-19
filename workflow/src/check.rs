@@ -227,7 +227,7 @@ fn milestones(roadmap: &str) -> impl Iterator<Item = (bool, &str)> {
 /// Spec line names. Such a lesson's Check is that milestone's to build;
 /// checks-next built four of c3-walks' five behaviours first.
 fn citing() -> Result<Vec<(String, Vec<String>)>, String> {
-    let roadmap = memcli::roadmap(PROJECT).unwrap_or_default();
+    let roadmap = memcli::roadmap(PROJECT).ok_or("mem cannot read workflow's roadmap")?;
     let mut found = Vec::new();
     for (_, slug) in milestones(&roadmap).filter(|(done, slug)| !done && *slug != SLUG) {
         let Some(plan) = memcli::stored_plan(PROJECT, slug)
@@ -241,9 +241,15 @@ fn citing() -> Result<Vec<(String, Vec<String>)>, String> {
             .filter_map(|line| line.strip_prefix("Spec: "))
             .flat_map(|line| line.split(','))
         {
-            let text = memcli::wiki(PROJECT, section.trim())
-                .ok_or_else(|| format!("mem cannot read {slug}'s spec, {}", section.trim()))?;
-            dates.extend(text.lines().flat_map(lesson_dates));
+            let section = section.trim();
+            // An anchor holds its heading's ids, so a heading edited since
+            // the plan was cut is gone; that stops no other Check.
+            match memcli::wiki(PROJECT, section) {
+                Some(text) => dates.extend(text.lines().flat_map(lesson_dates)),
+                None => warn(format!(
+                    "check: mem cannot read {slug}'s spec {section}; the lessons it cites are not held back"
+                )),
+            }
         }
         let decisions = plan
             .lines()
