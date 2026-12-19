@@ -1105,6 +1105,9 @@ fn end(tmux: &Tmux, name: &str) -> Outcome {
         "kill-session",
     ) {
         Ok(()) => Outcome::done(String::new()),
+        // tmux closes a session itself once its wall is dead, often before
+        // it is asked to: the job has ended either way.
+        Err(_) if !tmux.has(name) => Outcome::done(String::new()),
         Err(failed) => failed,
     }
 }

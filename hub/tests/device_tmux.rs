@@ -405,6 +405,33 @@ fn a_later_session_keeps_the_folder_and_moves_to_the_branch_s_new_tip() {
     rig.read_until(rig.worktree().to_str().unwrap());
 }
 
+/// Ending a job kills its wall first, and tmux closes a session whose pane
+/// died: the session is often gone before `kill-session` asks for it.
+#[test]
+fn an_end_whose_session_closes_by_itself_first_answers_0() {
+    let rig = rig();
+    let tools = rig.home.join("tools");
+    common::fixture_bin(
+        &tools,
+        "tmux",
+        "i=0\n\
+         while [ \"$3\" = kill-session ] && [ $i -lt 100 ] && /usr/bin/tmux \"$1\" \"$2\" has-session; do\n\
+         sleep 0.05; i=$((i + 1))\n\
+         done\n\
+         exec /usr/bin/tmux \"$@\"",
+    );
+    std::fs::write(
+        rig.state.join("path"),
+        format!("{}:/usr/bin:/bin", tools.display()),
+    )
+    .unwrap();
+    rig.walk(&["send", "echo up"]);
+    rig.read_until("up");
+    let ended = rig.walk(&["end"]);
+    assert_eq!(ended["exit"], 0, "{ended}");
+    assert!(rig.sessions().is_empty(), "{:?}", rig.sessions());
+}
+
 #[test]
 fn a_submodule_is_checked_out_by_the_session_s_first_line() {
     let rig = rig();
@@ -581,13 +608,17 @@ fn an_idle_job_is_ended() {
 #[test]
 fn a_job_in_use_ends_at_the_cap_and_the_thread_is_told_once() {
     let rig = rig_env(&[("HUB_DEVICE_JOB_CAP_MS", "2000")]);
-    let until = Instant::now() + Duration::from_secs(6);
+    assert_eq!(rig.walk(&["send", "true"])["exit"], 0);
+    // The cap counts from that call, so one begun 2 s after its answer is
+    // past it, however slow the machine.
+    let first = Instant::now();
     let told = loop {
+        let past = first.elapsed() >= Duration::from_secs(2);
         let answer = rig.walk(&["send", "true"]);
         if answer["exit"] != 0 {
             break answer;
         }
-        assert!(Instant::now() < until, "the job never hit its cap");
+        assert!(!past, "a call past the cap was taken");
         std::thread::sleep(Duration::from_millis(200));
     };
     assert_eq!(told["exit"], 2, "{told}");
