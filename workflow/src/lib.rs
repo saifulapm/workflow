@@ -5,6 +5,7 @@
 //!   workflow hook            the body of a git hook stub
 //!   workflow install         write the embedded skills, agents and hook stubs
 //!   workflow go              start the orchestrator for a project's next milestone
+//!   workflow turn            take or give the walk turn of a parallel project
 //!   workflow switch          move this machine's memory onto the Cloudflare store
 //!
 //! Exit codes are a contract; `workflow help` prints them.
@@ -46,6 +47,7 @@ pub mod shopify;
 pub mod suite_hook;
 pub mod switch;
 pub mod touched_tests;
+pub mod turn;
 pub mod wait;
 pub mod walked;
 pub mod watch;
@@ -143,6 +145,7 @@ pub fn run(cli: Cli) -> i32 {
         Command::Hook { name, stub, args } => hook::cmd_hook(&name, stub.as_deref(), &args),
         Command::Install => install::cmd_install(),
         Command::Land => land::cmd_land(),
+        Command::Turn { action } => turn::cmd_turn(&action),
         Command::WaitAnswer { ids } => wait::cmd_wait(&ids),
         Command::Watch { quiet, paths } => watch::cmd_watch(&quiet, &paths),
         Command::TouchedTests { since } => touched_tests::cmd_touched_tests(&since),

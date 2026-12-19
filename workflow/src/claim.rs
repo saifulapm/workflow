@@ -61,7 +61,11 @@ pub fn take(
     over: Option<&Claim>,
 ) -> Result<Option<String>, String> {
     let name = format!("{}{slug}", prefix(project));
-    let sha = commit(git, project, slug, machine, run)?;
+    let sha = commit(
+        git,
+        &format!("claim {project} {slug}"),
+        &[("machine", machine), ("run", run)],
+    )?;
     // An empty lease holds only while origin has no such branch.
     let held = over.map_or("", |claim| claim.sha.as_str());
     let lease = format!("--force-with-lease={name}:{held}");
@@ -92,31 +96,18 @@ pub fn drop(git: &Git, project: &str, slug: &str, sha: &str) -> Result<(), Strin
 /// The run that made `claim`, read from its commit.
 pub fn holder(git: &Git, project: &str, claim: &Claim) -> Option<Holder> {
     let name = format!("{}{}", prefix(project), claim.milestone);
-    // Two runs may fetch in one checkout, so neither writes FETCH_HEAD.
-    git.quiet(&["fetch", "-q", "--no-write-fetch-head", "origin", &name]);
-    let message = git.out(&["log", "-1", "--format=%B", &claim.sha])?;
-    let field = |key: &str| {
-        message
-            .lines()
-            .find_map(|line| line.strip_prefix(key))
-            .map(|value| value.trim().to_string())
-    };
+    let message = message(git, &name, &claim.sha)?;
     Some(Holder {
-        machine: field("machine:")?,
-        run: field("run:")?,
+        machine: field(&message, "machine")?,
+        run: field(&message, "run")?,
     })
 }
 
-/// The claim commit. Two claims made in one second by runs of one name would
-/// be the same commit, and the second push of it would pass as already up to
+/// A commit on an empty tree that names a run: `title`, then one `key: value`
+/// line for each field. Two made in one second by runs of one name would be
+/// the same commit, and the second push of it would pass as already up to
 /// date, so each message carries bytes of its own.
-fn commit(
-    git: &Git,
-    project: &str,
-    slug: &str,
-    machine: &str,
-    run: &str,
-) -> Result<String, String> {
+pub fn commit(git: &Git, title: &str, fields: &[(&str, &str)]) -> Result<String, String> {
     let tree = git
         .out(&["hash-object", "-w", "-t", "tree", "/dev/null"])
         .ok_or("git cannot write an empty tree")?;
@@ -128,8 +119,10 @@ fn commit(
                 .unwrap_or_default();
             format!("{}-{}", std::process::id(), now.as_nanos())
         });
-    let message =
-        format!("claim {project} {slug}\n\nmachine: {machine}\nrun: {run}\nnonce: {nonce}");
+    let mut message = format!("{title}\n");
+    for (key, value) in fields.iter().chain(&[("nonce", nonce.as_str())]) {
+        message.push_str(&format!("\n{key}: {value}"));
+    }
     let made = git.capture(&[
         "-c",
         "user.name=workflow",
@@ -147,12 +140,27 @@ fn commit(
     }
 }
 
-fn push_from(git: &Git, refspec: &str, lease: &str) -> Result<(), String> {
+/// The message of the commit `sha` at `name` on origin.
+pub fn message(git: &Git, name: &str, sha: &str) -> Option<String> {
+    // Two runs may fetch in one checkout, so neither writes FETCH_HEAD.
+    git.quiet(&["fetch", "-q", "--no-write-fetch-head", "origin", name]);
+    git.out(&["log", "-1", "--format=%B", sha])
+}
+
+/// A field [`commit`] wrote.
+pub fn field(message: &str, key: &str) -> Option<String> {
+    message
+        .lines()
+        .find_map(|line| line.strip_prefix(key)?.strip_prefix(':'))
+        .map(|value| value.trim().to_string())
+}
+
+pub fn push_from(git: &Git, refspec: &str, lease: &str) -> Result<(), String> {
     let dir = git.toplevel().ok_or("not a git checkout")?;
     push(&dir, refspec, Some(lease))
 }
 
-fn reason(stderr: &[u8]) -> String {
+pub fn reason(stderr: &[u8]) -> String {
     String::from_utf8_lossy(stderr).trim().to_string()
 }
 

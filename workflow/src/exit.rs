@@ -8,6 +8,7 @@
 //!   pause, unpause 0 done · 1 mem failed · 2 no such project
 //!   switch         0 switched · 1 a step failed · 2 refused
 //!   land           0 landed or done · 1 failed or refused · 2 parked · 3 CI still runs: run it again
+//!   turn           0 yours or given up · 1 origin did not answer · 2 refused · 3 another run holds it
 //!   wait-answer    0 answered · 1 mem failed · 2 parked or no such question · 3 still open: run it again
 //!   project-new    0 every check ok · 1 a check missing or mem failed · 2 no such project
 //!   check add      0 added or already in · 1 mem failed · 2 no such Check, or full
@@ -17,7 +18,7 @@ pub const OK: i32 = 0;
 pub const FAILED: i32 = 1;
 pub const USAGE: i32 = 2;
 /// `workflow land` waited as long as one call may on a CI run that has not
-/// finished: the thread runs it again.
+/// finished, or another run holds the walk turn: run it again later.
 pub const AGAIN: i32 = 3;
 
 /// Put the default SIGPIPE handler back, before anything is printed.
