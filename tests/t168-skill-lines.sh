@@ -15,11 +15,15 @@ source "$(dirname -- "$0")/lib.sh"
 t_init
 export MEM_NOTIFY_CMD=true AMX_ID=workflow-checks-next WORKFLOW_AMX=$T_TMP/bin/amx
 
-# Stands in for amx: it lists no agent and takes every other call.
+# Stands in for amx: it lists no agent, stops this one, and refuses any
+# other call.
 write_exec "$T_TMP/bin/amx" <<'EOF'
 #!/bin/sh
-[ "$1" = ls ] && echo '[]'
-exit 0
+case "$*" in
+'ls --json') echo '[]' ;;
+"stop --force $AMX_ID") ;;
+*) echo "amx: unexpected $*" >&2; exit 2 ;;
+esac
 EOF
 
 # --- what stands before an orchestrator starts ------------------------------
@@ -51,7 +55,7 @@ git -C "$WORKFLOW_DOTFILES" -c core.hooksPath=/dev/null commit -qm 'Pins'
 git -C "$WORKFLOW_DOTFILES" push -q origin HEAD:main
 
 {
-	mem log 'the project starts'
+	mem log 'flake: tests/a.sh failed then passed at an older commit'
 	mem handoff --set 'Next: checks-next.'
 	printf '# Lessons\n\n## %s\nCheck: unenforced, so a task: a test.\n' "$heading" |
 		mem wiki lessons --stdin --note 'a lesson'
@@ -59,6 +63,7 @@ git -C "$WORKFLOW_DOTFILES" push -q origin HEAD:main
 	printf '# plan: %s\n\n### 1. A Check\nCheck: a test.\nAfter: none\n' $slug | mem plan $slug --stdin
 	printf '# roadmap: scratch\n\n- [ ] %s The Checks\n      Show: run them\n' $slug | mem roadmap --stdin
 	mem roadmap --status approved
+	printf '# plan: %s\n\n- [ ] t1 A Check\n' $slug | mem plan --stdin
 } >"$T_TMP/before.log" 2>&1 || notok "the sandbox is ready" "$(cat "$T_TMP/before.log")"
 
 # --- the lines ---------------------------------------------------------------
@@ -70,7 +75,7 @@ import re, sys
 NAMES = {"mem finding add", "mem ask --for saiful", "mem ask --for human", 'git -C "$w"'}
 for para in re.split(r"\n\s*\n", open(sys.argv[1]).read()):
     rows = para.split("\n")
-    shown = [r for r in rows if re.match(r"\s{4,}(workflow|mem|amx|git) ", r)]
+    shown = [r for r in rows if re.match(r"\s{4,}((workflow|mem|amx|git) |w=)", r)]
     for row in shown:
         print("run\t" + re.sub(r"\s{2,}#.*$", "", row.strip()))
     prose = " ".join(" ".join(r for r in rows if r not in shown).split())
@@ -153,7 +158,7 @@ ready() {
 }
 
 run_line() { # run_line <how> <line> [path...]
-	local how=$1 line=$2 cmd p path codes=0
+	local how=$1 line=$2 cmd p path
 	shift 2
 	cd "$repo" || return
 	ready "$line"
@@ -171,15 +176,11 @@ run_line() { # run_line <how> <line> [path...]
 		cmd+=" $path"
 	done
 	[ "$how" = watch ] && [ $# = 0 ] && cmd+=' ""'
-	# A fresh store holds no such line, and no checklist to resume from.
-	[[ $line == *'| grep '* || $line == 'mem plan' ]] && codes='0 1'
-	OUT=$(timeout 60 bash -c "$cmd" 2>&1 </dev/null)
+	[[ $line == 'w='* ]] && cmd+=' && cd "$w"' # it names the worktree
+	OUT=$(timeout 60 bash -o pipefail -c "$cmd" 2>&1 </dev/null)
 	RC=$?
-	case " $codes " in
-	*" $RC "*) ok "runs: $line" ;;
-	*) notok "runs: $line" "exit $RC from: $cmd
-$OUT" ;;
-	esac
+	if [ "$RC" = 0 ]; then ok "runs: $line"; else notok "runs: $line" "exit $RC from: $cmd
+$OUT"; fi
 }
 
 ran=0
