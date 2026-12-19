@@ -161,34 +161,62 @@ pub fn run_folder(project: &str, slug: &str) -> Option<PathBuf> {
     Some(paths::home()?.join(format!(".cache/{project}-{slug}")))
 }
 
-/// The worktree of `slug` at `tree`, on the milestone's branch: whether this
-/// made it. It starts where the branch is on origin, when a run pushed work
-/// there before, else at origin's trunk. A branch here with commits origin
-/// lacks is kept as it is.
-fn make_tree(repo: &Path, project: &str, slug: &str, tree: &Path) -> Result<bool, String> {
+/// What [`make_tree`] made, which a start that fails takes back.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Made {
+    /// Nothing: the worktree of an earlier run stands.
+    Nothing,
+    /// The worktree, on a branch that holds commits origin lacks.
+    Tree,
+    /// The worktree and its branch, which holds only what origin has.
+    TreeAndBranch,
+}
+
+/// The file in a worktree's git dir that says everything was brought in. A go
+/// killed on the way leaves a worktree without it, and no agent ever ran
+/// there.
+fn filled(tree: &Path) -> Option<PathBuf> {
+    Git::at(tree)
+        .out(&["rev-parse", "--path-format=absolute", "--git-dir"])
+        .map(|dir| Path::new(&dir).join("workflow-filled"))
+}
+
+/// The worktree of `slug` at `tree`, on the milestone's branch. It starts
+/// where the branch is on origin, when a run pushed work there that has not
+/// landed, else at origin's trunk. A branch here with commits origin lacks is
+/// kept as it is.
+fn make_tree(repo: &Path, project: &str, slug: &str, tree: &Path) -> Result<Made, String> {
     let branch = cloud::branch(project, slug);
+    let git = Git::at(repo);
     if tree.join(".git").exists() {
         let on = Git::at(tree).out(&["branch", "--show-current"]);
-        if on.as_deref() == Some(branch.as_str()) {
-            return Ok(false);
+        if on.as_deref() != Some(branch.as_str()) {
+            return Err(format!(
+                "{} is on {}, not {branch}",
+                tree.display(),
+                on.as_deref().unwrap_or("no branch")
+            ));
         }
-        return Err(format!(
-            "{} is on {}, not {branch}",
-            tree.display(),
-            on.as_deref().unwrap_or("no branch")
-        ));
+        if filled(tree).is_some_and(|mark| mark.exists()) {
+            return Ok(Made::Nothing);
+        }
+        git.quiet(&["worktree", "remove", "--force", &tree.to_string_lossy()]);
     }
-    let git = Git::at(repo);
     let said = |stderr: &[u8]| String::from_utf8_lossy(stderr).trim().to_string();
     let fetched = git.capture(&["fetch", "-q", "--prune", "origin"]);
     if !fetched.ok {
         return Err(said(&fetched.stderr));
     }
     let pushed = format!("refs/remotes/origin/{branch}");
-    let base = if git.quiet(&["rev-parse", "-q", "--verify", &pushed]) {
+    let trunk = format!("origin/{}", cloud::trunk(project, &repo.to_string_lossy()));
+    // A milestone opened again finds the branch it landed from, which the
+    // trunk holds already.
+    let base = if git.quiet(&["rev-parse", "-q", "--verify", &pushed])
+        && !git.quiet(&["merge-base", "--is-ancestor", &pushed, &trunk])
+    {
         format!("origin/{branch}")
     } else {
-        format!("origin/{}", cloud::trunk(project, &repo.to_string_lossy()))
+        trunk
     };
     // A folder deleted by hand leaves its entry, which holds the branch.
     git.quiet(&["worktree", "prune"]);
@@ -213,16 +241,29 @@ fn make_tree(repo: &Path, project: &str, slug: &str, tree: &Path) -> Result<bool
     if !added.ok {
         return Err(said(&added.stderr));
     }
-    worktree::fill(repo, tree);
-    Ok(true)
+    worktree::fill_trunk(repo, tree);
+    if let Some(mark) = filled(tree)
+        && let Err(why) = std::fs::write(&mark, "")
+    {
+        warn(format!("go: {}: {why}", mark.display()));
+    }
+    Ok(if ahead {
+        Made::Tree
+    } else {
+        Made::TreeAndBranch
+    })
 }
 
-/// Take back the worktree and the branch [`make_tree`] made for a run that
-/// never started.
-fn unmake_tree(repo: &Path, project: &str, slug: &str, tree: &Path) {
+/// Take back what [`make_tree`] made for a run that never started, but never
+/// a branch whose commits are nowhere else.
+fn unmake_tree(repo: &Path, project: &str, slug: &str, tree: &Path, made: Made) {
     let git = Git::at(repo);
-    git.quiet(&["worktree", "remove", "--force", &tree.to_string_lossy()]);
-    git.quiet(&["branch", "-D", &cloud::branch(project, slug)]);
+    if made != Made::Nothing {
+        git.quiet(&["worktree", "remove", "--force", &tree.to_string_lossy()]);
+    }
+    if made == Made::TreeAndBranch {
+        git.quiet(&["branch", "-D", &cloud::branch(project, slug)]);
+    }
 }
 
 /// The open milestone that `branch`, `cloud/<project>-<slug>`, builds.
@@ -247,7 +288,10 @@ pub fn after_landing(row: &ProjectRow, slug: &str, dir: &Path) -> i32 {
         return exit::FAILED;
     }
     let git = Git::at(&repo);
-    let dropped = claim::list(&git, project).and_then(|claims| {
+    // The claim goes only once every machine can read the tick: one that saw
+    // neither would build the milestone again.
+    let dropped = memcli::in_step().and_then(|()| {
+        let claims = claim::list(&git, project)?;
         match claims.iter().find(|c| c.milestone == slug) {
             Some(held) => claim::drop(&git, project, slug, &held.sha),
             None => Ok(()),
@@ -336,9 +380,6 @@ pub fn cmd_go(opts: &Options, dry_run: bool, row: &ProjectRow) -> i32 {
     let Some(machine) = machine::name() else {
         return refuse("cannot tell this machine's tailnet name; set WORKFLOW_MACHINE".into());
     };
-    let Some(roadmap) = roadmap(project) else {
-        return fail(format!("cannot read the roadmap of {project}"));
-    };
     let git = Git::at(&repo);
     // From the look at what runs here until the agent is there to be seen, so
     // two goes on one device see each other.
@@ -347,17 +388,28 @@ pub fn cmd_go(opts: &Options, dry_run: bool, row: &ProjectRow) -> i32 {
         Err(why) => return fail(why),
         Ok(rows) => rows,
     };
-    if let Some((id, slug)) = beside(&rows, project, &roadmap).filter(|_| !opts.beside) {
-        return refuse(format!(
-            "{id} runs {slug} of {project} on this device; --beside starts a second one here"
-        ));
-    }
 
     loop {
         let claims = match claim::list(&git, project) {
             Ok(claims) => claims,
             Err(why) => return fail(format!("cannot read {project}'s claims on origin: {why}")),
         };
+        // The roadmap after the claims, and after a sync: a landing gives its
+        // claim up once its tick is in the store, so a milestone nobody
+        // claims is either ticked in what is read now or was never built.
+        if let Err(why) = memcli::in_step() {
+            return fail(format!(
+                "mem has not reached the store, so a milestone may have landed unseen: {why}"
+            ));
+        }
+        let Some(roadmap) = roadmap(project) else {
+            return fail(format!("cannot read the roadmap of {project}"));
+        };
+        if let Some((id, slug)) = beside(&rows, project, &roadmap).filter(|_| !opts.beside) {
+            return refuse(format!(
+                "{id} runs {slug} of {project} on this device; --beside starts a second one here"
+            ));
+        }
         let slug = match opts.milestone {
             Some(slug) => {
                 if let Some(why) = named_refusal(&roadmap, slug) {
@@ -470,9 +522,7 @@ it with mem finding close <id> --by <commit>, then run workflow go again",
                 exit::OK
             }
             Err(why) => {
-                if made {
-                    unmake_tree(&repo, project, &slug, &tree);
-                }
+                unmake_tree(&repo, project, &slug, &tree, made);
                 unclaim();
                 fail(why)
             }

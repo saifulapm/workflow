@@ -81,10 +81,32 @@ pub fn cmd_worktree_create() -> i32 {
 
 /// Bring the new worktree `dir` what the checkout `trunk` has that no commit
 /// holds: its installs, its ignored build files and its submodules.
-pub fn fill(trunk: &Path, dir: &Path) {
+fn fill(trunk: &Path, dir: &Path) {
+    link_root_install(trunk, dir);
     bring_installs(trunk, dir);
     bring_ignored(trunk, dir);
     bring_submodules(trunk, dir);
+}
+
+/// [`fill`] for a worktree that is a trunk itself, where the whole test
+/// command runs: its root node_modules is a copy, since pnpm refuses one that
+/// links another checkout's, or installs over the packages there.
+pub fn fill_trunk(trunk: &Path, dir: &Path) {
+    copy(&trunk.join("node_modules"), &dir.join("node_modules"));
+    bring_installs(trunk, dir);
+    bring_ignored(trunk, dir);
+    bring_submodules(trunk, dir);
+    // Cloned from the main checkout, a submodule would ask it for a commit
+    // another machine pushed, and a plain `git fetch` here would fail.
+    let git = Git::at(dir);
+    for (name, path) in submodules(&git) {
+        let inside = dir.join(&path);
+        if let Some(url) = git.out(&["config", "--get", &format!("submodule.{name}.url")])
+            && inside.join(".git").exists()
+        {
+            Git::at(inside).quiet(&["remote", "set-url", "origin", &url]);
+        }
+    }
 }
 
 pub fn cmd_worktree_remove() -> i32 {
@@ -148,9 +170,8 @@ pub fn remove_clean(git: &Git, tree: &Path) -> bool {
         && git.quiet(&["worktree", "remove", "--force", &tree.to_string_lossy()])
 }
 
-/// Link the trunk's root node_modules into `dir` and copy the rest: each
-/// folder with a tracked package.json or composer.json may hold its own.
-fn bring_installs(trunk: &Path, dir: &Path) {
+/// Link the trunk's root node_modules into `dir`.
+fn link_root_install(trunk: &Path, dir: &Path) {
     if trunk.join("node_modules").exists() {
         let link = dir.join("node_modules");
         if let Err(e) = std::os::unix::fs::symlink(trunk.join("node_modules"), &link) {
@@ -158,6 +179,11 @@ fn bring_installs(trunk: &Path, dir: &Path) {
         }
         ignore_root_link(dir);
     }
+}
+
+/// Copy the trunk's installs but the root's: each folder with a tracked
+/// package.json or composer.json may hold its own.
+fn bring_installs(trunk: &Path, dir: &Path) {
     for package in package_dirs(dir) {
         // The root node_modules is the link above.
         let root = package.as_os_str().is_empty();
@@ -228,20 +254,7 @@ fn bring_ignored(trunk: &Path, dir: &Path) {
 /// empty; one that fails is reported and skipped.
 fn bring_submodules(trunk: &Path, dir: &Path) {
     let git = Git::at(dir);
-    let Some(paths) = git.out(&[
-        "config",
-        "-f",
-        ".gitmodules",
-        "--get-regexp",
-        r"^submodule\..*\.path$",
-    ]) else {
-        return;
-    };
-    for line in paths.lines() {
-        let Some((key, path)) = line.split_once(' ') else {
-            continue;
-        };
-        let name = &key["submodule.".len()..key.len() - ".path".len()];
+    for (name, path) in &submodules(&git) {
         let copy = trunk.join(path);
         if !copy.join(".git").exists() {
             continue;
@@ -264,6 +277,42 @@ fn bring_submodules(trunk: &Path, dir: &Path) {
             ));
         }
     }
+}
+
+/// The name and the path of each submodule the checkout declares.
+fn submodules(git: &Git) -> Vec<(String, String)> {
+    let listed = git.out(&[
+        "config",
+        "-f",
+        ".gitmodules",
+        "--get-regexp",
+        r"^submodule\..*\.path$",
+    ]);
+    listed
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| {
+            let (key, path) = line.split_once(' ')?;
+            let name = key.strip_prefix("submodule.")?.strip_suffix(".path")?;
+            Some((name.to_string(), path.to_string()))
+        })
+        .collect()
+}
+
+/// After a rebase that moved submodules' commits, move their files too; `Err`
+/// names one that could not follow. One that is not checked out stays so.
+pub fn follow_submodules(dir: &Path) -> Result<(), String> {
+    let git = Git::at(dir);
+    for (_, path) in submodules(&git) {
+        let moved = git
+            .capture(&["submodule", "status", "--", &path])
+            .text()
+            .starts_with('+');
+        if moved && !git.quiet(&["submodule", "update", "--", &path]) {
+            return Err(path);
+        }
+    }
+    Ok(())
 }
 
 /// A `.gitignore` line `node_modules/` matches folders only, and git sees

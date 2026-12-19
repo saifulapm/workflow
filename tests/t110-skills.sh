@@ -70,6 +70,16 @@ like "$(cat "$WF_ROOT/skills/orchestrate/cloud.md")" 'Never park for a device' \
 like "$(skill orchestrate | sed -n '/half done/,/^$/p')" 'review and walk done at' \
 	"orchestrate: a device leg starts from the reviewed, walked work"
 
+# A parallel project's orchestrator builds, pushes and lands on its own
+# milestone's branch; taking main for the trunk would commit beside the others.
+like "$(skill orchestrate | tr '\n' ' ')" '`MEM_MILESTONE` set \(a parallel project\), `parallel\.md`' \
+	"orchestrate: a milestone's session reads parallel.md"
+parallel=$(tr -s ' \n' ' ' <"$WF_ROOT/skills/orchestrate/parallel.md")
+like "$parallel" 'on `cloud/<project>-<milestone>`\. That branch is the trunk' \
+	"orchestrate parallel: the trunk is the milestone's branch"
+like "$parallel" 'After each task lands on the trunk, and after each fix: git push origin cloud/<project>-<milestone>' \
+	"orchestrate parallel: each landed task is pushed"
+
 # A plan's acceptance line that already held on the base built nothing, twice
 # (workflow m2b-clean-commits and m3-ask-not-park): rule 10 drops such a line.
 like "$(skill plan | sed -n '/^10\. /,/^Store each plan/p')" 'already passes on the base names nothing' \

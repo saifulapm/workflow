@@ -29,7 +29,8 @@ impl World {
         let work = Scratch::new(tag);
         work.put(
             "gitconfig",
-            "[user]\n\tname = t\n\temail = t@t\n[init]\n\tdefaultBranch = main\n",
+            "[user]\n\tname = t\n\temail = t@t\n[init]\n\tdefaultBranch = main\n\
+[protocol \"file\"]\n\tallow = always\n",
         );
         work.put("roadmap.md", roadmap);
         let w = World { work };
@@ -68,7 +69,14 @@ project)
 	printf '{"id":"01G","name":"gamma","root":"%s","verify":"%s"}' \
 		"$(git rev-parse --show-toplevel)" "$(cat "$dir/verify" 2>/dev/null || echo true)" ;;
 log) cat "$dir/log.json" ;;
-sync) echo '{"sync":"performed"}' ;;
+sync)
+	# What another machine wrote arrives with a sync, unless it is stuck.
+	if [ -f "$dir/stuck" ]; then
+		echo '{"sync":"not performed","outbox":2,"detail":"outbox 2, which the hub has not taken yet"}'
+	else
+		[ -f "$dir/arrives.md" ] && mv "$dir/arrives.md" "$dir/../roadmap.md"
+		echo '{"sync":"performed","outbox":0}'
+	fi ;;
 handoff) cat "$dir/handoff-$MEM_MILESTONE.md" 2>/dev/null ;;
 *) exit 1 ;;
 esac
@@ -728,4 +736,186 @@ fn a_landing_that_died_after_its_push_is_finished_by_the_next() {
     assert!(!tree.exists());
     assert_eq!(w.on_main(), ["Build m55-b", "start"]);
     assert_eq!(w.claims(), ["claim/gamma-m55-c"]);
+}
+
+#[test]
+fn a_start_that_fails_keeps_commits_only_this_device_has() {
+    let w = World::new("par-fail-ahead", ROADMAP);
+    let main = w.checkout("nuc");
+    w.git(&main, &["branch", "cloud/gamma-m55-b"]);
+    let work = w.work.at("nuc/elsewhere");
+    let work = work.to_str().unwrap();
+    w.git(&main, &["worktree", "add", "-q", work, "cloud/gamma-m55-b"]);
+    let elsewhere = w.work.at("nuc/elsewhere");
+    w.git(
+        &elsewhere,
+        &["commit", "-q", "--allow-empty", "-m", "Only here"],
+    );
+    let tip = w.git(&elsewhere, &["rev-parse", "HEAD"]);
+    w.git(&main, &["worktree", "remove", work]);
+    w.work.put("nuc/new-fails", "amx: no tmux server\n");
+
+    assert_eq!(w.go("nuc", &[]).status.code(), Some(1));
+
+    assert!(!tree(&w, "nuc", "m55-b").exists());
+    assert_eq!(w.git(&main, &["rev-parse", "cloud/gamma-m55-b"]), tip);
+}
+
+#[test]
+fn a_milestone_that_landed_elsewhere_is_not_built_again() {
+    let w = World::new("par-landed", ROADMAP);
+    // Another machine landed m55-b: its claim is gone, and its tick has not
+    // been read here yet.
+    let landed = ROADMAP.replace("- [ ] m55-b", "- [x] m55-b");
+    w.work.put("nuc/arrives.md", &landed);
+
+    let out = w.go("nuc", &[]);
+
+    assert_eq!(said(&out), "gamma-m55-c\n", "{}", complained(&out));
+}
+
+#[test]
+fn a_go_that_cannot_reach_the_store_starts_nothing() {
+    let w = World::new("par-stuck", ROADMAP);
+    w.work.put("nuc/stuck", "");
+
+    let out = w.go("nuc", &[]);
+
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    let why = complained(&out);
+    assert!(
+        why.contains("outbox 2, which the hub has not taken"),
+        "{why}"
+    );
+    assert!(w.claims().is_empty());
+    assert!(w.started("nuc").is_empty());
+}
+
+#[test]
+fn a_landing_keeps_its_claim_until_the_store_has_its_tick() {
+    let w = World::new("par-unsent", ROADMAP);
+    assert_eq!(said(&w.go("nuc", &[])), "gamma-m55-b\n");
+    w.build("nuc", "m55-b");
+    w.work.put("nuc/stuck", "");
+
+    let out = w.land("nuc", "m55-b");
+
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    assert_eq!(w.on_main(), ["Build m55-b", "start"]);
+    assert_eq!(w.claims(), ["claim/gamma-m55-b"]);
+    assert!(complained(&out).contains("the claim on m55-b stays on origin"));
+}
+
+#[test]
+fn a_worktree_a_killed_go_left_half_filled_is_made_again() {
+    let w = World::new("par-half", ROADMAP);
+    w.work.put("nuc/gamma/.gitignore", "*.wasm\n");
+    let main = w.checkout("nuc");
+    w.git(&main, &["add", "."]);
+    w.git(&main, &["commit", "-q", "-m", "ignore"]);
+    w.git(&main, &["push", "-q", "origin", "HEAD:main"]);
+    w.work.put("nuc/gamma/codec.wasm", "wasm\n");
+    // The first cp kills the go that runs it.
+    w.work
+        .script("bin/cp", "kill -9 \"$PPID\"\nsleep 1\nexit 1");
+    let path = format!(
+        "{}:{}",
+        w.work.at("bin").display(),
+        std::env::var("PATH").unwrap()
+    );
+    let killed = w.command("nuc", &[]).env("PATH", path).output().unwrap();
+    assert_eq!(killed.status.code(), None, "{}", complained(&killed));
+    let at = "nuc/home/.cache/gamma-m55-b/tree";
+    assert!(w.work.has(&format!("{at}/.git")));
+    assert!(!w.work.has(&format!("{at}/codec.wasm")));
+
+    let next = w.go("nuc", &[]);
+
+    assert_eq!(said(&next), "gamma-m55-b\n", "{}", complained(&next));
+    assert_eq!(w.work.read(&format!("{at}/codec.wasm")), "wasm\n");
+}
+
+#[test]
+fn a_milestone_opened_again_starts_at_origins_main() {
+    let w = World::new("par-reopened", ROADMAP);
+    let nuc = w.checkout("nuc");
+    w.git(&nuc, &["push", "-q", "origin", "HEAD:cloud/gamma-m55-b"]);
+    w.git(&nuc, &["commit", "-q", "--allow-empty", "-m", "later"]);
+    w.git(&nuc, &["push", "-q", "origin", "HEAD:main"]);
+    let main = w.git(&nuc, &["rev-parse", "HEAD"]);
+
+    assert_eq!(said(&w.go("mini", &[])), "gamma-m55-b\n");
+
+    let tree = tree(&w, "mini", "m55-b");
+    assert_eq!(w.git(&tree, &["rev-parse", "HEAD"]), main);
+}
+
+#[test]
+fn the_root_install_is_a_copy_in_a_milestones_worktree() {
+    let w = World::new("par-install", ROADMAP);
+    w.work.put("nuc/gamma/node_modules/.bin/tool", "tool\n");
+
+    assert_eq!(said(&w.go("nuc", &[])), "gamma-m55-b\n");
+
+    let copied = tree(&w, "nuc", "m55-b").join("node_modules");
+    assert!(!copied.is_symlink());
+    assert_eq!(
+        std::fs::read_to_string(copied.join(".bin/tool")).unwrap(),
+        "tool\n"
+    );
+}
+
+/// A world whose project has the submodule `engine`, checked out on nuc, and
+/// the engine's own repository.
+fn with_engine(tag: &str) -> (World, PathBuf) {
+    let w = World::new(tag, ROADMAP);
+    let main = w.checkout("nuc");
+    let engine = w.work.mkdir("engine");
+    w.git(&engine, &["init", "-q"]);
+    w.git(&engine, &["commit", "-q", "--allow-empty", "-m", "engine"]);
+    let url = engine.to_str().unwrap();
+    w.git(&main, &["submodule", "--quiet", "add", url, "engine"]);
+    w.git(&main, &["commit", "-q", "-m", "Add the engine"]);
+    w.git(&main, &["push", "-q", "origin", "HEAD:main"]);
+    (w, engine)
+}
+
+/// mini moves the engine to a commit nuc's checkout has never seen.
+fn engine_moves(w: &World, engine: &Path) {
+    w.work.put("engine/new.txt", "new\n");
+    w.git(engine, &["add", "."]);
+    w.git(engine, &["commit", "-q", "-m", "new engine"]);
+    let mini = w.checkout("mini");
+    w.git(&mini, &["pull", "-q", "origin", "main"]);
+    w.git(&mini, &["submodule", "--quiet", "update", "--init"]);
+    w.git(&mini.join("engine"), &["pull", "-q", "origin", "main"]);
+    w.git(&mini, &["commit", "-qam", "Move the engine"]);
+    w.git(&mini, &["push", "-q", "origin", "HEAD:main"]);
+}
+
+#[test]
+fn a_submodule_moved_on_main_is_the_one_the_landing_tests() {
+    let (w, engine) = with_engine("par-engine-land");
+    assert_eq!(said(&w.go("nuc", &[])), "gamma-m55-b\n");
+    let tree = w.build("nuc", "m55-b");
+    engine_moves(&w, &engine);
+    w.work.put("nuc/verify", "test -f engine/new.txt");
+
+    let out = w.land("nuc", "m55-b");
+
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    assert_eq!(w.on_main()[0], "Build m55-b");
+    assert!(!tree.exists(), "{}", said(&out));
+}
+
+#[test]
+fn a_submodule_newer_than_the_main_checkouts_copy_comes_up() {
+    let (w, engine) = with_engine("par-engine-start");
+    engine_moves(&w, &engine);
+
+    let out = w.go("nuc", &[]);
+
+    assert_eq!(said(&out), "gamma-m55-b\n", "{}", complained(&out));
+    let tree = tree(&w, "nuc", "m55-b");
+    assert!(tree.join("engine/new.txt").exists(), "{}", complained(&out));
 }

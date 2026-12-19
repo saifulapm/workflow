@@ -484,6 +484,24 @@ pub fn sync_outbox() -> Option<u64> {
     doc["outbox"].as_u64().filter(|n| *n > 0)
 }
 
+/// Whether what mem reads here holds every machine's writes, after up to
+/// three rounds with the store; `Err` with mem's words when it may not. A
+/// machine that never shared has no other machine's writes to wait for.
+pub fn in_step() -> Result<(), String> {
+    let mut why = "mem sync failed".to_string();
+    for _ in 0..3 {
+        let Some((true, out)) = capture(&["sync", "--json"]) else {
+            continue;
+        };
+        let doc: serde_json::Value = serde_json::from_str(&out).unwrap_or_default();
+        if doc["sync"] == "performed" || (doc["sync"].is_string() && doc["outbox"].is_null()) {
+            return Ok(());
+        }
+        why = doc["detail"].as_str().unwrap_or(&why).to_string();
+    }
+    Err(why)
+}
+
 /// `mem roadmap --tick <slug>`.
 pub fn tick(project: &str, slug: &str) -> bool {
     silent(&["roadmap", "--tick", slug, "--project", project])

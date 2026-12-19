@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use crate::cloud;
 use crate::gitcmd::Git;
 use crate::memcli;
-use crate::{exit, go, parallel, walked, warn};
+use crate::{exit, go, parallel, walked, warn, worktree};
 
 /// The repo's trunk, which a project with a trunk of its own moves onto.
 const MAIN: &str = "main";
@@ -193,6 +193,16 @@ pub fn cmd_land() -> i32 {
                 "ask: trunk moved: {files} conflict with {slug}'s commits on {branch}; nothing was pushed"
             );
             return exit::USAGE;
+        }
+        // The tests run on the submodules the trunk names now, and a worktree
+        // with older ones would read as holding uncommitted work.
+        if row.parallel
+            && let Err(path) = worktree::follow_submodules(&dir)
+        {
+            warn(format!(
+                "land: cannot check out the submodule {path} at the commit {branch} names after its rebase onto {trunk}; nothing was pushed"
+            ));
+            return exit::FAILED;
         }
         // Each task pushed the branch before the rebase rewrote it; origin's
         // copy follows, with a lease on the tip it last had, so the thread's
