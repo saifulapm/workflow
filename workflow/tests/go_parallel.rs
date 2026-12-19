@@ -62,6 +62,7 @@ projects) cat "$dir/projects.json" ;;
 roadmap) cat "$dir/../roadmap.md" ;;
 finding) [ -f "$dir/findings-$5.json" ] && cat "$dir/findings-$5.json" || echo '{"items":[]}' ;;
 project) [ "$2" = set ] ;;
+handoff) cat "$dir/handoff-$MEM_MILESTONE.md" 2>/dev/null ;;
 *) exit 1 ;;
 esac
 "#,
@@ -75,6 +76,7 @@ case "$1" in
 ls) printf '['; paste -sd, "$dir/agents" 2>/dev/null; printf ']' ;;
 new)
 	[ -f "$dir/new-fails" ] && { cat "$dir/new-fails" >&2; exit 1; }
+	[ -f "$dir/new-kills" ] && kill -9 "$PPID" && exit 1
 	printf '{"id":"%s","state":"working","task":"/goal Milestone %s of gamma is landed."}\n' \
 		"$3" "${3#gamma-}" >>"$dir/agents"
 	echo "started $3"
@@ -102,6 +104,7 @@ esac
             .env("XDG_STATE_HOME", self.work.at(&format!("{device}/state")))
             .env("GIT_CONFIG_GLOBAL", self.work.at("gitconfig"))
             .env_remove("AMX_ID")
+            .env_remove("MEM_MILESTONE")
             .current_dir(self.work.path())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -475,4 +478,66 @@ fn a_start_that_fails_leaves_no_worktree_or_branch() {
     assert!(!tree(&w, "nuc", "m55-b").exists());
     let branches = w.git(&w.checkout("nuc"), &["branch", "--list", "cloud/*"]);
     assert_eq!(branches, "");
+}
+
+/// Start nuc's m55-b, then lose its agent without a word.
+fn dead_run(tag: &str) -> World {
+    let w = World::new(tag, ROADMAP);
+    assert_eq!(said(&w.go("nuc", &[])), "gamma-m55-b\n");
+    std::fs::remove_file(w.work.at("nuc/agents")).unwrap();
+    w
+}
+
+fn claim_sha(w: &World, slug: &str) -> String {
+    let name = format!("claim/gamma-{slug}");
+    w.git(&w.work.at("origin.git"), &["rev-parse", &name])
+}
+
+#[test]
+fn a_go_killed_before_its_agent_started_is_taken_over_by_the_next() {
+    let w = World::new("par-killed", ROADMAP);
+    w.work.put("nuc/new-kills", "");
+    let killed = w.go("nuc", &[]);
+    assert_eq!(killed.status.code(), None, "{}", complained(&killed));
+    assert_eq!(w.claims(), ["claim/gamma-m55-b"]);
+    let before = claim_sha(&w, "m55-b");
+    std::fs::remove_file(w.work.at("nuc/new-kills")).unwrap();
+
+    let next = w.go("nuc", &[]);
+
+    assert_eq!(next.status.code(), Some(0), "{}", complained(&next));
+    assert_eq!(said(&next), "gamma-m55-b\n");
+    assert_eq!(w.claims(), ["claim/gamma-m55-b"]);
+    assert_ne!(claim_sha(&w, "m55-b"), before);
+}
+
+#[test]
+fn another_devices_claim_is_never_called_dead() {
+    let w = dead_run("par-other");
+
+    let named = w.go("mini", &["--milestone", "m55-b"]);
+    assert_eq!(named.status.code(), Some(2));
+    assert!(complained(&named).contains("gamma-m55-b on nuc"));
+
+    assert_eq!(said(&w.go("mini", &[])), "gamma-m56-a\n");
+}
+
+#[test]
+fn a_run_parked_on_a_question_is_left_unless_it_is_named() {
+    let w = dead_run("par-parked");
+    w.work
+        .put("nuc/handoff-m55-b.md", "parked: t2 waits on a question\n");
+
+    assert_eq!(said(&w.go("nuc", &[])), "gamma-m56-a\n");
+    let named = w.go("nuc", &["--beside", "--milestone", "m55-b"]);
+    assert_eq!(said(&named), "gamma-m55-b\n", "{}", complained(&named));
+}
+
+#[test]
+fn a_run_stopped_at_its_six_hours_is_carried_on() {
+    let w = dead_run("par-six");
+    w.work
+        .put("nuc/handoff-m55-b.md", "parked: 6-hour stop, at t4\n");
+
+    assert_eq!(said(&w.go("nuc", &[])), "gamma-m55-b\n");
 }

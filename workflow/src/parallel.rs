@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::claim::Claim;
 use crate::gitcmd::Git;
 use crate::go::{self, AmxRow, Options, Start};
 use crate::memcli::{self, ProjectRow};
@@ -62,7 +63,14 @@ fn waits_on<'a>(line: &Line<'a>, all: &[Line]) -> Vec<&'a str> {
 }
 
 fn waiting(line: &Line, all: &[Line]) -> String {
-    format!("{} waits on {}", line.slug, waits_on(line, all).join(", "))
+    let on: Vec<String> = waits_on(line, all)
+        .into_iter()
+        .map(|slug| match all.iter().any(|l| l.slug == slug) {
+            true => slug.to_string(),
+            false => format!("{slug} (not on the roadmap)"),
+        })
+        .collect();
+    format!("{} waits on {}", line.slug, on.join(", "))
 }
 
 #[derive(Debug, PartialEq)]
@@ -127,6 +135,23 @@ fn beside<'a>(rows: &'a [AmxRow], project: &str, roadmap: &str) -> Option<(&'a s
         let slug = go::goal_slug(goal)?;
         (go::orchestrates(goal) == Some(project) && go::open(roadmap, slug))
             .then_some((row.id.as_str(), slug))
+    })
+}
+
+/// Whether `claim` is one of this device's whose run is gone: a go killed
+/// before its agent started, or an orchestrator that died. The caller holds
+/// the start lock, so no other go here is between its claim and its agent.
+fn dead(git: &Git, project: &str, claim: &Claim, machine: &str, rows: &[AmxRow]) -> bool {
+    go::running(rows, project, &claim.milestone, None).is_none()
+        && claim::holder(git, project, claim).is_some_and(|by| by.machine == machine)
+}
+
+/// Whether the run of `slug` ended its session to wait for an answer, which
+/// then wakes it. A run stopped at its 6 hours waits for nothing.
+fn parked(project: &str, slug: &str) -> bool {
+    memcli::milestone_handoff(project, slug).is_some_and(|text| {
+        let text = text.trim_start();
+        text.starts_with("parked:") && !text.starts_with("parked: 6-hour stop")
     })
 }
 
@@ -239,15 +264,14 @@ pub fn cmd_go(opts: &Options, dry_run: bool, row: &ProjectRow) -> i32 {
     // From the look at what runs here until the agent is there to be seen, so
     // two goes on one device see each other.
     let _lock = cloud::start_lock(&format!("go-{project}.lock"));
-    match go::amx_agents() {
+    let rows = match go::amx_agents() {
         Err(why) => return fail(why),
-        Ok(rows) => {
-            if let Some((id, slug)) = beside(&rows, project, &roadmap).filter(|_| !opts.beside) {
-                return refuse(format!(
-                    "{id} runs {slug} of {project} on this device; --beside starts a second one here"
-                ));
-            }
-        }
+        Ok(rows) => rows,
+    };
+    if let Some((id, slug)) = beside(&rows, project, &roadmap).filter(|_| !opts.beside) {
+        return refuse(format!(
+            "{id} runs {slug} of {project} on this device; --beside starts a second one here"
+        ));
     }
 
     loop {
@@ -260,7 +284,10 @@ pub fn cmd_go(opts: &Options, dry_run: bool, row: &ProjectRow) -> i32 {
                 if let Some(why) = named_refusal(&roadmap, slug) {
                     return refuse(why);
                 }
-                if let Some(held) = claims.iter().find(|c| c.milestone == slug) {
+                if let Some(held) = claims
+                    .iter()
+                    .find(|c| c.milestone == slug && !dead(&git, project, c, &machine, &rows))
+                {
                     let by = claim::holder(&git, project, held).map_or_else(
                         || "a run its claim does not name".to_string(),
                         |by| format!("{} on {}", by.run, by.machine),
@@ -270,7 +297,15 @@ pub fn cmd_go(opts: &Options, dry_run: bool, row: &ProjectRow) -> i32 {
                 slug.to_string()
             }
             None => {
-                let claimed: Vec<String> = claims.into_iter().map(|c| c.milestone).collect();
+                let claimed: Vec<String> = claims
+                    .iter()
+                    .filter(|c| {
+                        go::open(&roadmap, &c.milestone)
+                            && (!dead(&git, project, c, &machine, &rows)
+                                || parked(project, &c.milestone))
+                    })
+                    .map(|c| c.milestone.clone())
+                    .collect();
                 match pick(&roadmap, &claimed) {
                     Pick::Start(slug) => slug,
                     Pick::Done => {
@@ -324,7 +359,9 @@ it with mem finding close <id> --by <commit>, then run workflow go again",
             );
             return exit::OK;
         }
-        let sha = match claim::take(&git, project, &slug, &machine, &start.name) {
+        // What still claims it is a dead run, or it would not be the one.
+        let over = claims.iter().find(|c| c.milestone == slug);
+        let sha = match claim::take(&git, project, &slug, &machine, &start.name, over) {
             Ok(Some(sha)) => sha,
             // Another run was first: the next ready one, or the refusal that
             // names that run.
@@ -383,6 +420,15 @@ mod tests {
         );
         let ticked = roadmap.replace("[ ] m1-b", "[x] m1-b");
         assert_eq!(picked(&ticked, &[]), Pick::Start("m2-a".into()));
+    }
+
+    #[test]
+    fn a_slug_the_roadmap_lacks_is_named_and_never_ready() {
+        let roadmap = "- [x] m1-a One\n- [ ] m1-b Two  [after: m1-a, m0-gone]\n";
+        assert_eq!(
+            picked(roadmap, &[]),
+            Pick::Nothing(vec!["m1-b waits on m0-gone (not on the roadmap)".into()])
+        );
     }
 
     #[test]

@@ -348,6 +348,20 @@ pub fn handoff(project: &str) -> Option<String> {
     ok.then_some(out)
 }
 
+/// The latest handoff of one milestone of a parallel project, as
+/// [`handoff`] reads a project's.
+pub fn milestone_handoff(project: &str, slug: &str) -> Option<String> {
+    let out = Command::new(bin())
+        .args(["handoff", "--project", project])
+        .env("MEM_MILESTONE", slug)
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).to_string())
+}
+
 #[derive(Debug, Deserialize)]
 struct FindingRows {
     items: Vec<FindingRow>,

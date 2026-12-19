@@ -50,24 +50,30 @@ pub fn list(git: &Git, project: &str) -> Result<Vec<Claim>, String> {
 }
 
 /// Claim `slug` for `run` on `machine`: the claim's sha, or `None` when
-/// another run has it.
+/// another run was first. `over` is the claim of a dead run to take over,
+/// while origin still holds that very one.
 pub fn take(
     git: &Git,
     project: &str,
     slug: &str,
     machine: &str,
     run: &str,
+    over: Option<&Claim>,
 ) -> Result<Option<String>, String> {
     let name = format!("{}{slug}", prefix(project));
     let sha = commit(git, project, slug, machine, run)?;
     // An empty lease holds only while origin has no such branch.
-    let lease = format!("--force-with-lease={name}:");
+    let held = over.map_or("", |claim| claim.sha.as_str());
+    let lease = format!("--force-with-lease={name}:{held}");
     let Err(why) = push_from(git, &format!("{sha}:{name}"), &lease) else {
         return Ok(Some(sha));
     };
     // A push is refused for a lost race and for an origin that went away;
-    // only a claim that is there says which.
-    if list(git, project)?.iter().any(|c| c.milestone == slug) {
+    // only a claim that changed says which.
+    let now = list(git, project)?
+        .into_iter()
+        .find(|c| c.milestone == slug);
+    if now.as_ref() != over {
         return Ok(None);
     }
     Err(why)
@@ -171,18 +177,34 @@ mod tests {
         // of the same words would be one commit.
         for n in 0..10 {
             let slug = format!("m{n}-a");
-            let first = take(&git, "gamma", &slug, "nuc", "gamma-m").unwrap();
+            let first = take(&git, "gamma", &slug, "nuc", "gamma-m", None).unwrap();
             assert!(first.is_some(), "{slug}");
-            let second = take(&git, "gamma", &slug, "nuc", "gamma-m").unwrap();
+            let second = take(&git, "gamma", &slug, "nuc", "gamma-m", None).unwrap();
             assert_eq!(second, None, "{slug}");
         }
+    }
+
+    #[test]
+    fn a_dead_claim_is_taken_over_by_one_of_two() {
+        let work = Scratch::new("claim-over");
+        let git = clone(&work);
+        take(&git, "gamma", "m1-a", "nuc", "dead", None).unwrap();
+        let dead = list(&git, "gamma").unwrap().remove(0);
+
+        let first = take(&git, "gamma", "m1-a", "nuc", "first", Some(&dead)).unwrap();
+        let second = take(&git, "gamma", "m1-a", "nuc", "second", Some(&dead)).unwrap();
+
+        assert!(first.is_some());
+        assert_eq!(second, None);
+        let now = list(&git, "gamma").unwrap().remove(0);
+        assert_eq!(holder(&git, "gamma", &now).unwrap().run, "first");
     }
 
     #[test]
     fn a_claim_names_its_run_until_it_is_dropped() {
         let work = Scratch::new("claim-holder");
         let git = clone(&work);
-        let sha = take(&git, "gamma", "m1-a", "nuc", "gamma-m1-a")
+        let sha = take(&git, "gamma", "m1-a", "nuc", "gamma-m1-a", None)
             .unwrap()
             .unwrap();
         let claims = list(&git, "gamma").unwrap();
