@@ -80,6 +80,10 @@ case "$*" in
   "plan checks-next --project workflow --stdin")
     [ -f "$dir/plan-refused" ] && { echo "mem: refused" >&2; exit 2; }
     cat >"$dir/incoming"; sleep 0.3; mv "$dir/incoming" "$dir/plan.md" ;;
+  "plan c3-walks --project workflow")
+    [ -f "$dir/c3.md" ] || { echo "mem: no stored plan 'c3-walks'" >&2; exit 1; }
+    cat "$dir/c3.md" ;;
+  "wiki spec-retro#c3 --project workflow") cat "$dir/spec.md" ;;
   *) echo "fake mem: unexpected $*" >&2; exit 9 ;;
 esac
 "#,
@@ -315,4 +319,79 @@ fn a_refill_whose_plan_is_refused_leaves_the_line_ticked() {
     assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
     let roadmap = std::fs::read_to_string(w.at("roadmap.md")).unwrap();
     assert!(roadmap.contains("- [x] checks-next Checks"), "{roadmap}");
+}
+
+/// The spec section c3-walks' plan names cites the lessons of 12-13; a
+/// Decisions line of the plan cites that of 12-15. A date with no "lesson"
+/// before it, and one in a behaviour, cite none.
+const SPEC: &str =
+    "## c3\n\n13. **Worktrees.** They hold it (#AB; lessons 2026-11-23, 12-13 and 12-04).\n";
+const C3: &str = "# plan: c3-walks
+
+Spec: spec-retro#c3
+
+## Decisions
+- The subject is cut at 72 (lesson 2026-12-15). (agent, #CD, read 2026-12-14 at e8c656c)
+
+## Behaviours
+
+### 1. Not the lesson 2026-12-14
+After: none
+";
+const C3_OPEN: &str = "# roadmap: retro\n\n- [ ] c3-walks Walks\n- [x] checks-next Checks\n";
+
+/// c2-briefs and c3-walks each found behaviours of their own plans built
+/// already by checks-next, which had taken the same lessons first.
+#[test]
+fn a_lesson_an_open_milestones_plan_holds_is_not_added() {
+    let w = world("check-held");
+    w.put("roadmap.md", C3_OPEN);
+    w.put("c3.md", C3);
+    w.put("spec.md", SPEC);
+    for heading in [HEADINGS[0], HEADINGS[4]] {
+        let out = add(&w, heading);
+        assert_eq!(out.status.code(), Some(0), "{heading}: {}", stderr(&out));
+        assert_eq!(
+            stdout(&out),
+            format!("skipped, c3-walks builds it: {heading}\n")
+        );
+    }
+    assert!(!w.at("plan.md").exists());
+    let out = add(&w, PLAN_VALUES);
+    assert_eq!(stdout(&out), "checks-next holds 1\n", "{}", stderr(&out));
+}
+
+#[test]
+fn a_landed_milestones_plan_holds_no_lesson_back() {
+    let w = world("check-held-landed");
+    w.put("roadmap.md", LANDED);
+    w.put("c3.md", C3);
+    w.put("spec.md", SPEC);
+    let out = add(&w, HEADINGS[0]);
+    assert_eq!(stdout(&out), "checks-next holds 1\n", "{}", stderr(&out));
+}
+
+#[test]
+fn a_refill_passes_over_the_lessons_an_open_milestones_plan_holds() {
+    let w = world("check-refill-held");
+    w.put("roadmap.md", C3_OPEN);
+    w.put("c3.md", C3);
+    w.put("spec.md", SPEC);
+    let out = refill(&w);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        stdout(&out),
+        format!(
+            "skipped, c3-walks builds it: {}\nskipped, c3-walks builds it: {}\nskipped, c3-walks builds it: {}\nchecks-next holds 3\n",
+            HEADINGS[5], HEADINGS[4], HEADINGS[0]
+        )
+    );
+    assert_eq!(
+        behaviours(&w),
+        [
+            format!("### 1. {}", HEADINGS[3]),
+            format!("### 2. {}", HEADINGS[2]),
+            format!("### 3. {}", HEADINGS[1]),
+        ]
+    );
 }

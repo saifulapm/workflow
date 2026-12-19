@@ -317,8 +317,8 @@ once more on the failed steps and the steps your fixes touched. Two failed walks
    `checks-next holds 5`, run the `run:` line it printed after your own
    step 5, never in its place. A refusal that names a running workflow
    orchestrator is fine: a full checks-next starts first when that one
-   lands. When it prints `full`, the Check waits on the lessons page for
-   the next refill.
+   lands. When it prints `full` or `skipped`, the Check waits on the
+   lessons page for the next refill.
 4. `mem handoff --set "Next: <next milestone>. <slug> landed at <sha>. <the
    numbers>."`, and for a `Polish: yes` milestone the lines polish.md names.
 5. `workflow go <project>`. It starts the next milestone's orchestrator in

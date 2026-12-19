@@ -248,8 +248,8 @@ like "$land" 'run `workflow check add "<its heading>"`' \
 	"orchestrate: a workflow Check goes to checks-next"
 like "$land" 'run the `run:` line it printed after your own step 5, never in its place' \
 	"orchestrate: checks-next starts after the orchestrator's own next milestone"
-like "$land" 'When it prints `full`, the Check waits on the lessons page' \
-	"orchestrate: a full checks-next keeps the Check on the lessons page"
+like "$land" 'When it prints `full` or `skipped`, the Check waits on the lessons page' \
+	"orchestrate: a full checks-next, or an open milestone's Check, stays on the lessons page"
 like "$land" 'run `workflow release --milestone <slug>`' \
 	"orchestrate: a checks milestone releases itself"
 like "$land" 'then after the tick run `workflow check refill`' \

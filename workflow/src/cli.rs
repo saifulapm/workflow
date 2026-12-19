@@ -520,8 +520,9 @@ usage: workflow <command> [options]
       where they go now
       0 done · 1 the local hub refused or did not answer
   check add <heading>
-      append a workflow lesson's Check to the standing milestone checks-next
-      0 added or already in · 1 mem failed · 2 no such Check, or full;
+      append a workflow lesson's Check to the standing milestone checks-next,
+      unless an open milestone's plan cites that lesson and so builds it
+      0 added, already in or skipped · 1 mem failed · 2 no such Check, or full;
       check refill opens a landed checks-next again with the oldest five
   release --milestone <slug> [--dry-run]
       push workflow main, pin it in the dotfiles and tell Saiful, for a
@@ -529,7 +530,9 @@ usage: workflow <command> [options]
       0 released · 1 a step failed · 2 refused
   touched-tests --since <rev>
       print the test files that name a string or function the diff since <rev>
-      removes or changes, or a string it adds; run each before the full gate
+      removes or changes, or a string it adds, or that import a file it
+      changes: the nearest 40, first those that share their link with the
+      fewest others; run each before the full gate
       0 printed, or nothing to print · 2 not a revision or not a repo
   watch --quiet <duration> <path>...
       print `quiet <n> <unit>: <paths>` once no path has changed for that

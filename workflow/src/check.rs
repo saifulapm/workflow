@@ -58,6 +58,18 @@ pub fn cmd_check_add(heading: &str) -> i32 {
         println!("already in {SLUG}");
         return exit::OK;
     }
+    match citing() {
+        Ok(cited) => {
+            if let Some(slug) = builder(&cited, heading) {
+                println!("skipped, {slug} builds it: {heading}");
+                return exit::OK;
+            }
+        }
+        Err(e) => {
+            warn(format!("check add: {e}"));
+            return exit::FAILED;
+        }
+    }
     if held.len() >= FULL {
         warn(format!("check add: {SLUG} is full ({FULL}); it runs first"));
         return exit::USAGE;
@@ -86,13 +98,7 @@ pub fn cmd_check_refill() -> i32 {
         warn("check refill: mem cannot read workflow's roadmap");
         return exit::FAILED;
     };
-    let line = roadmap.lines().find_map(|line| {
-        let (done, rest) = match line.strip_prefix("- [ ] ") {
-            Some(rest) => (false, rest),
-            None => (true, line.strip_prefix("- [x] ")?),
-        };
-        (rest.split_whitespace().next() == Some(SLUG)).then_some(done)
-    });
+    let line = milestones(&roadmap).find_map(|(done, slug)| (slug == SLUG).then_some(done));
     match line {
         None => {
             warn(format!(
@@ -112,13 +118,23 @@ pub fn cmd_check_refill() -> i32 {
         warn("check refill: mem cannot read workflow's lessons page");
         return exit::FAILED;
     };
-    // The page runs newest first, so the oldest are at its end.
-    let checks = unenforced(&lessons);
+    let cited = match citing() {
+        Ok(cited) => cited,
+        Err(e) => {
+            warn(format!("check refill: {e}"));
+            return exit::FAILED;
+        }
+    };
     let mut text = HEAD.to_string();
-    let oldest = checks.iter().rev().take(FULL);
-    let n = oldest.len();
-    for (i, (heading, check)) in oldest.enumerate() {
-        append(&mut text, i + 1, heading, check);
+    let mut n = 0;
+    // The page runs newest first, so the oldest are at its end.
+    for (heading, check) in unenforced(&lessons).into_iter().rev() {
+        if let Some(slug) = builder(&cited, heading) {
+            println!("skipped, {slug} builds it: {heading}");
+        } else if n < FULL {
+            n += 1;
+            append(&mut text, n, heading, check);
+        }
     }
     // The new plan goes in before the line opens: an open line over the old
     // plan, whose Checks are built, reads as full and would start again.
@@ -193,6 +209,89 @@ fn unenforced(lessons: &str) -> Vec<(&str, &str)> {
         }
     }
     found
+}
+
+/// Each milestone line of a roadmap: whether it is ticked, and its slug.
+fn milestones(roadmap: &str) -> impl Iterator<Item = (bool, &str)> {
+    roadmap.lines().filter_map(|line| {
+        let (done, rest) = match line.strip_prefix("- [ ] ") {
+            Some(rest) => (false, rest),
+            None => (true, line.strip_prefix("- [x] ")?),
+        };
+        Some((done, rest.split_whitespace().next()?))
+    })
+}
+
+/// Each open milestone of workflow's roadmap but checks-next, with the dates
+/// of the lessons its plan cites, in a Decisions line or in a section its
+/// Spec line names. Such a lesson's Check is that milestone's to build;
+/// checks-next built four of c3-walks' five behaviours first.
+fn citing() -> Result<Vec<(String, Vec<String>)>, String> {
+    let roadmap = memcli::roadmap(PROJECT).unwrap_or_default();
+    let mut found = Vec::new();
+    for (_, slug) in milestones(&roadmap).filter(|(done, slug)| !done && *slug != SLUG) {
+        let Some(plan) = memcli::stored_plan(PROJECT, slug)
+            .map_err(|e| format!("mem cannot read the plan {slug}: {e}"))?
+        else {
+            continue;
+        };
+        let mut dates = Vec::new();
+        for section in plan
+            .lines()
+            .filter_map(|line| line.strip_prefix("Spec: "))
+            .flat_map(|line| line.split(','))
+        {
+            let text = memcli::wiki(PROJECT, section.trim())
+                .ok_or_else(|| format!("mem cannot read {slug}'s spec, {}", section.trim()))?;
+            dates.extend(text.lines().flat_map(lesson_dates));
+        }
+        let decisions = plan
+            .lines()
+            .skip_while(|line| *line != "## Decisions")
+            .skip(1)
+            .take_while(|line| !line.starts_with("## "));
+        dates.extend(decisions.flat_map(lesson_dates));
+        found.push((slug.to_string(), dates));
+    }
+    Ok(found)
+}
+
+/// The open milestone whose plan cites the lesson under `heading`, by the
+/// date the heading starts with.
+fn builder<'a>(cited: &'a [(String, Vec<String>)], heading: &str) -> Option<&'a str> {
+    let (date, _) = heading.split_once(':')?;
+    cited
+        .iter()
+        .find(|(_, dates)| dates.iter().any(|d| d == date))
+        .map(|(slug, _)| slug.as_str())
+}
+
+/// The dates a line gives after "lesson" or "lessons", as the specs write
+/// them: `lessons 2026-11-23, 12-04 and 12-14`, a later one without its year.
+fn lesson_dates(line: &str) -> Vec<String> {
+    let mut dates = Vec::new();
+    let mut listing = false;
+    let mut year = "";
+    for word in line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')) {
+        let parts: Vec<&str> = word.split('-').collect();
+        let digits =
+            |part: &str, n: usize| part.len() == n && part.bytes().all(|b| b.is_ascii_digit());
+        match parts[..] {
+            [y, m, d] if listing && digits(y, 4) && digits(m, 2) && digits(d, 2) => {
+                year = y;
+                dates.push(word.to_string());
+            }
+            [m, d] if listing && !year.is_empty() && digits(m, 2) && digits(d, 2) => {
+                dates.push(format!("{year}-{word}"));
+            }
+            _ if matches!(word, "" | "and" | "of") => {}
+            _ => {
+                listing = matches!(word, "lesson" | "lessons");
+                year = "";
+            }
+        }
+    }
+    dates
 }
 
 /// The headings a plan's behaviours carry, each `### <n>. <heading>`.
