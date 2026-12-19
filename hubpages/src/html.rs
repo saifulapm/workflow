@@ -172,7 +172,7 @@ article,.card{background:var(--surface);border:1px solid var(--line);border-radi
 .card h3{margin:0;font-size:15px}
 .card>.meta{margin-top:4px}
 .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.runs{list-style:none;margin:8px 0 12px;padding:0}
+.runs{margin-block:8px 12px}
 .runs>li{padding:4px 0;overflow-wrap:anywhere}
 .card>.runs{margin-bottom:0}
 .route{overflow-wrap:anywhere}

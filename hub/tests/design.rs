@@ -198,7 +198,7 @@ fn lists_keep_the_columns_centring_and_home_cards_pair_up_on_a_desk() {
     // sets an inline margin wins over it and pins the list to the left edge,
     // which put the ideas, the timeline and the gallery outside the column.
     let sheet = stylesheet();
-    for selector in ["ul", ".gallery", "body>ul:not([class])"] {
+    for selector in ["ul", ".runs", ".gallery", "body>ul:not([class])"] {
         let rule = rule(&sheet, selector);
         assert!(!rule.contains("margin:"), "{rule}");
         assert!(!rule.contains("margin-left"), "{rule}");
