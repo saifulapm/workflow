@@ -21,6 +21,16 @@ esac
 EOF
 export WORKFLOW_AMX=$T_TMP/bin/amx
 
+# go reads the room this machine has left; the sandbox has plenty.
+write_exec "$T_TMP/bin/df" <<'EOF'
+#!/bin/sh
+echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'
+echo '/dev/sda1 485673984 337363468 143408308 71% /home'
+EOF
+mkdir -p "$T_TMP/proc"
+echo 'MemAvailable: 33554432 kB' >"$T_TMP/proc/meminfo"
+export WORKFLOW_DF=$T_TMP/bin/df WORKFLOW_PROC=$T_TMP/proc
+
 # on <device> <command...> -- in that device's home, as a session an agent
 # drives, with the store the machines share.
 on() {
@@ -38,7 +48,7 @@ in_run() {
 	shift 2
 	(
 		cd "$T_TMP/$device/.cache/shop-$slug/tree" || exit 1
-		export MEM_PROJECT=shop MEM_MILESTONE=$slug
+		export MEM_PROJECT=shop MEM_MILESTONE=$slug AMX_ID=shop-$slug
 		on "$device" "$@"
 	)
 }
@@ -95,19 +105,34 @@ in_run mini m1-b mem handoff --set 'Next: m1-b lands' >/dev/null
 is "$(in_run nuc m1-a mem handoff | sed '/^$/d')" 'parked: waits on an answer' "each reads its own handoff"
 is "$(in_run mini m1-b mem handoff | sed '/^$/d')" 'Next: m1-b lands' "each reads its own handoff, the other too"
 
-# --- two land at the same moment, then the third -----------------------------
+# --- one walks and lands at a time -------------------------------------------
+is "$(in_run mini m1-b workflow turn take)" "turn: yours" "the first to ask has the walk turn"
+run in_run nuc m2-a workflow turn take
+is "$RC" 3 "the second waits for it"
+like "$OUT" '^turn: held by mini shop-m1-b' "and reads who holds it"
+run in_run nuc m1-a workflow land
+is "$RC" 2 "a landing without the turn is refused"
+like "$OUT" 'take the turn first: held by mini shop-m1-b' "and says whose it is"
+is "$(origin log --format=%s main | paste -sd,)" seed "main stays as it was"
+is "$(in_run mini m1-b workflow turn give)" "turn: given up" "the holder gives it up"
+
+# --- two land as soon as each has the turn, then the third --------------------
+land() { # land <device> <milestone> -- waits for the turn as the page says
+	in_run "$1" "$2" bash -c 'until workflow turn take; [ $? != 3 ]; do sleep 0.2; done; workflow land'
+}
 mkdir -p nuc/.cache/shop-m1-a && echo 'step 1' >nuc/.cache/shop-m1-a/walk.log
-in_run nuc m1-a workflow land >"$T_TMP/land-a.log" 2>&1 &
+land nuc m1-a >"$T_TMP/land-a.log" 2>&1 &
 a=$!
-in_run mini m1-b workflow land >"$T_TMP/land-b.log" 2>&1 &
+land mini m1-b >"$T_TMP/land-b.log" 2>&1 &
 b=$!
 wait "$a"
 is "$?" 0 "m1-a lands" || cat "$T_TMP/land-a.log"
 wait "$b"
-is "$?" 0 "m1-b lands at the same moment" || cat "$T_TMP/land-b.log"
+is "$?" 0 "m1-b lands before or after it" || cat "$T_TMP/land-b.log"
 like "$(cat "$T_TMP/land-a.log")" '^landed: m1-a of shop' "land says what landed"
 # m1-a may land before it or after, so m3-a may still wait on that one too.
 like "$(cat "$T_TMP/land-b.log")" 'nothing ready: m3-a waits on (m1-a, )?m2-a$' "and what the rest waits on"
+is "$(in_run nuc m2-a workflow turn take)" "turn: yours" "the turn is free once they landed"
 run in_run nuc m2-a workflow land
 is "$RC" 0 "m2-a lands after them"
 like "$OUT" 'shop-m3-a' "and starts the milestone that waited on it"

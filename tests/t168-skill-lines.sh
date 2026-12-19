@@ -28,6 +28,16 @@ case "$*" in
 esac
 EOF
 
+# go reads the room this machine has left; the sandbox has plenty.
+write_exec "$T_TMP/bin/df" <<'EOF'
+#!/bin/sh
+echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'
+echo '/dev/sda1 485673984 337363468 143408308 71% /home'
+EOF
+mkdir -p "$T_TMP/proc"
+echo 'MemAvailable: 33554432 kB' >"$T_TMP/proc/meminfo"
+export WORKFLOW_DF=$T_TMP/bin/df WORKFLOW_PROC=$T_TMP/proc
+
 # --- what stands before an orchestrator starts ------------------------------
 slug=checks-next
 heading='2026-12-18: a lesson of the scratch store'
@@ -77,7 +87,7 @@ import re, sys
 NAMES = {"mem finding add", "mem ask --for saiful", "mem ask --for human", 'git -C "$w"'}
 for para in re.split(r"\n\s*\n", open(sys.argv[1]).read()):
     rows = para.split("\n")
-    shown = [r for r in rows if re.match(r"\s{4,}((workflow|mem|amx|git) |w=)", r)]
+    shown = [r for r in rows if re.match(r"\s{4,}((workflow|mem|amx|git|until) |w=)", r)]
     for row in shown:
         print("run\t" + re.sub(r"\s{2,}#.*$", "", row.strip()))
     prose = " ".join(" ".join(r for r in rows if r not in shown).split())
@@ -120,7 +130,7 @@ known = {
     "the sha before the wave": before, "its heading": heading, "base": base, "n": "1",
     "finding id": id, "accepted": "1", "total": "1",
     "its output file": d + "/agent.output", "project": "workflow", "trunk": "main",
-    "path": ".",
+    "path": ".", "machine": "nuc", "run": "workflow-m2-a",
 }
 words = {"what and why", "task", "what landed, in one line", "test file", "question", "a", "b",
          "finding", "file:line", "why", "next milestone", "the numbers", "the lesson", "text",
@@ -155,6 +165,8 @@ ready() {
 		;;
 	'mem ask --for saiful "<slug> polish'*) cp "$d/before-1.png" "$d/before-2.png" ;;
 	'mem evidence add '*) echo png >after-1.png ;;
+	# The page gives the turn up for a park; this run goes on to land.
+	'workflow land') workflow turn take ;;
 	'workflow release --milestone '*) echo archive >"$T_TMP/$(git rev-parse HEAD).tar.gz" ;;
 	'mem wiki lessons --stdin '*) base=$(mem wiki lessons 2>&1 >/dev/null | sed -n 's/.*--base \([0-9a-f]*\).*/\1/p') ;;
 	esac >/dev/null 2>&1
@@ -201,6 +213,8 @@ while IFS=$'\t' read -r -u 3 how line rest; do
 	ran=$((ran + 1))
 	case "$line" in
 	'workflow touched-tests '*) is "$OUT" tests/filters.test.ts "touched-tests names the one test the wave can break" ;;
+	'workflow turn take') is "$OUT" "turn: yours" "the first milestone to ask has the turn" ;;
+	'workflow turn give') is "$OUT" "turn: given up" "a run that parks gives it up" ;;
 	'workflow land')
 		like "$OUT" "^landed: $slug of workflow" "land puts the milestone on main"
 		like "$(cat "$T_TMP/bin/amx.new")" 'workflow-m2-a .*"MEM_MILESTONE":"m2-a"' "and starts the next one"
@@ -238,6 +252,7 @@ if cd "$repo"; then
 	[ "$((ran - before))" -ge 4 ] && ok "parallel.md gave its lines" ||
 		notok "parallel.md gave its lines" "only $((ran - before)) ran"
 	is "$(git -C "$main" ls-remote origin 'refs/heads/claim/workflow-m1-a')" "" "its claim is gone from origin"
+	is "$(git -C "$main" ls-remote origin 'refs/heads/turn/*')" "" "and so is its turn"
 fi
 unset MEM_MILESTONE MEM_PROJECT
 cd "$main" || exit 1

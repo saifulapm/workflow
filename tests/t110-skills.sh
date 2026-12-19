@@ -79,6 +79,10 @@ like "$parallel" 'on `cloud/<project>-<milestone>`\. That branch is the trunk' \
 	"orchestrate parallel: the trunk is the milestone's branch"
 like "$parallel" 'After each task lands on the trunk, and after each fix: git push origin cloud/<project>-<milestone>' \
 	"orchestrate parallel: each landed task is pushed"
+# Two milestones on one staging walk each other's code, and two new migrations
+# take one number, unless each step runs inside the turn, in this order.
+like "$parallel" 'Inside the turn, in this order: 1\. Rebase on .* 2\. Renumber your new database migrations.* next free number.* 3\. .*workflow turn verify 4\. Deploy staging.* 5\. Walk .* 6\. Land' \
+	"orchestrate parallel: rebase, renumber, verify, deploy staging, walk and land, all inside the turn"
 
 # A plan's acceptance line that already held on the base built nothing, twice
 # (workflow m2b-clean-commits and m3-ask-not-park): rule 10 drops such a line.
