@@ -308,12 +308,13 @@ pub fn resume_stalled(project: &str, milestone: Option<&str>) -> u16 {
     let Some(machine) = MACHINE.get().cloned().or_else(fleet::runner_name) else {
         return 404;
     };
-    match crate::stalls::standing(&machine, project, milestone) {
+    let milestone = match crate::stalls::standing(&machine, project, milestone) {
         crate::stalls::Standing::NotHere => return 404,
         crate::stalls::Standing::NotStalled => return 409,
         crate::stalls::Standing::Unknown => return 502,
-        crate::stalls::Standing::Stalled => {}
-    }
+        crate::stalls::Standing::Stalled(milestone) => milestone,
+    };
+    let milestone = milestone.as_deref();
     let key = format!("{project} {}", milestone.unwrap_or_default());
     let mut resumed = RESUMED.lock().unwrap_or_else(|e| e.into_inner());
     resumed.retain(|(_, at)| at.elapsed() < RESUME_AGAIN_AFTER);

@@ -686,7 +686,7 @@ fn building_body(ctx: &PageCtx, project: &str) -> String {
 fn walk_body(ctx: &PageCtx, s: &ProjectSummary) -> String {
     let project = s.name.as_str();
     // The one that runs, which in a parallel project need not be the first.
-    let runs = s.running_here().next().and_then(|r| r.milestone.clone());
+    let runs = s.own_milestone();
     let roadmap = ctx.site.mem.roadmap(project);
     let text = match &*roadmap {
         Outcome::Broken(why) => return degraded_banner(why),
@@ -695,7 +695,7 @@ fn walk_body(ctx: &PageCtx, s: &ProjectSummary) -> String {
     };
     let Some(milestone) = roadmap_rows(text)
         .into_iter()
-        .find(|row| !row.ticked && runs.as_ref().is_none_or(|slug| *slug == row.slug))
+        .find(|row| !row.ticked && runs.is_none_or(|slug| slug == row.slug))
     else {
         return "<p class=\"empty\">No open milestone.</p>\n".to_string();
     };

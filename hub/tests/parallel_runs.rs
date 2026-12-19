@@ -189,6 +189,48 @@ fn a_landed_milestones_runner_is_no_run() {
     assert!(!body.contains("stalled"), "{body}");
 }
 
+/// A project set parallel after it ran serially: the runner and the checklist
+/// of its last serial milestone stay on record, and run nothing now.
+#[test]
+fn the_runner_from_before_a_project_was_parallel_is_no_run() {
+    let world = World::new("par-switched", json!([]));
+    let file = world.dir.join("projects.json");
+    let switched = |runners: Value| {
+        let mut doc: Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        let row = &mut doc["projects"][0];
+        row["runner"] = json!({"machine": "nuc", "id": "shop-m55-a", "milestone": null,
+                               "since": "2026-12-19T07:00:00Z"});
+        row["plan_slug"] = json!("m55-b");
+        row["plan_ticked"] = json!(6);
+        row["plan_total"] = json!(6);
+        row["runners"] = runners;
+        std::fs::write(&file, doc.to_string()).unwrap();
+    };
+    switched(json!([]));
+    let hub = world.hub();
+    for machine in ["nuc", "mini"] {
+        poll(&hub, machine, &[("shop-m55-a", "stopped")]);
+    }
+    let body = page(&hub, "/p/shop");
+    holds(&body, &["Start on nuc", "Start on mini", ">execution<"]);
+    for wrong in ["stalled", "6 of 6", "dogfooding"] {
+        assert!(!body.contains(wrong), "{wrong} in {body}");
+    }
+    let response = hub.post_form("/p/shop/control", "do=go&machine=mini");
+    assert_eq!(status_of(&response), 303, "{response}");
+    assert_eq!(
+        poll(&hub, "mini", &[]),
+        json!([{"kind": "start", "project": "shop"}]),
+        "workflow go picks the ready one"
+    );
+
+    switched(two());
+    let hub = world.hub();
+    let home = page(&hub, "/");
+    assert!(!home.contains("6 of 6"), "{home}");
+}
+
 /// Alone, a run is drawn as a serial project's: the same page but for the
 /// milestone a Resume names.
 #[test]

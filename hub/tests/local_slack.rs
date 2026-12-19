@@ -1651,6 +1651,35 @@ fn a_resume_tap_on_a_parallel_milestones_stall_starts_that_milestone() {
     });
 }
 
+/// An older hub passes a tap on without the milestone it does not know: the
+/// one that stalled starts again all the same, not the next ready one.
+#[test]
+fn a_resume_without_its_milestone_still_starts_the_one_that_stalled() {
+    let dir = TempDir::new("ls-resume-par-old");
+    let slack = fake();
+    let project = json!({
+        "name": "walk01", "checkouts": ["/x"], "roadmap_status": "approved",
+        "milestone": "m55-b", "milestones_done": 1, "milestones_total": 4,
+        "parallel": true, "runner": null,
+        "runners": [{"machine": "mini", "id": "walk01-m56-a", "milestone": "m56-a",
+                     "since": "2026-12-20T00:00:00Z", "landed": false, "handoff": null}]});
+    let runner = spawn_runner_of(
+        &dir,
+        &slack,
+        &dir.join("err.log"),
+        project,
+        r#"[{"id":"walk01-m56-a","state":"stopped","ended":9,"created":5}]"#,
+    );
+    let body = br#"{"project":"walk01"}"#;
+    let (status, _) =
+        hub::local::request(&runner.origin()[7..], "POST", "/resume", TOKEN, body).unwrap();
+    assert_eq!(status, 200);
+    assert_eq!(
+        ran(&dir),
+        ["--user --scope --quiet workflow go walk01 --milestone m56-a --beside"]
+    );
+}
+
 #[test]
 fn a_resume_tap_by_anyone_but_saiful_starts_nothing() {
     let dir = TempDir::new("ls-resume-refuse");

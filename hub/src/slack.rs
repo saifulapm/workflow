@@ -104,7 +104,7 @@ impl Resume {
         Resume {
             project: s.name.clone(),
             runner: runner.to_string(),
-            milestone: s.milestone.clone().filter(|_| s.own_handoff.is_some()),
+            milestone: s.own_milestone().map(str::to_string),
         }
     }
 

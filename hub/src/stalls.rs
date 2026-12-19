@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hubpages::host::{Command as Job, Fleet, Polled};
-use hubpages::live::{self, Agent, Run, Runner};
+use hubpages::live::{self, Agent, Run};
 use hubpages::page_home::{ProjectSummary, summary_of};
 use serde_json::Value;
 
@@ -226,19 +226,20 @@ impl Bell {
     }
 
     /// `landings` in a parallel project, where each milestone run here ends
-    /// on its own: a noted one that runs no more landed once it is ticked.
-    /// Any other went to another machine, whose hub rings for it.
+    /// on its own: a noted one that runs here no more landed once it is
+    /// ticked. Any other went to another machine, whose hub rings for it.
     fn parallel_landings(&mut self, s: &ProjectSummary) {
         let prefix = format!("open {} ", s.name);
-        let running: Vec<(&str, &Runner)> = s
+        let running: Vec<&str> = s
             .running_here()
-            .filter_map(|run| Some((run.milestone.as_deref()?, run.runner.as_ref()?)))
+            .filter(|run| matches!(&run.runner, Some(r) if r.machine == self.machine))
+            .filter_map(ProjectSummary::own_milestone)
             .collect();
         let ended: Vec<String> = self
             .rung
             .iter()
             .filter_map(|key| key.strip_prefix(&prefix))
-            .filter(|noted| !running.iter().any(|(slug, _)| slug == noted))
+            .filter(|noted| !running.contains(noted))
             .map(str::to_string)
             .collect();
         for milestone in ended {
@@ -255,10 +256,8 @@ impl Bell {
             }
             self.rung.remove(&format!("{prefix}{milestone}"));
         }
-        for (slug, runner) in running {
-            if runner.machine == self.machine {
-                self.rung.insert(format!("{prefix}{slug}"));
-            }
+        for slug in running {
+            self.rung.insert(format!("{prefix}{slug}"));
         }
     }
 
@@ -292,13 +291,15 @@ impl Bell {
 
 /// Where a project stands for a Resume tap on this machine, by the same
 /// rule the bell rings by.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Standing {
     /// Its runner is another machine, or it has none.
     NotHere,
     /// Live, parked, paused, or nothing left to run.
     NotStalled,
-    Stalled,
+    /// What stalled, when it is one milestone of a parallel project: a tap
+    /// that went through an older hub names none.
+    Stalled(Option<String>),
     /// mem or amx could not be read.
     Unknown,
 }
@@ -337,7 +338,7 @@ pub fn standing(machine: &str, project: &str, milestone: Option<&str>) -> Standi
     };
     let run = live::run(Some(runner), &s.name, s.milestone.as_deref(), &here);
     if live::stalled(s, &run, &handoff_of(s)) {
-        Standing::Stalled
+        Standing::Stalled(s.own_milestone().map(str::to_string))
     } else {
         Standing::NotStalled
     }

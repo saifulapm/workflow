@@ -357,7 +357,6 @@ fn round(
         if runner.machine != machine {
             continue;
         }
-        let milestone = s.milestone.as_deref().filter(|_| s.own_handoff.is_some());
         let Some(questions) = mem_json(&["questions", "--json", "--project", name]) else {
             settled = false;
             continue;
@@ -385,7 +384,7 @@ fn round(
             eprintln!("hub: parked: {name}: every answer is in, resuming {session}");
             // Told only once it was handled: amx that could not say is
             // asked again next round.
-            if !runs::resume(name, milestone, session, &message(&asked)) {
+            if !runs::resume(name, s.own_milestone(), session, &message(&asked)) {
                 settled = false;
                 continue;
             }

@@ -188,7 +188,7 @@ impl Doorbell {
     /// in a parallel project.
     fn ring_stall(&self, mem: &MemCli, state: &mut State, s: &ProjectSummary) {
         let name = s.name.as_str();
-        let named = s.milestone.as_ref().filter(|_| s.own_handoff.is_some());
+        let named = s.own_milestone();
         let event = named.map_or("stalled".to_string(), |slug| format!("{slug} stalled"));
         let run = named.map_or(name.to_string(), |slug| format!("{name} {slug}"));
         match self.stall(mem, s) {

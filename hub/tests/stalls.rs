@@ -558,11 +558,13 @@ fn a_milestone_run_here_rings_its_landing_while_another_still_runs() {
     // m56-a goes to another machine unticked, which is no landing here.
     set_parallel(&dir, &[a.clone(), run_of("m56-a", "nuc", "")], &[], &live);
     std::thread::sleep(Duration::from_millis(500));
-    set_parallel(&dir, std::slice::from_ref(&a), &[], &live);
+    // There it lands, which that machine's hub rings for.
+    set_parallel(&dir, std::slice::from_ref(&a), &["m56-a"], &live);
     std::thread::sleep(Duration::from_millis(500));
     assert!(posts_saying(&posts, "landed").is_empty());
     // m55-b lands: its runner is cleared and the roadmap ticks it.
-    set_parallel(&dir, &[run_of("m57-a", "mini", "")], &["m55-b"], &live);
+    let ticked = ["m55-b", "m56-a"];
+    set_parallel(&dir, &[run_of("m57-a", "mini", "")], &ticked, &live);
     wait_for("the landed post", Duration::from_secs(5), || {
         !posts_saying(&posts, "landed").is_empty()
     });
@@ -570,4 +572,29 @@ fn a_milestone_run_here_rings_its_landing_while_another_still_runs() {
     let rung = posts_saying(&posts, "landed");
     assert_eq!(rung.len(), 1, "{rung:?}");
     assert_eq!(rung[0]["text"], "walk01: m55-b landed on mini");
+}
+
+/// The serial runner a project had before it was set parallel ran none of its
+/// milestones: it neither stalls nor lands one.
+#[test]
+fn the_runner_from_before_a_project_was_parallel_rings_nothing() {
+    let dir = TempDir::new("stall-par-switched");
+    let bin = bins(&dir);
+    set_parallel(&dir, &[], &[], &[("m55-a", false)]);
+    let file = dir.join("projects.json");
+    let mut doc: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    doc["projects"][0]["runner"] = json!({"machine": "mini", "id": "walk01-m55-a",
+        "milestone": null, "since": "2026-12-19T00:00:00Z"});
+    std::fs::write(&file, doc.to_string()).unwrap();
+    let (api, posts) = fake_slack();
+    let _hub = spawn(&dir, &bin, &api, "200");
+    std::thread::sleep(Duration::from_millis(1200));
+    // Another device lands the roadmap's first open one.
+    set_parallel(&dir, &[], &["m55-b"], &[]);
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(
+        posts.lock().unwrap().is_empty(),
+        "{:?}",
+        posts.lock().unwrap()
+    );
 }

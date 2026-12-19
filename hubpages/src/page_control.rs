@@ -124,10 +124,7 @@ fn go(ctx: &PageCtx, project: &str, machine: &str) -> Response {
             &format!("{project} runs several milestones; start one of them on its machine."),
         );
     }
-    let milestone = summary
-        .running_here()
-        .next()
-        .and_then(|run| run.milestone.clone());
+    let milestone = summary.own_milestone().map(str::to_string);
     // A landed, ended or local-only cloud run holds the project no more, as
     // on the page.
     if page_project::cloud_run(ctx, &summary).is_some_and(|run| {

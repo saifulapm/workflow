@@ -101,11 +101,18 @@ impl ProjectSummary {
         }
     }
 
+    /// The milestone this is the run of in a parallel project, which names
+    /// it wherever others may run beside it.
+    pub fn own_milestone(&self) -> Option<&str> {
+        let parallel = self.own_handoff.is_some() && self.runner.is_some();
+        self.milestone.as_deref().filter(|_| parallel)
+    }
+
     /// The milestones mem lists as running in a parallel project.
     pub fn running_here(&self) -> impl Iterator<Item = &ProjectSummary> {
         self.each_run()
             .iter()
-            .filter(|run| run.own_handoff.is_some() && run.runner.is_some())
+            .filter(|run| run.own_milestone().is_some())
     }
 }
 
@@ -145,6 +152,14 @@ pub fn summary_of(row: &Value) -> ProjectSummary {
     if row["parallel"] != true {
         return project;
     }
+    // The runner and the checklist it had before it was set parallel stay on
+    // record, and neither is a milestone running now.
+    project.runner = None;
+    project.plan_slug = None;
+    project.tasks = (0, 0);
+    if project.stage == "dogfooding" {
+        project.stage = "execution";
+    }
     project.own_handoff = Some(String::new());
     let mut runs: Vec<ProjectSummary> = row["runners"]
         .as_array()
@@ -155,14 +170,7 @@ pub fn summary_of(row: &Value) -> ProjectSummary {
     match runs.len() {
         0 => project,
         1 => runs.remove(0),
-        _ => ProjectSummary {
-            stage: match project.stage {
-                "dogfooding" => "execution",
-                stage => stage,
-            },
-            runs,
-            ..project
-        },
+        _ => ProjectSummary { runs, ..project },
     }
 }
 
@@ -178,8 +186,7 @@ fn one_run(project: &ProjectSummary, run: &Value) -> Option<ProjectSummary> {
     let tasks = (count(run, "plan_ticked"), count(run, "plan_total"));
     Some(ProjectSummary {
         stage: match project.stage {
-            "execution" | "dogfooding" if tasks.1 > 0 && tasks.0 == tasks.1 => "dogfooding",
-            "execution" | "dogfooding" => "execution",
+            "execution" if tasks.1 > 0 && tasks.0 == tasks.1 => "dogfooding",
             stage => stage,
         },
         milestone: Some(slug.clone()),

@@ -169,9 +169,7 @@ impl App {
                 project: project.to_string(),
                 id: session.to_string(),
                 message,
-                milestone: run
-                    .filter(|s| s.own_handoff.is_some())
-                    .and_then(|s| s.milestone),
+                milestone: run.and_then(|s| s.own_milestone().map(str::to_string)),
             }
         });
     }
