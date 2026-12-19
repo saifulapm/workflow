@@ -326,3 +326,75 @@ fn an_added_label_is_looked_up_only_where_a_test_quotes_it() {
     commit(&w, "list type names");
     assert_eq!(printed(&w), "tests/save.rs\n");
 }
+
+/// palmshop's m53-section-styleb: four commits printed 401 test files, most
+/// for one common string, and the one that went red stood 355th. No string
+/// of the diff named it; it imports a catalog the diff changed.
+#[test]
+fn a_wide_diff_prints_the_nearest_few_dozen_and_says_how_many_it_left() {
+    let mut files: Vec<(String, String)> = (0..60)
+        .map(|n| {
+            (
+                format!("app/ui/Pane{n:02}.test.tsx"),
+                "render(\"style\");\n".to_string(),
+            )
+        })
+        .collect();
+    files.push(("app/ui/pane.ts".into(), "const key = \"style\";\n".into()));
+    files.push((
+        "app/ui/i18n/sections/en.ts".into(),
+        "export const en = {};\n".into(),
+    ));
+    files.push((
+        "tests/static/i18n-coverage.test.ts".into(),
+        "import { en } from '../../app/ui/i18n/sections/en'\n".into(),
+    ));
+    files.push((
+        "tests/static/words.test.ts".into(),
+        "import { en } from '~/ui/i18n/sections/en'\n".into(),
+    ));
+    let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (&**p, &**t)).collect();
+    let w = repo("wide", &files);
+    w.put("app/ui/pane.ts", "const key = \"look\";\n");
+    w.put(
+        "app/ui/i18n/sections/en.ts",
+        "export const en = { a: 1 };\n",
+    );
+    commit(&w, "rename style and add a word");
+
+    let out = run(&w, "HEAD~1");
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let text = String::from_utf8_lossy(&out.stdout);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 40, "{text}");
+    assert_eq!(
+        lines[..3],
+        [
+            "tests/static/i18n-coverage.test.ts",
+            "tests/static/words.test.ts",
+            "app/ui/Pane00.test.tsx",
+        ]
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "touched-tests: the nearest 40 of 62 test files the diff can break\n"
+    );
+}
+
+/// A golden or a fixture is no test to run, though it lies under tests/.
+#[test]
+fn a_golden_under_a_tests_folder_is_not_printed() {
+    let w = repo(
+        "golden",
+        &[
+            ("src/a.ts", "const a = \"To ship\";\n"),
+            ("tests/goldens/a.html", "<p title=\"To ship\">\n"),
+            ("tests/fixtures/a.json", "[\"To ship\"]\n"),
+            ("tests/a.test.ts.snap", "\"To ship\"\n"),
+            ("tests/t1.sh", "grep \"To ship\" out\n"),
+        ],
+    );
+    w.put("src/a.ts", "const a = \"Ready\";\n");
+    commit(&w, "rename");
+    assert_eq!(printed(&w), "tests/t1.sh\n");
+}

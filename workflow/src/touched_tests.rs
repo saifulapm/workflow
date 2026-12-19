@@ -1,10 +1,12 @@
 //! `workflow touched-tests --since <rev>`: the test files a diff can break.
 //! A test pins a string or calls a function by name, so a diff that removes
 //! or changes one, or adds a label that makes an unscoped lookup ambiguous,
-//! can break a test the diff never touched. The orchestrator runs those
-//! before the full gate.
+//! can break a test the diff never touched; so can a change to a file the
+//! test imports. The orchestrator runs those before the full gate, the
+//! nearest few dozen of them.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Component, Path, PathBuf};
 
 use crate::exit;
 use crate::gitcmd::Git;
@@ -25,6 +27,16 @@ const COMMENTS: &[&str] = &["//", "#", "/*", "*", "--", "<!--"];
 
 /// An import names a module, which a test imports for its own reasons.
 const IMPORTS: &[&str] = &["import ", "use ", "from "];
+
+/// The most files printed: a wide diff's common words are in nearly every
+/// test, and a list that long is the full gate again.
+const NEAREST: usize = 40;
+
+/// What a test is written in; a golden or a fixture beside it is none.
+const CODE: &[&str] = &[
+    "ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts", "rs", "sh", "py", "go", "php", "rb",
+    "swift", "kt", "java",
+];
 
 /// What a diff line gives to look for: quoted strings, and for a removed
 /// line also the names of the functions it mentions, as `name(`.
@@ -101,6 +113,50 @@ fn is_test_file(path: &str) -> bool {
     named || parts.any(|d| matches!(d, "tests" | "test" | "e2e"))
 }
 
+fn is_code(path: &str) -> bool {
+    Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| CODE.contains(&e))
+}
+
+/// `path` as an import names it: without its code extension, and a folder's
+/// `index` by the folder.
+fn module(path: &str) -> &str {
+    let stem = match path.rsplit_once('.') {
+        Some((stem, _)) if is_code(path) => stem,
+        _ => path,
+    };
+    stem.strip_suffix("/index").unwrap_or(stem)
+}
+
+/// The changed file, of `changed` modules, that the test at `file` imports
+/// as `quoted`: by a relative path, or under an alias, `~/` or `@/`, whose
+/// root only the project's own config knows.
+fn imports<'a>(changed: &'a BTreeSet<String>, file: &str, quoted: &str) -> Option<&'a str> {
+    if let Some(rest) = quoted.strip_prefix("~/").or(quoted.strip_prefix("@/")) {
+        let end = format!("/{}", module(rest));
+        return changed
+            .iter()
+            .find(|c| c.ends_with(&end))
+            .map(String::as_str);
+    }
+    if !quoted.starts_with("./") && !quoted.starts_with("../") {
+        return None;
+    }
+    let mut path = PathBuf::new();
+    for part in Path::new(file).parent()?.join(quoted).components() {
+        match part {
+            Component::ParentDir => {
+                path.pop();
+            }
+            Component::Normal(name) => path.push(name),
+            _ => {}
+        }
+    }
+    changed.get(module(path.to_str()?)).map(String::as_str)
+}
+
 pub fn cmd_touched_tests(since: &str) -> i32 {
     let here = Git::here();
     let Some(top) = here.toplevel() else {
@@ -151,25 +207,61 @@ pub fn cmd_touched_tests(since: &str) -> i32 {
             );
         }
     }
-    if wanted.is_empty() && labels.is_empty() {
-        return exit::OK;
-    }
+    let modules: BTreeSet<String> = changed
+        .iter()
+        .filter(|file| is_code(file) && !is_test_file(file))
+        .map(|file| module(file).to_string())
+        .collect();
 
-    let mut hits = BTreeSet::new();
+    let mut hits = Vec::new();
+    let mut shared: HashMap<(char, &str), usize> = HashMap::new();
     for file in lines(&["ls-files"]) {
-        if !is_test_file(&file) || changed.contains(&file) {
+        if !is_test_file(&file) || !is_code(&file) || changed.contains(&file) {
             continue;
         }
         let Ok(bytes) = std::fs::read(top.join(&file)) else {
             continue;
         };
         let text = String::from_utf8_lossy(&bytes);
-        if wanted.iter().any(|n| names(&text, n)) || labels.iter().any(|l| quotes(&text, l)) {
-            hits.insert(file);
+        let mut links = BTreeSet::new();
+        for name in wanted.iter().filter(|n| names(&text, n)) {
+            links.insert(('n', name.as_str()));
+        }
+        // What stands between two quotes of one kind: a label counts only
+        // whole, the way a test looks it up, `"Save"`, not the type in
+        // `String::new()`.
+        for quoted in ['"', '\'', '`'].iter().flat_map(|q| text.split(*q)) {
+            if let Some(label) = labels.get(quoted) {
+                links.insert(('n', label.as_str()));
+            }
+            if let Some(changed) = imports(&modules, &file, quoted) {
+                links.insert(('i', changed));
+            }
+        }
+        if !links.is_empty() {
+            for link in &links {
+                *shared.entry(*link).or_default() += 1;
+            }
+            hits.push((file, links));
         }
     }
-    for file in hits {
+    // A link few tests share says more than a word they all hold.
+    let mut ranked: Vec<(f64, String)> = hits
+        .into_iter()
+        .map(|(file, links)| {
+            let near = links.iter().map(|link| 1.0 / shared[link] as f64).sum();
+            (near, file)
+        })
+        .collect();
+    ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    for (_, file) in ranked.iter().take(NEAREST) {
         println!("{file}");
+    }
+    if ranked.len() > NEAREST {
+        eprintln!(
+            "touched-tests: the nearest {NEAREST} of {} test files the diff can break",
+            ranked.len()
+        );
     }
     exit::OK
 }
@@ -185,12 +277,4 @@ fn names(text: &str, needle: &str) -> bool {
         let after = text[at + needle.len()..].chars().next();
         !(starts_word && before.is_some_and(word)) && !(ends_word && after.is_some_and(word))
     })
-}
-
-/// Whether `text` holds `label` as a whole quoted string, the way a test
-/// looks a label up: `"Save"`, not the type in `String::new()`.
-fn quotes(text: &str, label: &str) -> bool {
-    ['"', '\'', '`']
-        .iter()
-        .any(|q| text.contains(&format!("{q}{label}{q}")))
 }
