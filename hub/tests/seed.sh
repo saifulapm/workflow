@@ -3,10 +3,10 @@
 # reads, sourced by both. The caller sets `sb`, the directory the checkouts
 # go in, puts mem on PATH and points HOME and XDG_* at a throwaway store.
 #
-# Four projects cover the hub's stages: alpha has a brief only, beta a draft
+# Five projects cover the hub's stages: alpha has a brief only, beta a draft
 # roadmap waiting on approval, gamma an approved milestone being built, with
-# evidence, findings, a wiki and rulings, and delta a roadmap with every
-# milestone ticked.
+# evidence, findings, a wiki and rulings, delta a roadmap with every
+# milestone ticked, and zeta a parallel project running two milestones.
 
 # project <name>: a checkout with one commit, cd'd into. mem registers it on
 # its first write.
@@ -115,3 +115,41 @@ ROAD
 mem roadmap --status approved >/dev/null
 mem idea 'Read the date from a video file too' >/dev/null
 mem handoff --set 'Nothing in flight; the last fix landed.' >/dev/null
+
+# Two milestones of zeta run at once, on two machines, each with a checklist
+# and a handoff of its own; a third landed, and its runner is not cleared yet.
+project zeta
+mem brief --set 'A reading list that remembers where you stopped.' >/dev/null
+mem roadmap --stdin >/dev/null <<'ROAD'
+# roadmap: zeta
+
+- [x] z1-list Books are listed
+      Show: a book added on the laptop is on the phone
+- [ ] z2-place The place in a book is kept
+      Show: a book closed on the phone opens at that page on the laptop
+- [ ] z3-notes Notes sit beside the page
+      Show: a note written on the phone shows beside its page
+- [ ] z4-share A list is shared  [after: z2-place, z3-notes]
+      Show: a shared list opens for a friend
+ROAD
+mem roadmap --status approved >/dev/null
+mem project set parallel on >/dev/null
+MEM_MILESTONE=z2-place mem plan --stdin >/dev/null <<'PLAN'
+# plan: z2-place
+
+- [x] t1 Store the place
+- [x] t2 Send it
+- [x] t3 Open at it
+- [ ] t4 Keep the newest of two
+PLAN
+MEM_MILESTONE=z3-notes mem plan --stdin >/dev/null <<'PLAN'
+# plan: z3-notes
+
+- [x] t1 Store a note
+- [ ] t2 Draw it beside the page
+PLAN
+mem project set runner mini zeta-z1-list --milestone z1-list >/dev/null
+mem project set runner nuc zeta-z2-place --milestone z2-place >/dev/null
+mem project set runner mini zeta-z3-notes --milestone z3-notes >/dev/null
+MEM_MILESTONE=z3-notes mem handoff --set 'parked: t2 waits on which side the note goes' >/dev/null
+MEM_MILESTONE=z2-place mem handoff --set 'Picking up at t4.' >/dev/null

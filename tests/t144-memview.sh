@@ -88,7 +88,7 @@ asked=$("$MEM_BIN" questions --pending --project=gamma --json |
 
 same projects --json
 same questions --pending --all-projects --for human --json
-for p in alpha beta gamma delta nobody; do
+for p in alpha beta gamma delta zeta nobody; do
 	same questions --project="$p" --json
 	same questions --pending --for human --project="$p" --json
 	same brief --project="$p" --json

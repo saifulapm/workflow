@@ -116,7 +116,7 @@ curl -s -X POST -H "@$T_TMP/jwt.hdr" -H 'Sec-Fetch-Site: same-origin' -D "$T_TMP
 new_cookie=$(tr -d '\r' <"$T_TMP/pair.hdr" | sed -n 's/^[Ss]et-[Cc]ookie: \(hub_device=[^;]*\);.*/\1/p')
 old_cookie=hub_device=SANDBOXDEVICESANDBOXDEVICE
 
-paths=(/ /p/gamma /p/beta/roadmap /p/gamma/plan /p/beta/plan/b1-box /p/gamma/questions
+paths=(/ /p/zeta /p/gamma /p/beta/roadmap /p/gamma/plan /p/beta/plan/b1-box /p/gamma/questions
 	/p/gamma/evidence /p/gamma/wiki /wiki/gamma/spec /p/gamma/decisions /p/gamma/new "/p/gamma/item/$item")
 
 # fetch <side> <base> <path> <n> -- the page as <side>/page-<n>.html, with
@@ -153,6 +153,15 @@ for path in "${paths[@]}"; do
 	sep=,
 done
 job+=']}'
+
+# The card on / and zeta's own page list the same running milestones on both
+# hubs: the two that run, and not the one that landed.
+runs() { sed -n '/<ul class="runs">/,/<\/ul>/p' "$T_TMP/site/$1/page-$2.html"; }
+for n in 1 2; do
+	is "$(runs new "$n")" "$(runs old "$n")" "both hubs list the same running milestones on ${paths[$((n - 1))]}"
+	is "$(runs new "$n" | grep -o '<b>[^<]*</b>.*tasks')" '<b>z2-place</b> <span class="meta">nuc offline · 3 of 4 tasks
+<b>z3-notes</b> <span class="meta">mini offline · 1 of 2 tasks' "the two that run, by machine and ticks"
+done
 
 # One browser at a time on this machine.
 pw() { HOME=$caller_home XDG_CONFIG_HOME=$caller_config XDG_CACHE_HOME=$real_cache TMPDIR=$short_tmp playwright-cli -s="parity-$$" "$@"; }

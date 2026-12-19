@@ -10,10 +10,10 @@
 # HUB_SANDBOX_NTFY_BASE=http://127.0.0.1:<port> sends the doorbell's pushes
 # to a sink the walk listens on; by default they go nowhere.
 #
-# Four projects cover the hub's stages: alpha has a brief only, beta a draft
+# Five projects cover the hub's stages: alpha has a brief only, beta a draft
 # roadmap waiting on approval, gamma an approved milestone being built, with
-# evidence, findings, a wiki and rulings, and delta a roadmap with every
-# milestone ticked.
+# evidence, findings, a wiki and rulings, delta a roadmap with every
+# milestone ticked, and zeta a parallel project running two milestones.
 
 set -euo pipefail
 
