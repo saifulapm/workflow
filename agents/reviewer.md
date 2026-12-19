@@ -41,6 +41,10 @@ Work in this order:
    the range fixes the flake's cause, or deletes the test and says why. A
    line in the range whose test file the range never touched is a `[later]`
    finding, not a block. A sleep or a retry added around the test fixes nothing.
+5. Ask whether the range could be simpler and still meet every acceptance
+   line. Report at most one simplification, the one that removes the most
+   code or state, always `[later]`, naming what goes and why each behaviour
+   still holds. Report none when nothing clear can go.
 
 A finding names the input or state that breaks and what goes wrong. Before
 you report one, check the callers, guards and defaults that may already

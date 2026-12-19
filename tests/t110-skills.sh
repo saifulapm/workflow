@@ -289,6 +289,12 @@ like "$flakes" 'Each line whose sha is in the range and whose test file the rang
 	"reviewer: a flake in a touched file blocks"
 like "$flakes" 'A line in the range whose test file the range never touched is a `\[later\]` finding, not a block' \
 	"reviewer: a flake in the range in an untouched file is a later finding"
+# Planned code that is bigger than it needs to be passed every review: the
+# reviewer looked only for code the plan did not ask for.
+simpler=$(section agents/reviewer.md '^5\. Ask whether' '^A finding names')
+like "$simpler" 'could be simpler' "reviewer: it asks whether the landed code could be simpler"
+like "$simpler" 'at most one' "reviewer: it names at most one simplification"
+like "$simpler" 'always `\[later\]`' "reviewer: a simplification never blocks"
 cadence=$(section skills/orchestrate/SKILL.md '^- \*\*Flakes' '^- \*\*Never in a hook')
 like "$cadence" "A flake in a file the milestone's diff touched blocks the review until a commit fixes its cause, or deletes the test and says why" \
 	"orchestrate: a flake in a touched file blocks"
