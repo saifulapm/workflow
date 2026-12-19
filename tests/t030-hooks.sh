@@ -232,6 +232,23 @@ is "$RC" 0 'pre-push: WORKFLOW_ALLOW_PUSH=1 releases a thread push to main'
 run env -u CLAUDE_CODE_REMOTE_SESSION_ID WORKFLOW_AGENT=1 git -c core.hooksPath="$HOOKS" push -q origin HEAD:refs/heads/cloud/acme-m1-y
 isnt "$RC" 0 'pre-push: outside a thread a cloud/ push is still refused'
 
+# In a project set parallel each orchestrator on a device pushes its own
+# milestone's branch after every task, and nothing else. A new commit gives
+# each push something to send, main's included.
+git -c core.hooksPath=/dev/null commit -q --allow-empty -m 'Move on once more'
+DEVICE=(env -u CLAUDE_CODE_REMOTE_SESSION_ID WORKFLOW_AGENT=1 git -c "core.hooksPath=$HOOKS" push -q origin)
+name=$(mem project current --json | jq -r .name)
+mem project set parallel on >/dev/null
+run "${DEVICE[@]}" "HEAD:refs/heads/cloud/$name-m1-x"
+is "$RC" 0 'pre-push: a device pushes a milestone branch of a parallel project'
+for ref in refs/heads/main refs/heads/cloud/other-m1-x "refs/heads/claim/$name-m1-x" refs/tags/v1; do
+	run "${DEVICE[@]}" "HEAD:$ref"
+	isnt "$RC" 0 "pre-push: and not $ref"
+done
+run "${DEVICE[@]}" "HEAD:refs/heads/cloud/$name-m1-y" HEAD:refs/heads/main
+isnt "$RC" 0 'pre-push: nor main beside it'
+mem project unset parallel >/dev/null
+
 # The hook read stdin to judge the refs, so the repo's own hook must get the
 # same lines.
 printf '#!/bin/sh\ncat >"%s"\n' "$T_TMP/fed" >.git/hooks/pre-push

@@ -59,9 +59,9 @@ dispatch the task again. Leave every other `worktree-*` branch
 alone. The branches belong to the whole repo, and another orchestrator
 working on another app in another worktree owns it.
 
-In a claude.ai cloud session (`CLAUDE_CODE_REMOTE_SESSION_ID` is set), read
-`cloud.md` in this skill's folder first. It changes the trunk, the pushes,
-the waits and the stop.
+With `CLAUDE_CODE_REMOTE_SESSION_ID` set (a claude.ai cloud session), read
+`cloud.md` in this folder first; with `MEM_MILESTONE` set (a parallel
+project), `parallel.md`. Each changes the trunk, pushes and end.
 
 Done when you can say what the milestone delivers, the trunk is green, and
 you know the exact command for a targeted test and for the whole suite.
@@ -111,7 +111,7 @@ files. Use the tdd skill yourself, in the checkout, and commit on the trunk.
 
 **Delegate** when two or more ready tasks are file-disjoint. Spawn
 `implementer` subagents with the Agent tool. Run
-at most 2 at once for Rust and 3 for JS on this 7.3 GB machine. Pick the
+at most 2 at once for Rust and 3 for JS. Pick the
 model by difficulty: `opus` for cross-cutting design or subtle logic,
 `sonnet` for a precise, well-specified slice. Write the brief whole:
 

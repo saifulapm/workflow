@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Each command line the orchestrate skill gives runs the way the skill says.
+# parallel.md's run in a milestone's worktree of a parallel project.
 #
 # The lines are read off the pages, in their order, and run in one fresh
 # sandbox: workflow's own project with checks-next as the milestone, origins
@@ -21,6 +22,7 @@ write_exec "$T_TMP/bin/amx" <<'EOF'
 #!/bin/sh
 case "$*" in
 'ls --json') echo '[]' ;;
+'new --name '*) echo "$*" >>"${0%/*}/amx.new" ;;
 "stop --force $AMX_ID") ;;
 *) echo "amx: unexpected $*" >&2; exit 2 ;;
 esac
@@ -118,6 +120,7 @@ known = {
     "the sha before the wave": before, "its heading": heading, "base": base, "n": "1",
     "finding id": id, "accepted": "1", "total": "1",
     "its output file": d + "/agent.output", "project": "workflow", "trunk": "main",
+    "path": ".",
 }
 words = {"what and why", "task", "what landed, in one line", "test file", "question", "a", "b",
          "finding", "file:line", "why", "next milestone", "the numbers", "the lesson", "text",
@@ -184,6 +187,7 @@ $OUT"; fi
 }
 
 ran=0
+run_pages() { # run_pages <page>... -- each line of the pages, in order
 while IFS=$'\t' read -r -u 3 how line rest; do
 	case "$how $line" in
 	name*) continue ;;
@@ -197,10 +201,46 @@ while IFS=$'\t' read -r -u 3 how line rest; do
 	ran=$((ran + 1))
 	case "$line" in
 	'workflow touched-tests '*) is "$OUT" tests/filters.test.ts "touched-tests names the one test the wave can break" ;;
+	'workflow land')
+		like "$OUT" "^landed: $slug of workflow" "land puts the milestone on main"
+		like "$(cat "$T_TMP/bin/amx.new")" 'workflow-m2-a .*"MEM_MILESTONE":"m2-a"' "and starts the next one"
+		if [ -e "$repo" ]; then notok "land takes the worktree away" "$repo stands"; else ok "land takes the worktree away"; fi
+		repo=$main
+		;;
 	'workflow release '*) like "$OUT" "^released $slug: " "the release pushes and pins" ;;
 	esac
-done 3< <(for page in SKILL polish; do lines "$WF_ROOT/skills/orchestrate/$page.md"; done)
+done 3< <(for page in "$@"; do lines "$WF_ROOT/skills/orchestrate/$page.md"; done)
+}
+run_pages SKILL polish
 [ "$ran" -gt 50 ] && ok "the pages gave their lines" || notok "the pages gave their lines" "only $ran ran"
+
+# --- a milestone of a parallel project ---------------------------------------
+main=$repo
+cd "$main" || exit 1
+{
+	mem project set parallel on
+	mem project set verify true
+	printf '# roadmap: scratch\n\n- [ ] m1-a One\n- [ ] m2-a Two  [after: m1-a]\n' | mem roadmap --stdin
+	mem roadmap --status approved
+	git push -q origin HEAD:main
+	WORKFLOW_MACHINE=nuc workflow go workflow
+} >"$T_TMP/parallel.log" 2>&1 || notok "go starts the milestone" "$(cat "$T_TMP/parallel.log")"
+slug=m1-a
+repo=$HOME/.cache/workflow-$slug/tree
+export MEM_MILESTONE=$slug MEM_PROJECT=workflow WORKFLOW_MACHINE=nuc
+if cd "$repo"; then
+	echo built >built.txt
+	git add built.txt
+	git -c core.hooksPath=/dev/null commit -qm 'Build it'
+	mem log "walked $slug at $(git rev-parse HEAD)" >/dev/null
+	before=$ran
+	run_pages parallel
+	[ "$((ran - before))" -ge 4 ] && ok "parallel.md gave its lines" ||
+		notok "parallel.md gave its lines" "only $((ran - before)) ran"
+	is "$(git -C "$main" ls-remote origin 'refs/heads/claim/workflow-m1-a')" "" "its claim is gone from origin"
+fi
+unset MEM_MILESTONE MEM_PROJECT
+cd "$main" || exit 1
 
 # The wording the checks-next review stopped: nothing made walk.log before
 # the watch began, so it ended at once and stopped a healthy walk.

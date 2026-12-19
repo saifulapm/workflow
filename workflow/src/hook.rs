@@ -50,12 +50,16 @@ fn check(name: &str, args: &[String], fed: &mut Option<Vec<u8>>) -> i32 {
             if std::env::var("WORKFLOW_ALLOW_PUSH").unwrap_or_default() == "1" {
                 return exit::OK;
             }
-            if crate::cloud::this_session().is_some() {
+            let allowed = match crate::cloud::this_session() {
+                Some(_) => Some("refs/heads/cloud/".to_string()),
+                None => parallel_branches(),
+            };
+            if let Some(allowed) = allowed {
                 let mut input = Vec::new();
                 let _ = std::io::stdin().read_to_end(&mut input);
-                let cloud_only = only_cloud_refs(&String::from_utf8_lossy(&input));
+                let within = only_refs_under(&String::from_utf8_lossy(&input), &allowed);
                 *fed = Some(input);
-                if cloud_only {
+                if within {
                     return exit::OK;
                 }
             }
@@ -70,15 +74,26 @@ fn check(name: &str, args: &[String], fed: &mut Option<Vec<u8>>) -> i32 {
     }
 }
 
-/// Does every line git fed pre-push send to a `cloud/` branch? A thread's
-/// agent owns those and nothing else. The destination is the third field, so
+/// Where the milestone branches of the checkout's project are, when it runs
+/// several at once: each orchestrator of it pushes its own after every task,
+/// so another machine can carry on from there. `None` in any other project.
+fn parallel_branches() -> Option<String> {
+    let here = memcli::project_current()?.name;
+    let parallel = memcli::projects()?
+        .iter()
+        .any(|row| row.name == here && row.parallel);
+    parallel.then(|| format!("refs/heads/{}", crate::cloud::branch(&here, "")))
+}
+
+/// Does every line git fed pre-push send to a branch under `allowed`? A
+/// thread's agent owns `cloud/` and nothing else. The destination is the third field, so
 /// `git push origin HEAD:main` from a cloud/ branch still counts as main. No
 /// line at all is a push with nothing to send, which moves no branch.
-fn only_cloud_refs(input: &str) -> bool {
+fn only_refs_under(input: &str, allowed: &str) -> bool {
     input.lines().filter(|l| !l.trim().is_empty()).all(|l| {
         l.split_whitespace()
             .nth(2)
-            .is_some_and(|r| r.starts_with("refs/heads/cloud/"))
+            .is_some_and(|r| r.starts_with(allowed))
     })
 }
 

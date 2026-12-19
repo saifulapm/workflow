@@ -100,7 +100,7 @@ impl Start {
             slug: slug.to_string(),
             model: opts.model.to_string(),
             effort: opts.effort.to_string(),
-            task: task_in(project, slug, runs_suite(repo)),
+            task: task_in_parallel(project, slug, runs_suite(repo)),
             dir: dir.display().to_string(),
             worktree: None,
             parallel: true,
@@ -180,13 +180,41 @@ pub fn task(project: &str, slug: &str) -> String {
 /// The goal, with the commit practice added when the repo's pre-commit hook
 /// runs the whole suite, so a commit there skips it and the wave runs it once.
 pub fn task_in(project: &str, slug: &str, suite_hook: bool) -> String {
+    goal(
+        project,
+        slug,
+        suite_hook,
+        "the orchestrate skill",
+        &format!(
+            "`mem roadmap --tick {slug}` run; a `mem handoff` written; \
+and `workflow go {project}` run for the next milestone, or its output saying the roadmap is done, not approved, or paused."
+        ),
+    )
+}
+
+/// The goal of one milestone of a parallel project. `workflow land` ticks it,
+/// starts the next one and removes the folder the session stands in, so its
+/// output is the last thing the session can show.
+pub fn task_in_parallel(project: &str, slug: &str, suite_hook: bool) -> String {
+    goal(
+        project,
+        slug,
+        suite_hook,
+        "the orchestrate skill and the parallel.md in its folder",
+        &format!(
+            "a `mem handoff` written; \
+and then `workflow land` run, its output saying `landed: {slug} of {project}`."
+        ),
+    )
+}
+
+fn goal(project: &str, slug: &str, suite_hook: bool, skill: &str, end: &str) -> String {
     let goal = format!(
-        "/goal Milestone {slug} of {project} is landed. Follow the orchestrate skill. \
+        "/goal Milestone {slug} of {project} is landed. Follow {skill}. \
 Done means this conversation shows: every task in `mem plan` ticked; \
 the project's test command passing on the trunk (the branch this checkout is on) after the last merge; \
 the milestone review and the dogfood walk finished with their findings fixed or filed; \
-`mem roadmap --tick {slug}` run; a `mem handoff` written; \
-and `workflow go {project}` run for the next milestone, or its output saying the roadmap is done, not approved, or paused. \
+{end} \
 If the milestone cannot continue without Saiful, done instead means a `mem ask` question filed, \
 the handoff naming it, and the work parked. Stop after 6 hours of active time: \
 the time between a `parked:` line and the next resume does not count. At that stop, \
@@ -1062,6 +1090,20 @@ the handoff naming it, and the work parked. Stop after 6 hours of active time: \
 the time between a `parked:` line and the next resume does not count. At that stop, \
 write a handoff starting `parked: 6-hour stop, <where you stopped>` and end the session with `amx stop --force $AMX_ID`.";
         assert_eq!(task("alpha", "winners"), want);
+    }
+
+    #[test]
+    fn a_parallel_milestones_goal_ends_on_its_landing() {
+        let goal = task_in_parallel("alpha", "m1-a", false);
+        // What `live` agents are read by.
+        assert_eq!(goal_slug(&goal), Some("m1-a"));
+        assert_eq!(orchestrates(&goal), Some("alpha"));
+        assert!(
+            goal.contains("a `mem handoff` written; and then `workflow land` run, its output saying `landed: m1-a of alpha`. If the milestone"),
+            "{goal}"
+        );
+        assert!(!goal.contains("workflow go"), "{goal}");
+        assert!(!goal.contains("mem roadmap --tick"), "{goal}");
     }
 
     #[test]
