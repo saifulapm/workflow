@@ -3111,6 +3111,7 @@ pub fn sync(app: &App) -> Result<i32> {
                 "detail": detail,
                 "outbox": status.map(|(_, waiting)| waiting),
                 "seq": status.map(|(seq, _)| seq),
+                "top": crate::share::highest(&db)?,
             }))?
         );
     } else if !app.quiet {

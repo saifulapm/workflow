@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "mem sync --json",
-  "description": "Where sharing stands after asking the local hub to send the outbox: performed when nothing waits. outbox and seq are null on a machine that never shared. Always exit 0.",
+  "description": "Where sharing stands after asking the local hub to send the outbox: performed when nothing waits. seq is the last sequence this replica holds every write up to, and top the highest it has seen, which is past seq while an earlier write is still on its way. outbox, seq and top are null on a machine that never shared. Always exit 0.",
   "type": "object",
   "required": [
     "sync",
@@ -21,6 +21,9 @@
       "type": ["integer", "null"]
     },
     "seq": {
+      "type": ["integer", "null"]
+    },
+    "top": {
       "type": ["integer", "null"]
     }
   },

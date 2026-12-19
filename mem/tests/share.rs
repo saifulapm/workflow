@@ -1426,3 +1426,21 @@ fn sync_reports_the_outbox_and_the_sequence_without_qshell_sync() {
     assert!(said.contains("last share sequence 1"), "{said}");
     assert!(said.starts_with("sync performed"), "{said}");
 }
+
+/// A machine that landed a milestone tells the others how far their replicas
+/// must be to hold its tick. `seq` stops before a gap, so an own write acked
+/// past one is only in `top`.
+#[test]
+fn sync_names_the_highest_sequence_seen_past_a_gap() {
+    let w = shared("share-top");
+    walk(&w, &["log", "the tick"]);
+    let id = pending(&w)[0]["id"].clone();
+    apply(&w, &[json!({"t": "ack", "id": id, "seq": 3})]);
+
+    let out = mem(&w, w.dir.path(), &["sync", "--json"]);
+
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["sync"], json!("performed"), "{v}");
+    assert_eq!(v["seq"], json!(0), "{v}");
+    assert_eq!(v["top"], json!(3), "{v}");
+}

@@ -332,6 +332,15 @@ pub fn pending(db: &Path, root: &Path, machine: &str) -> Result<Vec<Value>> {
     Ok(out)
 }
 
+/// The highest sequence this replica has seen, as [`status`] has the last one
+/// it holds every write up to. None on a machine that never shared.
+pub fn highest(db: &Path) -> Result<Option<u64>> {
+    if !db.exists() {
+        return Ok(None);
+    }
+    top(&open(db)?).map(Some)
+}
+
 /// What `doctor` says about sharing: the last sequence seen and how many
 /// writes wait. None on a machine that never shared.
 pub fn status(db: &Path) -> Result<Option<(u64, u64)>> {
