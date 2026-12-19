@@ -1381,7 +1381,9 @@ fn no_ci_run_for_the_sha_asks_ten_minutes_after_the_push() {
     let w = World::new("land-ci-none");
     w.land_ci("none");
     let before = w.origin_main();
-    let out = w.land();
+    // A call ends at 9 minutes and asks at 10: one look at GitHub on a loaded
+    // machine must not outlast the minute between them.
+    let out = w.land_minute("500");
     assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
     assert_eq!(
         last_line(&out),
