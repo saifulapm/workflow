@@ -84,6 +84,46 @@ fn two_takes_at_the_same_moment_give_one_the_turn() {
 }
 
 #[test]
+fn a_take_another_run_gets_in_before_is_lost() {
+    let w = two_running("turn-between", "mini");
+    turned(&w, "mini", "m56-a", "take", 0);
+    let minis = held(&w);
+    turned(&w, "mini", "m56-a", "give", 0);
+    // nuc sees a free turn, and mini's take lands before nuc's push starts.
+    w.work.script(
+        "bin/git",
+        &format!(
+            r#"
+PATH=${{PATH#*:}}
+if [ "$1" = push ] && [ ! -e "{once}" ]; then
+	touch "{once}"
+	git -C "{origin}" update-ref refs/heads/turn/gamma {minis}
+fi
+exec git "$@"
+"#,
+            once = w.work.at("once").display(),
+            origin = w.work.at("origin.git").display(),
+        ),
+    );
+    let path = format!(
+        "{}:{}",
+        w.work.at("bin").display(),
+        std::env::var("PATH").unwrap()
+    );
+
+    let out = w
+        .in_run("nuc", "m55-b", &["turn", "take"])
+        .env("PATH", path)
+        .output()
+        .unwrap();
+
+    assert!(w.work.has("once"));
+    assert_eq!(said(&out), "turn: held by mini gamma-m56-a\n");
+    assert_eq!(out.status.code(), Some(3), "{}", complained(&out));
+    assert_eq!(held(&w), minis);
+}
+
+#[test]
 fn a_run_that_does_not_hold_the_turn_cannot_give_it() {
     let w = two_running("turn-give", "mini");
     let out = turn(&w, "mini", "m56-a", "give");
