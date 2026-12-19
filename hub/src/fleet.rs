@@ -136,6 +136,14 @@ pub fn agents() -> Option<Vec<Value>> {
     )
 }
 
+/// Whether amx here lists `id` as live, by the pages' own rule; an id it does
+/// not list is not live. `None` when amx could not say.
+pub fn run_live(id: &str) -> Option<bool> {
+    let agents: Vec<hubpages::live::Agent> =
+        serde_json::from_value(Value::Array(agents()?)).unwrap_or_default();
+    Some(agents.iter().any(|a| a.id == id && a.live()))
+}
+
 /// How many commits `dir`'s main holds that origin/main lacks.
 /// Quiet when git cannot say: a checkout with no origin/main is common, and
 /// a line every 5 s for each would bury the log.

@@ -369,7 +369,64 @@ impl Local {
                 Err(e) => Response::text(400, &format!("choose a device by its name: {e}")),
             },
             ("GET", "/share/file") => self.file(request),
+            // Mem's socket only, as the kick is: a peer could otherwise make
+            // this hub ask a third one.
+            ("GET", "/run") => self.run(request),
             _ => self.route(request),
+        }
+    }
+
+    /// Whether an amx run is live on `machine`: `{"state":"live"}`, `dead`,
+    /// `offline` when no peer answers to that name, and `unknown` whenever the
+    /// machine could not say. Only a listing that lacks the run or shows it
+    /// ended says dead, because the caller takes a turn away from a dead run.
+    fn run(&self, request: &Request) -> Response {
+        let get = |key| request.query.get(key).filter(|v| !v.is_empty());
+        let (Some(machine), Some(id)) = (get("machine"), get("id")) else {
+            return Response::text(400, "expected machine and id");
+        };
+        let state = if machine == self.machine {
+            run_state(crate::fleet::run_live(id))
+        } else if let Some(peer) = self.peer_named(machine) {
+            let path = format!("/run/here?id={}", crate::form::encode_component(id));
+            match request_within(&peer, "GET", &path, &self.token, b"", PEER_TIMEOUT) {
+                Ok((200, body)) => match serde_json::from_str::<serde_json::Value>(&body)
+                    .ok()
+                    .and_then(|v| v["state"].as_str().map(str::to_string))
+                    .as_deref()
+                {
+                    Some("live") => "live",
+                    Some("dead") => "dead",
+                    _ => "unknown",
+                },
+                Ok((status, _)) => {
+                    eprintln!("hub: local: {machine} on {peer} answered {status} to /run/here");
+                    "unknown"
+                }
+                Err(e) => {
+                    eprintln!("hub: local: /run/here on {machine} at {peer}: {e:#}");
+                    "unknown"
+                }
+            }
+        } else {
+            "offline"
+        };
+        Response::new(200, "application/json", format!(r#"{{"state":"{state}"}}"#))
+    }
+
+    /// Whether amx here lists the run live, for a peer that asks. 503 when
+    /// amx here cannot say.
+    fn run_here(&self, request: &Request) -> Response {
+        let Some(id) = request.query.get("id").filter(|v| !v.is_empty()) else {
+            return Response::text(400, "expected id");
+        };
+        match crate::fleet::run_live(id) {
+            Some(live) => Response::new(
+                200,
+                "application/json",
+                format!(r#"{{"state":"{}"}}"#, run_state(Some(live))),
+            ),
+            None => Response::text(503, "amx here cannot be read"),
         }
     }
 
@@ -405,6 +462,7 @@ impl Local {
             ("POST", "/device") => self.device(request),
             // A call another hub sent on because this one is the chosen device.
             ("POST", "/device/here") => crate::device::serve(&self.machine, request),
+            ("GET", "/run/here") => self.run_here(request),
             // The asking hub offers its question to this, the route device.
             ("POST", "/ring") => match serde_json::from_slice::<Open>(&request.body) {
                 Ok(open) if !plain_id(&open.id) => Response::text(400, "not a question id"),
@@ -1537,6 +1595,15 @@ fn project_name(name: &str) -> bool {
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// The state word for what amx here said: `None` is unknown, not dead.
+fn run_state(live: Option<bool>) -> &'static str {
+    match live {
+        Some(true) => "live",
+        Some(false) => "dead",
+        None => "unknown",
+    }
 }
 
 fn plain_id(id: &str) -> bool {
