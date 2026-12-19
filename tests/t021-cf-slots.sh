@@ -44,3 +44,16 @@ is "$up" 3 "the third starts once one of the two has ended"
 for _ in $(seq 1 60); do [ -e "$T_TMP/waited" ] && break; sleep 0.1; done
 [ -e "$T_TMP/waited" ] && ok "a test's bare wait returns with its slot held" ||
 	notok "a test's bare wait returns with its slot held" "still waiting after 6 s"
+
+# A test mints its login token, then waits here for a slot. On a loaded
+# machine that wait passed the token's 10 minutes, and every page of t149,
+# t150, t152 and t154 answered 401 from the pairing step on.
+t_access_team
+kill "$team_pid"
+left=$(($(python3 -c '
+import base64, json, sys
+body = sys.argv[1].split(".")[1]
+print(json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))["exp"])
+' "$valid") - $(date +%s)))
+[ "$left" -gt 21600 ] && ok "a login token outlasts any wait for a slot" ||
+	notok "a login token outlasts any wait for a slot" "it lives $left s"

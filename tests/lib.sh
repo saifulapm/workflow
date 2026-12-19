@@ -197,7 +197,8 @@ t_access_team() {
 		python3 "$T_TMP/mint.py" "$T_TMP/$1.pem" "$2" "$3" "$4"
 	}
 	with_jwt() { printf 'Cf-Access-Jwt-Assertion: %s' "$1"; }
-	valid=$(mint key RS256 k1 "$(claims "$aud" "$team" $((now + 600)))")
+	# A day: the test may wait for a cf dev slot longer than a short token lives.
+	valid=$(mint key RS256 k1 "$(claims "$aud" "$team" $((now + 86400)))")
 }
 
 # Print the plan and exit with the right status. Registered as an EXIT trap by
