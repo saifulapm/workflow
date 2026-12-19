@@ -13,6 +13,8 @@ use std::process::{Command, Output, Stdio};
 
 use scratch::Scratch;
 
+const SYNC: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/mem-sync.sh");
+
 pub const ROADMAP: &str = "\
 # roadmap: gamma
 
@@ -65,7 +67,8 @@ case "$1" in
 projects) cat "$dir/projects.json" ;;
 roadmap)
 	[ "$2" = --tick ] && { sed -i "s/^- \[ \] $3 /- [x] $3 /" "$dir/../roadmap.md"; exit; }
-	cat "$dir/../roadmap.md" ;;
+	# A replica that is behind reads a roadmap of its own.
+	[ -f "$dir/roadmap.md" ] && cat "$dir/roadmap.md" || cat "$dir/../roadmap.md" ;;
 finding) [ -f "$dir/findings-$5.json" ] && cat "$dir/findings-$5.json" || echo '{"items":[]}' ;;
 project)
 	[ "$2" = current ] || exit 0
@@ -74,13 +77,14 @@ project)
 log) cat "$dir/log.json" ;;
 sync)
 	# What another machine wrote arrives with a sync, unless it is stuck.
+	n=0
 	if [ -f "$dir/stuck" ]; then
-		echo '{"sync":"not performed","outbox":2,"detail":"outbox 2, which the hub has not taken yet"}'
+		n=2
 	else
 		[ -f "$dir/arrives.md" ] && mv "$dir/arrives.md" "$dir/../roadmap.md"
 		[ -d "$dir/arrives" ] && mv "$dir/arrives/"* "$dir"
-		echo '{"sync":"performed","outbox":0}'
-	fi ;;
+	fi
+	sh "$SYNC" $n "" "$(cat "$dir/seq" 2>/dev/null)" ;;
 handoff)
 	case "$*" in
 	*--json*) cat "$dir/handoff-$MEM_MILESTONE.json" 2>/dev/null ;;
@@ -143,6 +147,8 @@ echo "/dev/nvme0n1p3 485673984 337363468 $(cat "$(dirname "$0")/free-kb") 71% /h
             .env("WORKFLOW_MEM", self.work.at(&format!("{device}/mem")))
             .env("WORKFLOW_AMX", self.work.at(&format!("{device}/amx")))
             .env("WORKFLOW_MACHINE", device)
+            .env("SYNC", SYNC)
+            .env("MEM_SYNC_WAIT_MS", "300")
             .env("WORKFLOW_DF", self.work.at(&format!("{device}/df")))
             .env("WORKFLOW_PROC", self.work.at(&format!("{device}/proc")))
             .env("HOME", self.work.mkdir(&format!("{device}/home")))

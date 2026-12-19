@@ -750,3 +750,69 @@ fn a_landing_refills_a_device_short_of_memory_for_two() {
     assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
     assert!(said(&out).contains("gamma-m55-c\n"), "{}", said(&out));
 }
+
+/// nuc lands m55-b, whose tick is the store's write 12; mini's replica holds
+/// the writes up to 11, and so a roadmap with m55-b open.
+fn landed_out_of_sight(tag: &str) -> World {
+    let w = World::new(tag, ROADMAP);
+    assert_eq!(said(&w.go("nuc", &[])), "gamma-m55-b\n");
+    w.build("nuc", "m55-b");
+    w.work.put("nuc/seq", "12");
+    w.work.put("mini/seq", "11");
+    w.work.put("mini/roadmap.md", ROADMAP);
+    let out = w.land("nuc", "m55-b");
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    w
+}
+
+#[test]
+fn a_milestone_whose_tick_has_not_arrived_is_not_built_again() {
+    let w = landed_out_of_sight("par-late-tick");
+
+    let out = w.go("mini", &["--milestone", "m55-b"]);
+
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    let why = complained(&out);
+    assert!(
+        why.contains("a landing of gamma is write 12 of the store, and mem here is at 11"),
+        "{why}"
+    );
+    assert!(w.started("mini").is_empty());
+    assert_eq!(w.claims(), ["claim/gamma-m55-c"]);
+}
+
+#[test]
+fn a_start_waits_for_a_tick_that_is_on_its_way() {
+    let w = landed_out_of_sight("par-tick-comes");
+    let arrives = w.work.mkdir("mini/on-its-way");
+    w.work.put("mini/on-its-way/seq", "12");
+    let ticked = ROADMAP.replace("- [ ] m55-b", "- [x] m55-b");
+    w.work.put("mini/on-its-way/roadmap.md", &ticked);
+
+    let go = w
+        .command("mini", &["--milestone", "m55-b"])
+        .env("MEM_SYNC_WAIT_MS", "20000")
+        .spawn()
+        .unwrap();
+    // go has looked at least once before the tick arrives.
+    while !w.work.has("mini/mem.log") || !w.work.read("mini/mem.log").contains("sync") {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    std::fs::rename(arrives, w.work.at("mini/arrives")).unwrap();
+    let out = go.wait_with_output().unwrap();
+
+    assert_eq!(out.status.code(), Some(2), "{}", said(&out));
+    let why = complained(&out);
+    assert!(why.contains("m55-b is ticked already"), "{why}");
+}
+
+#[test]
+fn a_landed_milestone_opened_again_on_purpose_starts() {
+    let w = landed_out_of_sight("par-opened");
+    // mini has read the tick, and the write after it that took it back.
+    w.work.put("mini/seq", "13");
+
+    let out = w.go("mini", &["--milestone", "m55-b"]);
+
+    assert_eq!(said(&out), "gamma-m55-b\n", "{}", complained(&out));
+}

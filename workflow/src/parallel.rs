@@ -10,7 +10,7 @@ use crate::gitcmd::Git;
 use crate::go::{self, AmxRow, Options, Start};
 use crate::memcli::{self, ProjectRow};
 use crate::room::{self, GB};
-use crate::{check, claim, cloud, exit, land, machine, paths, warn, worktree};
+use crate::{check, claim, cloud, exit, land, landed, machine, paths, warn, worktree};
 
 /// The free home disk any milestone needs, in GB: its worktree, its build
 /// folders and its walk's copies.
@@ -295,9 +295,12 @@ pub fn after_landing(row: &ProjectRow, slug: &str, dir: &Path) -> i32 {
         return exit::FAILED;
     }
     let git = Git::at(&repo);
-    // The claim goes only once every machine can read the tick: one that saw
-    // neither would build the milestone again.
-    let dropped = memcli::in_step().and_then(|()| {
+    // The claim goes only once the store has the tick and origin says which
+    // write it is: a machine that saw neither would build the milestone again.
+    let dropped = memcli::in_step().and_then(|reached| {
+        if let Some(tick) = reached.top.or(reached.seq) {
+            landed::record(&git, project, tick)?;
+        }
         let claims = claim::list(&git, project)?;
         match claims.iter().find(|c| c.milestone == slug) {
             Some(held) => claim::drop(&git, project, slug, &held.sha),
@@ -410,12 +413,13 @@ pub fn cmd_go(opts: &Options, dry_run: bool, row: &ProjectRow) -> i32 {
             Ok(claims) => claims,
             Err(why) => return fail(format!("cannot read {project}'s claims on origin: {why}")),
         };
-        // The roadmap after the claims, and after a sync: a landing gives its
-        // claim up once its tick is in the store, so a milestone nobody
-        // claims is either ticked in what is read now or was never built.
-        if let Err(why) = memcli::in_step() {
+        // The roadmap after the claims, and once the ticks of every landing
+        // are here: a landing gives its claim up after it recorded its tick,
+        // so a milestone nobody claims is ticked in what is read now, or was
+        // never built, or was opened again.
+        if let Err(why) = landed::arrived(&git, project) {
             return fail(format!(
-                "mem has not reached the store, so a milestone may have landed unseen: {why}"
+                "a milestone may have landed that this machine has not seen: {why}"
             ));
         }
         let Some(roadmap) = roadmap(project) else {

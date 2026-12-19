@@ -499,10 +499,22 @@ pub fn sync_outbox() -> Option<u64> {
     doc["outbox"].as_u64().filter(|n| *n > 0)
 }
 
-/// Whether what mem reads here holds every machine's writes, after up to
-/// three rounds with the store; `Err` with mem's words when it may not. A
-/// machine that never shared has no other machine's writes to wait for.
-pub fn in_step() -> Result<(), String> {
+/// How far this machine's replica of the store is; both `None` on a machine
+/// that never shared, which has no other machine's writes to wait for.
+#[derive(Debug, Deserialize)]
+pub struct Reached {
+    /// It holds every write up to this one.
+    pub seq: Option<u64>,
+    /// The highest write it has seen, its own among them. A mem from before
+    /// this key leaves it out.
+    #[serde(default)]
+    pub top: Option<u64>,
+}
+
+/// Wait, for up to three rounds with the store, until it has every write made
+/// here; `Err` with mem's words when it may not. Another machine's writes may
+/// still be on their way, and what came is in the answer.
+pub fn in_step() -> Result<Reached, String> {
     let mut why = "mem sync failed".to_string();
     for _ in 0..3 {
         let Some((true, out)) = capture(&["sync", "--json"]) else {
@@ -510,7 +522,7 @@ pub fn in_step() -> Result<(), String> {
         };
         let doc: serde_json::Value = serde_json::from_str(&out).unwrap_or_default();
         if doc["sync"] == "performed" || (doc["sync"].is_string() && doc["outbox"].is_null()) {
-            return Ok(());
+            return serde_json::from_value(doc).map_err(|e| format!("mem sync: {e}"));
         }
         why = doc["detail"].as_str().unwrap_or(&why).to_string();
     }

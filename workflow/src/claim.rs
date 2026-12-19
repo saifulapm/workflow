@@ -140,8 +140,28 @@ pub fn commit(git: &Git, title: &str, fields: &[(&str, &str)]) -> Result<String,
     }
 }
 
+/// The commit at `name` on origin and its message; `None` when origin has no
+/// such branch, and `Err` with git's words when it cannot be asked.
+pub fn read(git: &Git, name: &str) -> Result<Option<(String, String)>, String> {
+    // A branch that moves between the listing and the fetch is read again.
+    for _ in 0..3 {
+        let listed = git.capture(&["ls-remote", "origin", name]);
+        if !listed.ok {
+            return Err(reason(&listed.stderr));
+        }
+        let text = listed.text();
+        let Some(sha) = text.split_whitespace().next() else {
+            return Ok(None);
+        };
+        if let Some(message) = message(git, name, sha) {
+            return Ok(Some((sha.to_string(), message)));
+        }
+    }
+    Err(format!("origin's {name} could not be fetched"))
+}
+
 /// The message of the commit `sha` at `name` on origin.
-pub fn message(git: &Git, name: &str, sha: &str) -> Option<String> {
+fn message(git: &Git, name: &str, sha: &str) -> Option<String> {
     // Two runs may fetch in one checkout, so neither writes FETCH_HEAD.
     git.quiet(&["fetch", "-q", "--no-write-fetch-head", "origin", name]);
     git.out(&["log", "-1", "--format=%B", sha])
@@ -160,7 +180,7 @@ pub fn push_from(git: &Git, refspec: &str, lease: &str) -> Result<(), String> {
     push(&dir, refspec, Some(lease))
 }
 
-pub fn reason(stderr: &[u8]) -> String {
+fn reason(stderr: &[u8]) -> String {
     String::from_utf8_lossy(stderr).trim().to_string()
 }
 

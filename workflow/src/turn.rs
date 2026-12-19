@@ -68,32 +68,23 @@ impl Me {
 /// Who holds the turn of `project`; `Err` with git's words when origin
 /// cannot be asked.
 fn read(git: &Git, project: &str) -> Result<Option<Turn>, String> {
-    let name = branch(project);
-    // A turn that moves between the listing and the fetch is read again.
-    for _ in 0..3 {
-        let listed = git.capture(&["ls-remote", "origin", &name]);
-        if !listed.ok {
-            return Err(claim::reason(&listed.stderr));
-        }
-        let text = listed.text();
-        let Some(sha) = text.split_whitespace().next() else {
-            return Ok(None);
-        };
-        let held = claim::message(git, &name, sha).and_then(|message| {
-            Some(Turn {
-                sha: sha.to_string(),
-                machine: claim::field(&message, "machine")?,
-                run: claim::field(&message, "run")?,
-                milestone: claim::field(&message, "milestone")?,
-                taken: claim::field(&message, "taken")?.parse().ok()?,
-                verified: claim::field(&message, "verified"),
-            })
-        });
-        if held.is_some() {
-            return Ok(held);
-        }
-    }
-    Err(format!("origin's turn/{project} names no run"))
+    let Some((sha, message)) = claim::read(git, &branch(project))? else {
+        return Ok(None);
+    };
+    let field = |key| claim::field(&message, key);
+    let turn = || {
+        Some(Turn {
+            sha,
+            machine: field("machine")?,
+            run: field("run")?,
+            milestone: field("milestone")?,
+            taken: field("taken")?.parse().ok()?,
+            verified: field("verified"),
+        })
+    };
+    turn()
+        .map(Some)
+        .ok_or_else(|| format!("origin's turn/{project} names no run"))
 }
 
 /// The run standing here, of the milestone `workflow go` named it for, else
