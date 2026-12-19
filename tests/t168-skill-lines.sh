@@ -1,0 +1,227 @@
+#!/usr/bin/env bash
+# Each command line the orchestrate skill gives runs the way the skill says.
+#
+# The lines are read off the pages, in their order, and run in one fresh
+# sandbox: workflow's own project with checks-next as the milestone, origins
+# that are bare repositories, and a fake amx. Only the <placeholders> are
+# filled in, so a new line with one this file does not know is red until it
+# has a value: a line runs here before an orchestrator runs it.
+#
+# Three went out wrong: `workflow watch` was started on a walk.log no walker
+# had written, `workflow release` was in no skill at all, and the first real
+# run of touched-tests printed nearly every test. cloud.md is left out: its
+# lines need a thread and a device.
+source "$(dirname -- "$0")/lib.sh"
+t_init
+export MEM_NOTIFY_CMD=true AMX_ID=workflow-checks-next WORKFLOW_AMX=$T_TMP/bin/amx
+
+# Stands in for amx: it lists no agent and takes every other call.
+write_exec "$T_TMP/bin/amx" <<'EOF'
+#!/bin/sh
+[ "$1" = ls ] && echo '[]'
+exit 0
+EOF
+
+# --- what stands before an orchestrator starts ------------------------------
+slug=checks-next
+heading='2026-12-18: a lesson of the scratch store'
+new_repo workflow
+repo=$PWD
+git init -q --bare "$T_TMP/origin.git"
+git remote add origin "$T_TMP/origin.git"
+mkdir src tests
+echo 'const f = ["To ship"];' >src/filters.ts
+echo 'expect(f).toEqual(["To ship"]);' >tests/filters.test.ts
+git add .
+git -c core.hooksPath=/dev/null commit -qm 'Filters'
+git push -q origin main
+
+export WORKFLOW_DOTFILES=$T_TMP/dotfiles
+git init -q --bare "$T_TMP/dots.git"
+git clone -q "$T_TMP/dots.git" "$WORKFLOW_DOTFILES" 2>/dev/null
+cat >"$WORKFLOW_DOTFILES/versions.toml" <<EOF
+[[pin]]
+name = "workflow"
+version = "0123456789abcdef0123456789abcdef01234567"
+url = "file://$T_TMP/{version}.tar.gz"
+sha256 = "$(printf '1%.0s' {1..64})"
+EOF
+git -C "$WORKFLOW_DOTFILES" add .
+git -C "$WORKFLOW_DOTFILES" -c core.hooksPath=/dev/null commit -qm 'Pins'
+git -C "$WORKFLOW_DOTFILES" push -q origin HEAD:main
+
+{
+	mem log 'the project starts'
+	mem handoff --set 'Next: checks-next.'
+	printf '# Lessons\n\n## %s\nCheck: unenforced, so a task: a test.\n' "$heading" |
+		mem wiki lessons --stdin --note 'a lesson'
+	printf '# Spec\n\n## Checks\n\nThe Checks.\n' | mem wiki spec --stdin --note 'the spec'
+	printf '# plan: %s\n\n### 1. A Check\nCheck: a test.\nAfter: none\n' $slug | mem plan $slug --stdin
+	printf '# roadmap: scratch\n\n- [ ] %s The Checks\n      Show: run them\n' $slug | mem roadmap --stdin
+	mem roadmap --status approved
+} >"$T_TMP/before.log" 2>&1 || notok "the sandbox is ready" "$(cat "$T_TMP/before.log")"
+
+# --- the lines ---------------------------------------------------------------
+# One `<how>\t<line>` each: `run` for a command, `watch` for one whose paths
+# its paragraph gives, `name` for a mention such as `mem log`.
+lines() {
+	python3 - "$1" <<'PY'
+import re, sys
+NAMES = {"mem finding add", "mem ask --for saiful", "mem ask --for human", 'git -C "$w"'}
+for para in re.split(r"\n\s*\n", open(sys.argv[1]).read()):
+    rows = para.split("\n")
+    shown = [r for r in rows if re.match(r"\s{4,}(workflow|mem|amx|git) ", r)]
+    for row in shown:
+        print("run\t" + re.sub(r"\s{2,}#.*$", "", row.strip()))
+    prose = " ".join(" ".join(r for r in rows if r not in shown).split())
+    for m in re.finditer(r"`((?:workflow|mem|amx|git) [^`]+)`", prose):
+        line = m.group(1)
+        if line.startswith("workflow watch ") and "<" not in line:
+            # Its paths are the paragraph's, before the line: each `~/...`,
+            # made first only where the text says Make.
+            paths = re.findall(r"(Make )?`(~/[^`]+)`", prose[: m.start()])
+            print("\t".join(["watch", line] + [made + p for made, p in paths]))
+        elif line in NAMES or (len(line.split()) == 2 and line != "mem questions"):
+            print("name\t" + line)
+        else:
+            print("run\t" + line)
+PY
+}
+
+d=$T_TMP/scratch
+w=$repo/.claude/worktrees/agent-1
+mkdir -p "$d"
+export d w
+before=$(git rev-parse HEAD)
+base='' finding=''
+
+# fill <line> -- the line with its placeholders filled in; one with no value
+# here becomes `NO-VALUE(<x>)`.
+fill() {
+	local line=$1 id=$finding
+	case "$line" in
+	'mem plan --tick '*) id=t1 ;;
+	# The skill cuts these two short: the text, and the two lines above it.
+	'mem finding add --milestone <slug> --step flake') line+=' "<finding>"' ;;
+	'mem --project workflow wiki lessons ...') line='mem --project workflow wiki lessons' ;;
+	esac
+	python3 - "$line" "$id" "$slug" "$(git -C "$repo" rev-parse HEAD)" "$before" "$heading" "$base" "$d" <<'PY'
+import re, sys
+line, id, slug, sha, before, heading, base, d = sys.argv[1:]
+known = {
+    "id": id, "slug": slug, "milestone": slug, "sha": sha, "commit": sha, "name": "agent-1",
+    "the sha before the wave": before, "its heading": heading, "base": base, "n": "1",
+    "finding id": id, "accepted": "1", "total": "1",
+    "its output file": d + "/agent.output", "project": "workflow", "trunk": "main",
+}
+words = {"what and why", "task", "what landed, in one line", "test file", "question", "a", "b",
+         "finding", "file:line", "why", "next milestone", "the numbers", "the lesson", "text",
+         "where you stopped, the question id, how to resume"}
+line = line.replace("<slug>#<section>", "spec#checks").replace("--quiet 10m", "--quiet 1s")
+def value(m):
+    x = m.group(1)
+    return known.get(x, "some words" if x in words else f"NO-VALUE({x})")
+# `< "$d/l.md"` is an input file, no placeholder.
+print(re.sub(r"<([a-z][^<>]*)>", value, line))
+PY
+}
+
+# ready <line> -- what the orchestrator has done by the time it runs a line.
+ready() {
+	case "$1" in
+	'mem plan --stdin '*) printf '# plan: %s\n\n- [ ] t1 A Check\n' $slug >"$d/checklist.md" ;;
+	'git diff <trunk>...'*)
+		# A subagent's commit, in the worktree the hook made it.
+		printf '{"name":"agent-1","cwd":"%s"}' "$repo" | workflow worktree create
+		sed -i 's/To ship/Ready/' "$w/src/filters.ts"
+		git -C "$w" -c core.hooksPath=/dev/null commit -qam 'Say Ready'
+		;;
+	'workflow watch --quiet 10m <'*)
+		echo started >"$d/transcript"
+		ln -sf "$d/transcript" "$d/agent.output"
+		;;
+	'mem evidence cat '* | 'mem finding close '*)
+		echo png >"$d/shot.png"
+		mem finding add --milestone $slug --step 1 'a word is cut' --evidence "$d/shot.png"
+		finding=$(mem finding list --open --json | jq -r '.items[0].short_id')
+		;;
+	'mem ask --for saiful "<slug> polish'*) cp "$d/before-1.png" "$d/before-2.png" ;;
+	'mem evidence add '*) echo png >after-1.png ;;
+	'workflow release --milestone '*) echo archive >"$T_TMP/$(git rev-parse HEAD).tar.gz" ;;
+	'mem wiki lessons --stdin '*) base=$(mem wiki lessons 2>&1 >/dev/null | sed -n 's/.*--base \([0-9a-f]*\).*/\1/p') ;;
+	esac >/dev/null 2>&1
+}
+
+run_line() { # run_line <how> <line> [path...]
+	local how=$1 line=$2 cmd p path codes=0
+	shift 2
+	cd "$repo" || return
+	ready "$line"
+	cmd=$(fill "$line")
+	if [[ $cmd == *NO-VALUE* ]]; then
+		notok "runs: $line" "give its placeholder a value in fill: $cmd"
+		return
+	fi
+	for p in "$@"; do
+		path=${p#Make }
+		path=$HOME${path#\~}
+		path=${path//<project>/workflow}
+		path=${path//<milestone>/$slug}
+		[ "$p" = "${p#Make }" ] || mkdir -p "$path"
+		cmd+=" $path"
+	done
+	[ "$how" = watch ] && [ $# = 0 ] && cmd+=' ""'
+	# A fresh store holds no such line, and no checklist to resume from.
+	[[ $line == *'| grep '* || $line == 'mem plan' ]] && codes='0 1'
+	OUT=$(timeout 60 bash -c "$cmd" 2>&1 </dev/null)
+	RC=$?
+	case " $codes " in
+	*" $RC "*) ok "runs: $line" ;;
+	*) notok "runs: $line" "exit $RC from: $cmd
+$OUT" ;;
+	esac
+}
+
+ran=0
+while IFS=$'\t' read -r -u 3 how line rest; do
+	case "$how $line" in
+	name*) continue ;;
+	# It runs while the worktree stands, and git removed it two lines up.
+	'run git -C "$w" status '*) continue ;;
+	# Either this or the walk line above it, and release reads which.
+	'run mem log "no walk: '*) continue ;;
+	esac
+	IFS=$'\t' read -r -a paths <<<"$rest"
+	run_line "$how" "$line" "${paths[@]}"
+	ran=$((ran + 1))
+	case "$line" in
+	'workflow touched-tests '*) is "$OUT" tests/filters.test.ts "touched-tests names the one test the wave can break" ;;
+	'workflow release '*) like "$OUT" "^released $slug: " "the release pushes and pins" ;;
+	esac
+done 3< <(for page in SKILL polish; do lines "$WF_ROOT/skills/orchestrate/$page.md"; done)
+[ "$ran" -gt 50 ] && ok "the pages gave their lines" || notok "the pages gave their lines" "only $ran ran"
+
+# The wording the checks-next review stopped: nothing made walk.log before
+# the watch began, so it ended at once and stopped a healthy walk.
+cat >"$d/old.md" <<'EOF'
+Brief the walker to append one line per step to
+`~/.cache/<project>-<milestone>-old/walk.log`. Start `workflow watch --quiet 10m`
+on it, with `run_in_background: true`.
+EOF
+IFS=$'\t' read -r _ line rest < <(lines "$d/old.md")
+said=$(run_line watch "$line" "$rest")
+like "$said" '^not ok .*workflow watch' "a watch on a file nothing made is caught"
+
+# A command no skill, agent, hook or prompt gives a line for is one nobody
+# runs, as `workflow release` was. These are Saiful's own, and lint-msg
+# is in the prompt `workflow go` writes for a repo whose hook runs its suite.
+saifuls=' install pause unpause route lint-msg '
+for command in $(workflow help | sed -n 's/^  \([a-z][a-z-]*\).*/\1/p' | sort -u); do
+	[[ $saifuls == *" $command "* ]] && continue
+	if grep -rqE "workflow $command([ \`\"]|\$)" "$WF_ROOT"/{skills,agents,hooks,cloud} \
+		"$WF_ROOT/workflow/src/cloud-prompt.txt"; then
+		ok "some page runs workflow $command"
+	else
+		notok "some page runs workflow $command" "no skill, agent, hook or prompt names it"
+	fi
+done
