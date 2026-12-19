@@ -3,19 +3,18 @@
 //! starved each other's timed tests and turned waves red (lessons of
 //! 2026-11-21, 12-06, 12-08 and 12-11). A targeted run is never held.
 //!
-//! The machine is read through seams a test can point elsewhere:
-//! `WORKFLOW_PROC` for /proc, `WORKFLOW_DF` for df, and HOME for ~/.cache.
-//! What cannot be read holds nothing back.
+//! The machine is read through seams a test can point elsewhere: those of
+//! [`crate::room`], and HOME for ~/.cache. What cannot be read holds nothing
+//! back.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use super::Call;
 use super::checks::{is_whole_suite, processes};
+use crate::room::{self, GB};
 use crate::shell::argv;
 
-/// A gigabyte in the kB that /proc/meminfo and df count in.
-const GB: u64 = 1024 * 1024;
 const MEMORY_NEEDED: u64 = 3;
 const TMP_NEEDED: u64 = 2;
 /// A walk log written in this long is a walk under way.
@@ -25,10 +24,8 @@ pub fn refusal(call: &Call) -> Option<String> {
     if !call.commands.iter().any(|c| is_whole_suite(argv(&c.words))) {
         return None;
     }
-    let proc =
-        std::env::var_os("WORKFLOW_PROC").map_or_else(|| PathBuf::from("/proc"), PathBuf::from);
-    let why = other_suite(&proc)
-        .or_else(|| short_memory(&proc))
+    let why = other_suite(&room::proc())
+        .or_else(short_memory)
         .or_else(short_tmp)
         .or_else(walking)?;
     Some(format!(
@@ -49,15 +46,8 @@ fn other_suite(proc: &Path) -> Option<String> {
     ))
 }
 
-fn short_memory(proc: &Path) -> Option<String> {
-    let meminfo = std::fs::read_to_string(proc.join("meminfo")).ok()?;
-    let kb: u64 = meminfo
-        .lines()
-        .find_map(|line| line.strip_prefix("MemAvailable:"))?
-        .split_whitespace()
-        .next()?
-        .parse()
-        .ok()?;
+fn short_memory() -> Option<String> {
+    let kb = room::available_memory()?;
     (kb < MEMORY_NEEDED * GB).then(|| {
         format!(
             "{:.1} GB available, {MEMORY_NEEDED} GB needed",
@@ -67,21 +57,7 @@ fn short_memory(proc: &Path) -> Option<String> {
 }
 
 fn short_tmp() -> Option<String> {
-    let df = std::env::var_os("WORKFLOW_DF").unwrap_or_else(|| "df".into());
-    let out = std::process::Command::new(df)
-        .args(["-Pk", "/tmp"])
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let kb: u64 = text
-        .lines()
-        .nth(1)?
-        .split_whitespace()
-        .nth(3)?
-        .parse()
-        .ok()?;
+    let kb = room::free_disk(Path::new("/tmp"))?;
     (kb < TMP_NEEDED * GB).then(|| {
         format!(
             "{:.1} GB free in /tmp, {TMP_NEEDED} GB needed",

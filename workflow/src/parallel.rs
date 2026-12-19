@@ -9,7 +9,14 @@ use crate::claim::Claim;
 use crate::gitcmd::Git;
 use crate::go::{self, AmxRow, Options, Start};
 use crate::memcli::{self, ProjectRow};
+use crate::room::{self, GB};
 use crate::{check, claim, cloud, exit, machine, paths, warn, worktree};
+
+/// The free home disk any milestone needs, in GB: its worktree, its build
+/// folders and its walk's copies.
+const DISK_NEEDED: u64 = 30;
+/// The available memory a milestone needs beside another one, in GB.
+const MEMORY_NEEDED: u64 = 6;
 
 /// A milestone line of a roadmap: `- [ ] <slug> <title>  [after: <slugs>]`.
 struct Line<'a> {
@@ -380,6 +387,14 @@ pub fn cmd_go(opts: &Options, dry_run: bool, row: &ProjectRow) -> i32 {
     let Some(machine) = machine::name() else {
         return refuse("cannot tell this machine's tailnet name; set WORKFLOW_MACHINE".into());
     };
+    if let Some(kb) = paths::home().and_then(|home| room::free_disk(&home))
+        && kb < DISK_NEEDED * GB
+    {
+        return refuse(format!(
+            "{} GB free, {DISK_NEEDED} GB needed on the home disk to start a milestone of {project}",
+            kb / GB
+        ));
+    }
     let git = Git::at(&repo);
     // From the look at what runs here until the agent is there to be seen, so
     // two goes on one device see each other.
@@ -405,10 +420,18 @@ pub fn cmd_go(opts: &Options, dry_run: bool, row: &ProjectRow) -> i32 {
         let Some(roadmap) = roadmap(project) else {
             return fail(format!("cannot read the roadmap of {project}"));
         };
-        if let Some((id, slug)) = beside(&rows, project, &roadmap).filter(|_| !opts.beside) {
-            return refuse(format!(
-                "{id} runs {slug} of {project} on this device; --beside starts a second one here"
-            ));
+        if let Some((id, slug)) = beside(&rows, project, &roadmap) {
+            if !opts.beside {
+                return refuse(format!(
+                    "{id} runs {slug} of {project} on this device; --beside starts a second one here"
+                ));
+            }
+            if let Some(kb) = room::available_memory().filter(|kb| *kb < MEMORY_NEEDED * GB) {
+                return refuse(format!(
+                    "{:.1} GB available, {MEMORY_NEEDED} GB needed to start a milestone beside {id}",
+                    kb as f64 / GB as f64
+                ));
+            }
         }
         let slug = match opts.milestone {
             Some(slug) => {

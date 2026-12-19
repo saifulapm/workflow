@@ -107,8 +107,10 @@ group is the slug up to its first dash), and claims it as the branch
 claim/<project>-<milestone> on origin. It builds in a worktree of its own,
 ~/.cache/<project>-<milestone>/tree, on cloud/<project>-<milestone>, cut from
 origin's trunk; the main checkout stays as it is. A second milestone on one
-device needs --beside. With none ready it prints `nothing ready: <milestone>
-waits on <milestones>` and exits 0; an origin it cannot reach is exit 1."
+device needs --beside. A start is refused, exit 2, below 30 GB free on the home
+disk, and one beside another below 6 GB of available memory. With none ready it
+prints `nothing ready: <milestone> waits on <milestones>` and exits 0; an origin
+it cannot reach is exit 1."
     )]
     Go {
         /// The project, by mem's name; the current directory's when omitted.

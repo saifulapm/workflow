@@ -39,6 +39,7 @@ pub mod paths;
 pub mod pause;
 pub mod project_new;
 pub mod release;
+pub mod room;
 pub mod route;
 #[cfg(test)]
 mod scratch;

@@ -100,8 +100,28 @@ new)
 esac
 "#,
             );
+            // As `df -Pk <path>` prints it, from the room a test gives.
+            w.work.script(
+                &format!("{device}/df"),
+                r#"
+echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'
+echo "/dev/nvme0n1p3 485673984 337363468 $(cat "$(dirname "$0")/free-kb") 71% /home"
+"#,
+            );
+            w.room(device, 100.0, 32.0);
         }
         w
+    }
+
+    /// The free disk and the available memory of a device, in GB.
+    pub fn room(&self, device: &str, disk: f64, memory: f64) {
+        let kb = |gb: f64| (gb * 1024.0 * 1024.0) as u64;
+        self.work
+            .put(&format!("{device}/free-kb"), &kb(disk).to_string());
+        self.work.put(
+            &format!("{device}/proc/meminfo"),
+            &format!("MemTotal: 65370288 kB\nMemAvailable: {} kB\n", kb(memory)),
+        );
     }
 
     pub fn checkout(&self, device: &str) -> PathBuf {
@@ -116,6 +136,8 @@ esac
             .env("WORKFLOW_MEM", self.work.at(&format!("{device}/mem")))
             .env("WORKFLOW_AMX", self.work.at(&format!("{device}/amx")))
             .env("WORKFLOW_MACHINE", device)
+            .env("WORKFLOW_DF", self.work.at(&format!("{device}/df")))
+            .env("WORKFLOW_PROC", self.work.at(&format!("{device}/proc")))
             .env("HOME", self.work.mkdir(&format!("{device}/home")))
             .env("XDG_STATE_HOME", self.work.at(&format!("{device}/state")))
             .env("GIT_CONFIG_GLOBAL", self.work.at("gitconfig"))

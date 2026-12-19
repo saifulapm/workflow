@@ -687,3 +687,66 @@ fn a_submodule_newer_than_the_main_checkouts_copy_comes_up() {
     let tree = tree(&w, "nuc", "m55-b");
     assert!(tree.join("engine/new.txt").exists(), "{}", complained(&out));
 }
+
+#[test]
+fn a_device_with_too_little_disk_starts_no_milestone() {
+    let w = World::new("par-disk", ROADMAP);
+    w.room("nuc", 29.9, 32.0);
+
+    let out = w.go("nuc", &[]);
+
+    assert_eq!(out.status.code(), Some(2), "{}", said(&out));
+    let why = complained(&out);
+    assert!(why.contains("29 GB free, 30 GB needed"), "{why}");
+    assert!(w.claims().is_empty());
+    assert!(w.started("nuc").is_empty());
+
+    w.room("nuc", 30.0, 32.0);
+    assert_eq!(said(&w.go("nuc", &[])), "gamma-m55-b\n");
+}
+
+#[test]
+fn a_project_not_set_parallel_starts_on_a_fuller_disk() {
+    let w = World::new("par-disk-single", ROADMAP);
+    let projects = w.work.read("nuc/projects.json");
+    w.work.put(
+        "nuc/projects.json",
+        &projects.replace(r#""parallel":true"#, r#""parallel":false"#),
+    );
+    w.room("nuc", 29.0, 5.0);
+
+    let mut go = w.command("nuc", &[]);
+    let out = go.current_dir(w.checkout("nuc")).output().unwrap();
+
+    assert_eq!(said(&out), "gamma-m55-b\n", "{}", complained(&out));
+}
+
+#[test]
+fn a_second_milestone_needs_memory_that_a_first_does_not() {
+    let w = World::new("par-memory", ROADMAP);
+    w.room("nuc", 100.0, 5.0);
+    assert_eq!(said(&w.go("nuc", &[])), "gamma-m55-b\n");
+
+    let out = w.go("nuc", &["--beside"]);
+
+    assert_eq!(out.status.code(), Some(2), "{}", said(&out));
+    let why = complained(&out);
+    assert!(why.contains("5.0 GB available, 6 GB needed"), "{why}");
+    assert_eq!(w.claims(), ["claim/gamma-m55-b"]);
+
+    w.room("nuc", 100.0, 6.0);
+    assert_eq!(said(&w.go("nuc", &["--beside"])), "gamma-m56-a\n");
+}
+
+#[test]
+fn a_landing_refills_a_device_short_of_memory_for_two() {
+    let w = World::new("par-refill", ROADMAP);
+    assert_eq!(said(&w.go("nuc", &[])), "gamma-m55-b\n");
+    w.build("nuc", "m55-b");
+    w.room("nuc", 100.0, 5.0);
+
+    let out = w.land("nuc", "m55-b");
+
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    assert!(said(&out).contains("gamma-m55-c\n"), "{}", said(&out));
+}
