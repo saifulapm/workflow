@@ -304,7 +304,10 @@ impl World {
         run
     }
 
+    /// `workflow land` in the walk turn, which it takes first.
     pub fn land(&self, device: &str, slug: &str) -> Output {
+        let took = self.in_run(device, slug, &["turn", "take"]).output();
+        assert_eq!(said(&took.unwrap()), "turn: yours\n");
         self.in_run(device, slug, &["land"]).output().unwrap()
     }
 

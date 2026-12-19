@@ -488,3 +488,111 @@ fn a_turn_lost_while_the_tests_ran_is_not_written_over() {
     );
     assert_eq!(held(&w), minis);
 }
+
+#[test]
+fn a_landing_without_the_turn_is_refused() {
+    let w = two_running("turn-land-none", "mini");
+    w.build("nuc", "m55-b");
+    w.count_tests("nuc", "true");
+
+    let out = w.in_run("nuc", "m55-b", &["land"]).output().unwrap();
+
+    assert_eq!(out.status.code(), Some(2), "{}", said(&out));
+    let why = complained(&out);
+    assert!(
+        why.contains("take the turn first: nobody holds it"),
+        "{why}"
+    );
+    assert_eq!(w.on_main(), ["start"]);
+    assert_eq!(w.tests_run("nuc"), 0);
+}
+
+#[test]
+fn a_landing_gives_the_turn_to_the_next() {
+    let w = walked("turn-landed");
+
+    let out = w.in_run("nuc", "m55-b", &["land"]).output().unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    assert_eq!(held(&w), "");
+    assert_eq!(turned(&w, "mini", "m56-a", "take", 0), "turn: yours\n");
+}
+
+#[test]
+fn a_holder_taken_for_dead_that_comes_back_cannot_land() {
+    let w = walked("turn-back");
+    w.local_hub("mini", "dead");
+    turned(&w, "mini", "m56-a", "take", 0);
+    let minis = held(&w);
+
+    let out = w.in_run("nuc", "m55-b", &["land"]).output().unwrap();
+
+    assert_eq!(out.status.code(), Some(2), "{}", said(&out));
+    let why = complained(&out);
+    assert!(
+        why.contains("take the turn first: held by mini gamma-m56-a"),
+        "{why}"
+    );
+    assert_eq!(w.on_main(), ["start"]);
+    assert_eq!(held(&w), minis);
+}
+
+#[test]
+fn a_turn_lost_right_before_the_push_keeps_main_as_it_is() {
+    let w = two_running("turn-atomic", "mini");
+    w.build("nuc", "m55-b");
+    turned(&w, "mini", "m56-a", "take", 0);
+    let minis = held(&w);
+    turned(&w, "mini", "m56-a", "give", 0);
+    turned(&w, "nuc", "m55-b", "take", 0);
+    let path = w.before_a_push("HEAD:main", &minis);
+
+    let out = w
+        .in_run("nuc", "m55-b", &["land"])
+        .env("PATH", path)
+        .output()
+        .unwrap();
+
+    assert!(w.work.has("once"));
+    assert_eq!(out.status.code(), Some(2), "{}", said(&out));
+    let why = complained(&out);
+    assert!(why.contains("held by mini gamma-m56-a"), "{why}");
+    assert_eq!(w.on_main(), ["start"]);
+    assert_eq!(held(&w), minis);
+}
+
+#[test]
+fn a_landing_stopped_by_a_conflict_keeps_its_turn() {
+    let w = two_running("turn-conflict", "mini");
+    let nuc = tree(&w, "nuc", "m55-b");
+    std::fs::write(nuc.join("shared.txt"), "nuc\n").unwrap();
+    w.build("nuc", "m55-b");
+    turned(&w, "nuc", "m55-b", "take", 0);
+    let before = held(&w);
+    let mini = w.checkout("mini");
+    std::fs::write(mini.join("shared.txt"), "mini\n").unwrap();
+    w.git(&mini, &["commit", "-qam", "Elsewhere"]);
+    w.git(&mini, &["push", "-q", "origin", "HEAD:main"]);
+
+    let out = w.in_run("nuc", "m55-b", &["land"]).output().unwrap();
+
+    assert_eq!(out.status.code(), Some(2), "{}", complained(&out));
+    assert!(
+        said(&out).contains("ask: trunk moved: shared.txt"),
+        "{}",
+        said(&out)
+    );
+    assert_eq!(held(&w), before);
+}
+
+#[test]
+fn a_landed_run_still_at_its_prompt_holds_no_turn() {
+    let w = walked("turn-idle");
+    w.local_hub("mini", "live");
+    turned(&w, "mini", "m56-a", "take", 3);
+    // Its landing ticked the milestone and could not reach origin after that.
+    w.work
+        .put("roadmap.md", &ROADMAP.replace("- [ ] m55-b", "- [x] m55-b"));
+
+    assert_eq!(turned(&w, "mini", "m56-a", "take", 0), "turn: yours\n");
+}

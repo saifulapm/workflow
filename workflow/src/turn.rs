@@ -4,6 +4,7 @@
 //! `turn/<project>` on origin, made as a claim is: one commit on an empty
 //! tree that names the run.
 
+use std::path::Path;
 use std::time::Duration;
 
 use crate::claim;
@@ -126,10 +127,63 @@ fn me() -> Result<Me, String> {
     Me::of(&project, &milestone)
 }
 
-/// The turn, when the run of `milestone` that stands here holds it.
-pub fn held(git: &Git, project: &str, milestone: &str) -> Result<Option<Turn>, String> {
+/// The turn `me` holds, or what to do first when it holds none; the outer
+/// `Err` is an origin that did not answer.
+fn mine(git: &Git, me: &Me) -> Result<Result<Turn, String>, String> {
+    Ok(match read(git, &me.project)? {
+        Some(turn) if me.holds(&turn) => Ok(turn),
+        Some(turn) => Err(format!(
+            "take the turn first: held by {} {}",
+            turn.machine, turn.run
+        )),
+        None => Err("take the turn first: nobody holds it".to_string()),
+    })
+}
+
+/// The turn of the run of `milestone` that stands here, as [`mine`] reads it.
+pub fn held(git: &Git, project: &str, milestone: &str) -> Result<Result<Turn, String>, String> {
+    mine(git, &Me::of(project, milestone)?)
+}
+
+/// Push HEAD, whose tests passed, to origin's `trunk` while `milestone` holds
+/// `turn`. Origin moves both or neither, so a run that another one took for
+/// dead never lands under that one's walk. The turn moves to a commit of its
+/// own, since a push leaves out a ref that stays where it is, lease and all.
+pub fn push_trunk(
+    git: &Git,
+    dir: &Path,
+    project: &str,
+    milestone: &str,
+    turn: &Turn,
+    trunk: &str,
+) -> Result<(), String> {
+    let head = git.out(&["rev-parse", "HEAD"]).ok_or("HEAD is no commit")?;
     let me = Me::of(project, milestone)?;
-    Ok(read(git, project)?.filter(|turn| me.holds(turn)))
+    let landing = commit(git, &me, &turn.taken, Some(&head))?;
+    let name = branch(project);
+    land::push_refs(
+        dir,
+        &[
+            "--atomic",
+            &format!("--force-with-lease={name}:{}", turn.sha),
+        ],
+        &[&format!("HEAD:{trunk}"), &format!("{landing}:{name}")],
+    )
+}
+
+/// Give up the turn of a milestone that landed. One another run holds is left
+/// alone.
+pub fn end(git: &Git, project: &str, milestone: &str) -> Result<(), String> {
+    match held(git, project, milestone)? {
+        Ok(turn) => drop(git, project, &turn),
+        Err(_) => Ok(()),
+    }
+}
+
+fn drop(git: &Git, project: &str, turn: &Turn) -> Result<(), String> {
+    let name = branch(project);
+    let lease = format!("--force-with-lease={name}:{}", turn.sha);
+    claim::push_from(git, &format!(":{name}"), &lease)
 }
 
 /// The commit of a turn `me` holds since `taken`.
@@ -181,6 +235,13 @@ fn parked(project: &str, turn: &Turn) -> bool {
         .is_some_and(|(at, text)| at > turn.taken && text.trim_start().starts_with("parked:"))
 }
 
+/// Whether the holder's milestone is ticked: it landed, and its run idles at
+/// its prompt after a push that gave the turn up did not reach origin.
+fn landed(project: &str, turn: &Turn) -> bool {
+    let branch = cloud::branch(project, &turn.milestone);
+    memcli::roadmap(project).is_some_and(|text| land::ticked_on(&text, project, &branch).is_some())
+}
+
 /// What a machine says of a run. Only a listing that lacks it, or shows it
 /// ended, is dead: every other answer may be a run in the middle of its walk.
 enum Run {
@@ -224,6 +285,7 @@ fn take(git: &Git, me: &Me) -> Result<i32, String> {
         let mut from = String::new();
         if let Some(turn) = &turn
             && !parked(&me.project, turn)
+            && !landed(&me.project, turn)
         {
             if me.holds(turn) {
                 println!("turn: yours");
@@ -276,9 +338,7 @@ fn give(git: &Git, me: &Me) -> Result<i32, String> {
         }
         Some(turn) => turn,
     };
-    let name = branch(&me.project);
-    let lease = format!("--force-with-lease={name}:{}", turn.sha);
-    claim::push_from(git, &format!(":{name}"), &lease)?;
+    drop(git, &me.project, &turn)?;
     println!("turn: given up");
     Ok(exit::OK)
 }
@@ -290,16 +350,9 @@ fn verify(git: &Git, me: &Me) -> Result<i32, String> {
         warn(format!("turn: {why}"));
         Ok(exit::USAGE)
     };
-    let first = |held: Option<Turn>| {
-        let by = held.map_or_else(
-            || "nobody holds it".to_string(),
-            |turn| format!("held by {} {}", turn.machine, turn.run),
-        );
-        refused(format!("take the turn first: {by}"))
-    };
-    let turn = match read(git, &me.project)? {
-        Some(turn) if me.holds(&turn) => turn,
-        other => return first(other),
+    let turn = match mine(git, me)? {
+        Ok(turn) => turn,
+        Err(first) => return refused(first),
     };
     if git.out(&["status", "--porcelain"]).is_some() {
         return refused("commit or drop what is not committed first; a sha is verified".into());
@@ -325,9 +378,9 @@ fn verify(git: &Git, me: &Me) -> Result<i32, String> {
     let tested = commit(git, me, &turn.taken, Some(&head))?;
     let lease = format!("--force-with-lease={name}:{}", turn.sha);
     if let Err(why) = claim::push_from(git, &format!("{tested}:{name}"), &lease) {
-        return match read(git, &me.project)? {
-            Some(now) if now.sha == turn.sha => Err(why),
-            other => first(other),
+        return match mine(git, me)? {
+            Ok(_) => Err(why),
+            Err(first) => refused(first),
         };
     }
     let short = git.out(&["rev-parse", "--short", &head]).unwrap_or(head);

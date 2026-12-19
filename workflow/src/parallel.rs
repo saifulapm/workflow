@@ -10,7 +10,7 @@ use crate::gitcmd::Git;
 use crate::go::{self, AmxRow, Options, Start};
 use crate::memcli::{self, ProjectRow};
 use crate::room::{self, GB};
-use crate::{check, claim, cloud, exit, machine, paths, warn, worktree};
+use crate::{check, claim, cloud, exit, land, machine, paths, warn, worktree};
 
 /// The free home disk any milestone needs, in GB: its worktree, its build
 /// folders and its walk's copies.
@@ -307,6 +307,7 @@ pub fn after_landing(row: &ProjectRow, slug: &str, dir: &Path) -> i32 {
     if let Err(why) = dropped {
         warn(format!("land: the claim on {slug} stays on origin: {why}"));
     }
+    land::end_turn(&git, project, slug);
     if !memcli::unset_milestone_runner(project, slug) {
         warn(format!("land: mem would not clear the runner of {slug}"));
     }

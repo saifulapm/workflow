@@ -145,6 +145,23 @@ pub fn cmd_land() -> i32 {
         carry_outbox(&git, &dir, &[trunk_name, MAIN]);
         return finish(&row, &slug, &dir);
     }
+    // The milestones of a parallel project share one staging and one trunk,
+    // so this one lands in the turn it walked in.
+    let turn = match row.parallel {
+        false => None,
+        true => match turn::held(&git, &project, &slug) {
+            Ok(Ok(turn)) => Some(turn),
+            Ok(Err(first)) => {
+                warn(format!("land: {first}; nothing was pushed"));
+                return exit::USAGE;
+            }
+            Err(why) => {
+                warn(format!("land: cannot read the turn of {project}: {why}"));
+                return exit::FAILED;
+            }
+        },
+    };
+    let verified = turn.as_ref().and_then(|turn| turn.verified.as_deref());
     if let Some(line) = claude_line(&git, &format!("origin/{trunk_name}..HEAD")) {
         println!("{line}");
         return exit::USAGE;
@@ -169,16 +186,6 @@ pub fn cmd_land() -> i32 {
             return exit::FAILED;
         }
         Some(Ok(())) => {}
-    }
-    let mut verified = None;
-    if row.parallel {
-        verified = match turn::held(&git, &project, &slug) {
-            Ok(turn) => turn.and_then(|turn| turn.verified),
-            Err(why) => {
-                warn(format!("land: cannot read the turn of {project}: {why}"));
-                return exit::FAILED;
-            }
-        };
     }
     let mut tries = 0;
     loop {
@@ -225,7 +232,7 @@ pub fn cmd_land() -> i32 {
         // landing run again while CI runs on that sha does not test it again.
         let head = git.out(&["rev-parse", "HEAD"]).unwrap_or_default();
         // So does the turn, once `workflow turn verify` tested that sha.
-        let tested = verified.as_deref() == Some(head.as_str())
+        let tested = verified == Some(head.as_str())
             || ci
                 .as_ref()
                 .is_some_and(|ci| remote_tip(&git, &ci.branch).as_deref() == Some(head.as_str()));
@@ -243,10 +250,22 @@ Fix it on {branch} and land again"
         {
             return code;
         }
-        let why = match push(&dir, &format!("HEAD:{trunk_name}"), None) {
+        let pushed = match &turn {
+            Some(turn) => turn::push_trunk(&git, &dir, &project, &slug, turn, trunk_name),
+            None => push(&dir, &format!("HEAD:{trunk_name}"), None),
+        };
+        let why = match pushed {
             Ok(()) => break,
             Err(why) => why,
         };
+        if turn.is_some()
+            && let Ok(Err(first)) = turn::held(&git, &project, &slug)
+        {
+            warn(format!(
+                "land: {first}; nothing was pushed to {trunk_name}. Start again from the rebase once the turn is yours"
+            ));
+            return exit::USAGE;
+        }
         // Refused because the trunk moved while the tests ran, the landing
         // starts over; for any other reason it stops here, saying why.
         let moved = git.quiet(&["fetch", "-q", "origin", trunk_name])
@@ -299,6 +318,9 @@ fn finish(row: &memcli::ProjectRow, slug: &str, dir: &std::path::Path) -> i32 {
     if row.parallel && cloud::this_session().is_none() {
         return parallel::after_landing(row, slug, dir);
     }
+    if row.parallel {
+        end_turn(&Git::at(dir), project, slug);
+    }
     let line = next_line(project);
     if cloud::this_session().is_some() {
         log_out_of_tailnet();
@@ -310,6 +332,16 @@ fn finish(row: &memcli::ProjectRow, slug: &str, dir: &std::path::Path) -> i32 {
     }
     println!("{line}");
     exit::OK
+}
+
+/// Give the landed milestone's turn to the next. A failure is said: a take
+/// passes over a ticked milestone's turn anyway.
+pub fn end_turn(git: &Git, project: &str, slug: &str) {
+    if let Err(why) = turn::end(git, project, slug) {
+        warn(format!(
+            "land: the turn of {slug} stays on origin until another run takes it: {why}"
+        ));
+    }
 }
 
 fn log_out_of_tailnet() {
@@ -725,7 +757,7 @@ fn follow_main(
 
 /// The milestone `branch` lands, when the roadmap shows it ticked:
 /// `cloud/<project>-<slug>` for a `- [x] <slug>` line.
-fn ticked_on(roadmap: &str, project: &str, branch: &str) -> Option<String> {
+pub fn ticked_on(roadmap: &str, project: &str, branch: &str) -> Option<String> {
     let slug = branch.strip_prefix(&format!("cloud/{project}-"))?;
     roadmap
         .lines()
@@ -783,11 +815,16 @@ fn rebase(git: &Git, onto: &str) -> Result<(), String> {
 /// a green test run, or a branch of the thread's own, is the yes. On a
 /// refusal it says git's reason.
 pub fn push(dir: &std::path::Path, refspec: &str, lease: Option<&str>) -> Result<(), String> {
-    let mut args = vec!["push".to_string(), "-q".to_string()];
-    args.extend(lease.map(str::to_string));
-    args.extend(["origin".to_string(), refspec.to_string()]);
+    push_refs(dir, lease.as_slice(), &[refspec])
+}
+
+/// [`push`] of several refs at once, with git's own `flags`.
+pub fn push_refs(dir: &std::path::Path, flags: &[&str], refspecs: &[&str]) -> Result<(), String> {
     let out = Command::new("git")
-        .args(&args)
+        .args(["push", "-q"])
+        .args(flags)
+        .arg("origin")
+        .args(refspecs)
         .env("WORKFLOW_ALLOW_PUSH", "1")
         .current_dir(dir)
         .stdin(Stdio::null())
