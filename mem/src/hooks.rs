@@ -102,8 +102,9 @@ pub fn precompact(app: &App) -> Result<i32> {
 /// the store never hears of an answer the hub took.
 ///
 /// It lets the stop through when this session asked nothing still open, when
-/// the latest handoff, written after its questions, starts `parked:` (the
-/// 6-hour stop), and when there is no hub to ask. It does not let a second
+/// the latest handoff (its milestone's own, in a session of one), written
+/// after its questions, starts `parked:` (the 6-hour stop), and when there is
+/// no hub to ask. It does not let a second
 /// stop through on `stop_hook_active`, as the hooks guide suggests: each
 /// wait is a tool call, which resets Claude Code's cap of eight blocks in a
 /// row, so the session waits for as long as the question is open.
@@ -128,7 +129,16 @@ pub fn stop(app: &App) -> Result<i32> {
     }
     let identity = app.identity(crate::project::Mode::Read)?;
     let index = app.read_index()?;
-    if let Some(handoff) = index.recent("handoff", identity.id(), 1)?.into_iter().next()
+    // Another milestone's park is no word on this session's question.
+    let own = identity.id().and_then(|id| Some((id, app.milestone(id)?)));
+    let handoff = match &own {
+        Some((id, milestone)) => index.milestone_handoff(id, milestone)?,
+        None => index
+            .recent("handoff", identity.id(), 1)?
+            .into_iter()
+            .next(),
+    };
+    if let Some(handoff) = handoff
         && crate::verbs::read_body(&handoff).trim_start().starts_with("parked:")
         // ULIDs sort by the time they were made.
         && open.iter().all(|id| handoff.id.as_str() > id.as_str())

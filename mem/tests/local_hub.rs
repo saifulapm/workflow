@@ -386,6 +386,37 @@ fn a_parked_handoff_after_the_question_lets_the_stop_through() {
     assert_eq!(stdout(&stop_hook(&w, &repo, "sess-a")), "");
 }
 
+/// Milestones run at once in one project: one session's park says nothing of
+/// another's open question.
+#[test]
+fn only_its_own_milestones_parked_handoff_lets_a_session_stop() {
+    let w = World::new("lh-stop-milestone");
+    let repo = w.repo("thing", None);
+    let run = |milestone: &str, args: &[&str]| {
+        let env = [
+            ("MEM_MILESTONE", milestone),
+            ("CLAUDE_CODE_SESSION_ID", "sess-b"),
+            ("AMX_ID", ""),
+        ];
+        let out = mem_env(&w, &repo, args, &env);
+        assert_eq!(code(&out), 0, "{}", stderr(&out));
+        stdout(&out)
+    };
+    run("m2", &["log", "started"]);
+    run("m2", &["project", "set", "parallel", "on"]);
+    let id = run("m2", &["ask", "probe?"]);
+    hub_holding(&w, &[id.trim().trim_start_matches('#')]);
+    let stop = ["stop-hook", "--session-id", "sess-b"];
+
+    run("m1", &["handoff", "--set", "parked: 6-hour stop"]);
+    let v: serde_json::Value = serde_json::from_str(&run("m2", &stop)).unwrap();
+    assert_eq!(v["decision"], "block", "{v}");
+
+    run("m2", &["handoff", "--set", "parked: 6-hour stop"]);
+    run("m1", &["handoff", "--set", "m1 goes on"]);
+    assert_eq!(run("m2", &stop), "");
+}
+
 /// An earlier run's park is no park of this question.
 #[test]
 fn a_parked_handoff_older_than_the_question_still_blocks() {
