@@ -155,6 +155,7 @@ pub fn run(cli: Cli) -> i32 {
             milestone,
             model,
             effort,
+            beside,
             dry_run,
             cloud,
             print,
@@ -164,6 +165,7 @@ pub fn run(cli: Cli) -> i32 {
                 milestone: milestone.as_deref(),
                 model: model.as_deref().unwrap_or(go::DEFAULT_MODEL),
                 effort: effort.as_deref().unwrap_or(go::DEFAULT_EFFORT),
+                beside,
             };
             // A dry run of a cloud start prints its prompt and starts nothing.
             if cloud {

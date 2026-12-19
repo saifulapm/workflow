@@ -32,6 +32,8 @@ pub struct Options<'a> {
     pub milestone: Option<&'a str>,
     pub model: &'a str,
     pub effort: &'a str,
+    /// Start beside a milestone of the project that already runs here.
+    pub beside: bool,
 }
 
 /// One agent of `amx ls --json`, as far as `go` reads it.
@@ -90,16 +92,16 @@ pub struct Start {
 
 impl Start {
     /// The orchestrator of `slug`, one of several of a parallel project,
-    /// working in `dir`.
-    pub fn parallel(opts: &Options, project: &str, slug: &str, dir: &str) -> Start {
+    /// working in `dir`, a worktree of the checkout `repo`.
+    pub fn parallel(opts: &Options, project: &str, slug: &str, repo: &Path, dir: &Path) -> Start {
         Start {
             name: amx_name(&format!("{project}-{slug}")),
             project: project.to_string(),
             slug: slug.to_string(),
             model: opts.model.to_string(),
             effort: opts.effort.to_string(),
-            task: task_in(project, slug, runs_suite(Path::new(dir))),
-            dir: dir.to_string(),
+            task: task_in(project, slug, runs_suite(repo)),
+            dir: dir.display().to_string(),
             worktree: None,
             parallel: true,
         }
@@ -266,7 +268,7 @@ fn folder(project: Project) -> Option<String> {
 
 /// The milestone an orchestrator's goal names: `task` starts it on
 /// "Milestone <slug> of <project> is landed."
-fn goal_slug(goal: &str) -> Option<&str> {
+pub fn goal_slug(goal: &str) -> Option<&str> {
     let rest = goal.strip_prefix("/goal Milestone ")?;
     rest.split_once(" of ").map(|(slug, _)| slug)
 }
@@ -313,7 +315,7 @@ pub fn open(roadmap: &str, slug: &str) -> bool {
 
 /// The project an agent's goal orchestrates: `task` starts it on "Milestone
 /// <slug> of <project> is landed."
-fn orchestrates(goal: &str) -> Option<&str> {
+pub fn orchestrates(goal: &str) -> Option<&str> {
     let rest = goal.strip_prefix("/goal Milestone ")?;
     let (_, rest) = rest.split_once(" of ")?;
     rest.split_once(" is landed.").map(|(project, _)| project)
@@ -1013,6 +1015,7 @@ The first stretch of a shop.
             milestone,
             model: DEFAULT_MODEL,
             effort: DEFAULT_EFFORT,
+            beside: false,
         }
     }
 
@@ -1194,6 +1197,7 @@ write a handoff starting `parked: 6-hour stop, <where you stopped>` and end the 
             milestone: None,
             model: "sonnet",
             effort: "max",
+            beside: false,
         };
         let Decision::Start(start) = decide_quietly(&dials, &projects) else {
             panic!("not a start");

@@ -52,7 +52,6 @@ impl World {
                     r#"{{"projects":[{{"name":"gamma","parallel":true,"checkouts":["{clone_arg}"],"roadmap_status":"approved"}}]}}"#
                 ),
             );
-            w.work.put(&format!("{device}/ls.json"), "[]");
             w.work.script(
                 &format!("{device}/mem"),
                 r#"
@@ -73,8 +72,13 @@ esac
 dir=$(dirname "$0")
 echo "$*" >>"$dir/amx.log"
 case "$1" in
-ls) cat "$dir/ls.json" ;;
-new) [ -f "$dir/new-fails" ] && { cat "$dir/new-fails" >&2; exit 1; }; echo "started $3" ;;
+ls) printf '['; paste -sd, "$dir/agents" 2>/dev/null; printf ']' ;;
+new)
+	[ -f "$dir/new-fails" ] && { cat "$dir/new-fails" >&2; exit 1; }
+	printf '{"id":"%s","state":"working","task":"/goal Milestone %s of gamma is landed."}\n' \
+		"$3" "${3#gamma-}" >>"$dir/agents"
+	echo "started $3"
+	;;
 esac
 "#,
             );
@@ -186,7 +190,7 @@ fn the_pick_prefers_a_group_nobody_works_in_over_roadmap_order() {
     assert_eq!(said(&w.go("nuc", &[])), "gamma-m1-b\n");
     assert_eq!(said(&w.go("mini", &[])), "gamma-m2-a\n");
     // Each ready one's group is taken now, so roadmap order decides.
-    assert_eq!(said(&w.go("mini", &[])), "gamma-m1-c\n");
+    assert_eq!(said(&w.go("mini", &["--beside"])), "gamma-m1-c\n");
 }
 
 #[test]
@@ -337,4 +341,138 @@ fn open_findings_of_the_milestone_it_builds_on_hold_it_back() {
         "{why}"
     );
     assert!(w.claims().is_empty());
+}
+
+/// A milestone's worktree on a device.
+fn tree(w: &World, device: &str, slug: &str) -> PathBuf {
+    w.work
+        .at(&format!("{device}/home/.cache/gamma-{slug}/tree"))
+}
+
+#[test]
+fn a_milestone_builds_in_a_worktree_at_origins_main() {
+    let w = World::new("par-tree", ROADMAP);
+    // mini has not fetched what nuc pushed since: origin's main is the base.
+    w.work.put("nuc/gamma/shared.txt", "two\n");
+    w.git(&w.checkout("nuc"), &["commit", "-qam", "more"]);
+    w.git(&w.checkout("nuc"), &["push", "-q", "origin", "HEAD:main"]);
+    let origin = w.git(&w.work.at("origin.git"), &["rev-parse", "main"]);
+    let main = w.checkout("mini");
+    let before = w.git(&main, &["rev-parse", "HEAD"]);
+    assert_ne!(before, origin);
+
+    let out = w.go("mini", &[]);
+
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    let tree = tree(&w, "mini", "m55-b");
+    assert_eq!(
+        w.git(&tree, &["branch", "--show-current"]),
+        "cloud/gamma-m55-b"
+    );
+    assert_eq!(w.git(&tree, &["rev-parse", "HEAD"]), origin);
+    assert_eq!(w.git(&main, &["branch", "--show-current"]), "main");
+    assert_eq!(w.git(&main, &["rev-parse", "HEAD"]), before);
+    let new = w.work.read("mini/amx.log");
+    assert!(new.contains(&format!("--dir {} ", tree.display())), "{new}");
+}
+
+#[test]
+fn the_worktree_has_the_ignored_build_files_and_the_submodules() {
+    let w = World::new("par-fill", ROADMAP);
+    let main = w.checkout("nuc");
+    let engine = w.work.mkdir("engine");
+    w.git(&engine, &["init", "-q"]);
+    w.work.put("engine/engine.txt", "engine\n");
+    w.git(&engine, &["add", "."]);
+    w.git(&engine, &["commit", "-q", "-m", "engine"]);
+    w.git(
+        &main,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "--quiet",
+            "add",
+            engine.to_str().unwrap(),
+            "vendor-engine",
+        ],
+    );
+    w.work.put("nuc/gamma/.gitignore", "*.wasm\n");
+    w.work.put("nuc/gamma/src/media/index.ts", "export {}\n");
+    w.git(&main, &["add", "."]);
+    w.git(&main, &["commit", "-q", "-m", "media"]);
+    w.git(&main, &["push", "-q", "origin", "HEAD:main"]);
+    w.work.put("nuc/gamma/src/media/codec.wasm", "wasm\n");
+
+    let out = w.go("nuc", &[]);
+
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    let at = "nuc/home/.cache/gamma-m55-b/tree";
+    assert_eq!(w.work.read(&format!("{at}/src/media/codec.wasm")), "wasm\n");
+    assert_eq!(
+        w.work.read(&format!("{at}/vendor-engine/engine.txt")),
+        "engine\n"
+    );
+}
+
+#[test]
+fn a_second_milestone_on_one_device_needs_beside() {
+    let w = World::new("par-beside", ROADMAP);
+    assert_eq!(said(&w.go("nuc", &[])), "gamma-m55-b\n");
+
+    let alone = w.go("nuc", &[]);
+    assert_eq!(alone.status.code(), Some(2));
+    let why = complained(&alone);
+    assert!(why.contains("m55-b"), "{why}");
+    assert!(why.contains("--beside"), "{why}");
+    assert_eq!(w.claims(), ["claim/gamma-m55-b"]);
+
+    let beside = w.go("nuc", &["--beside"]);
+    assert_eq!(beside.status.code(), Some(0), "{}", complained(&beside));
+    assert_eq!(said(&beside), "gamma-m56-a\n");
+    assert!(tree(&w, "nuc", "m55-b").is_dir());
+    assert!(tree(&w, "nuc", "m56-a").is_dir());
+}
+
+#[test]
+fn an_orchestrator_whose_milestone_is_ticked_is_not_in_the_way() {
+    let w = World::new("par-idle", ROADMAP);
+    assert_eq!(said(&w.go("nuc", &[])), "gamma-m55-b\n");
+    w.work
+        .put("roadmap.md", &ROADMAP.replace("- [ ] m55-b", "- [x] m55-b"));
+
+    let next = w.go("nuc", &[]);
+
+    assert_eq!(next.status.code(), Some(0), "{}", complained(&next));
+    assert_eq!(said(&next), "gamma-m55-c\n");
+}
+
+#[test]
+fn a_milestone_another_device_pushed_work_on_carries_on_from_it() {
+    let w = World::new("par-carry", ROADMAP);
+    let nuc = w.checkout("nuc");
+    w.git(&nuc, &["checkout", "-q", "-b", "cloud/gamma-m55-b"]);
+    w.git(&nuc, &["commit", "-q", "--allow-empty", "-m", "Land t1"]);
+    w.git(&nuc, &["push", "-q", "origin", "cloud/gamma-m55-b"]);
+    let tip = w.git(&nuc, &["rev-parse", "HEAD"]);
+
+    let out = w.go("mini", &[]);
+
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    assert_eq!(
+        w.git(&tree(&w, "mini", "m55-b"), &["rev-parse", "HEAD"]),
+        tip
+    );
+}
+
+#[test]
+fn a_start_that_fails_leaves_no_worktree_or_branch() {
+    let w = World::new("par-fail-tree", ROADMAP);
+    w.work.put("nuc/new-fails", "amx: no tmux server\n");
+
+    assert_eq!(w.go("nuc", &[]).status.code(), Some(1));
+
+    assert!(!tree(&w, "nuc", "m55-b").exists());
+    let branches = w.git(&w.checkout("nuc"), &["branch", "--list", "cloud/*"]);
+    assert_eq!(branches, "");
 }

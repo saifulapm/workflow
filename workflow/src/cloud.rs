@@ -662,7 +662,11 @@ run could hold it; run `mem sync` and start again",
 
 /// `workflow plan <project> --cloud`, or with `print` only its prompt.
 pub fn cmd_plan_cloud(project: Option<&str>, print: bool) -> i32 {
-    let _lock = if print { None } else { start_lock() };
+    let _lock = if print {
+        None
+    } else {
+        start_lock("cloud-slots.lock")
+    };
     let Some(projects) = memcli::projects() else {
         warn("plan: mem cannot list its projects");
         return exit::FAILED;
@@ -770,7 +774,7 @@ fn held(row: &ProjectRow, me: Option<&str>, now: jiff::Timestamp) -> Option<Stri
 /// project on this machine cannot both run: the second reads the projects
 /// once the first has recorded its run. `None`, said on stderr, when the lock
 /// file cannot be had, and the start goes on unguarded.
-fn start_lock() -> Option<std::fs::File> {
+pub fn start_lock(file: &str) -> Option<std::fs::File> {
     let lock = || {
         let state = match std::env::var_os("XDG_STATE_HOME") {
             Some(dir) if !dir.is_empty() => std::path::PathBuf::from(dir),
@@ -782,7 +786,7 @@ fn start_lock() -> Option<std::fs::File> {
             .create(true)
             .truncate(false)
             .write(true)
-            .open(dir.join("cloud-slots.lock"))
+            .open(dir.join(file))
             .ok()?;
         file.lock().ok()?;
         Some(file)
@@ -790,7 +794,7 @@ fn start_lock() -> Option<std::fs::File> {
     let file = lock();
     if file.is_none() {
         warn(
-            "go: cannot lock the cloud starts; a start of the same project at the same moment could run it twice",
+            "go: cannot lock the starts; a start of the same project at the same moment could run it twice",
         );
     }
     file

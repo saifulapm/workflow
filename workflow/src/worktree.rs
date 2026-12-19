@@ -74,11 +74,17 @@ pub fn cmd_worktree_create() -> i32 {
         }
         return exit::FAILED;
     }
-    bring_installs(&trunk, &dir);
-    bring_ignored(&trunk, &dir);
-    bring_submodules(&trunk, &dir);
+    fill(&trunk, &dir);
     println!("{}", dir.display());
     exit::OK
+}
+
+/// Bring the new worktree `dir` what the checkout `trunk` has that no commit
+/// holds: its installs, its ignored build files and its submodules.
+pub fn fill(trunk: &Path, dir: &Path) {
+    bring_installs(trunk, dir);
+    bring_ignored(trunk, dir);
+    bring_submodules(trunk, dir);
 }
 
 pub fn cmd_worktree_remove() -> i32 {
@@ -329,6 +335,6 @@ fn copy(from: &Path, to: &Path) {
 
 /// The main checkout, the folder that holds the common git dir, with no
 /// symlink in its path: Claude Code refuses a worktree path through one.
-fn main_checkout(git: &Git) -> Option<PathBuf> {
+pub fn main_checkout(git: &Git) -> Option<PathBuf> {
     git.common_dir()?.parent()?.canonicalize().ok()
 }

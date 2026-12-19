@@ -98,7 +98,17 @@ itself ($AMX_ID) does not count, so an orchestrator can start its successor.
 The agent is `amx new --name <project>-<milestone>` in the project's checkout,
 on the goal that milestone's landing is the proof of; a name amx has taken by
 an agent that ended gets a -2, -3, ... suffix. Claude runs under Remote Control
-by the same name, so the Claude app's Code tab lists it. Prints the agent's name."
+by the same name, so the Claude app's Code tab lists it. Prints the agent's name.
+
+In a project set parallel (`mem project set parallel on`) several milestones
+run at once. go takes the first open milestone whose [after:] slugs are all
+ticked and that nobody runs, from a group nobody works in when there is one (a
+group is the slug up to its first dash), and claims it as the branch
+claim/<project>-<milestone> on origin. It builds in a worktree of its own,
+~/.cache/<project>-<milestone>/tree, on cloud/<project>-<milestone>, cut from
+origin's trunk; the main checkout stays as it is. A second milestone on one
+device needs --beside. With none ready it prints `nothing ready: <milestone>
+waits on <milestones>` and exits 0; an origin it cannot reach is exit 1."
     )]
     Go {
         /// The project, by mem's name; the current directory's when omitted.
@@ -112,6 +122,10 @@ by the same name, so the Claude app's Code tab lists it. Prints the agent's name
         /// How much reasoning effort it spends.
         #[arg(long, value_name = "LEVEL")]
         effort: Option<String>,
+        /// In a project set parallel: start this milestone beside one that
+        /// already runs on this device.
+        #[arg(long, conflicts_with = "cloud")]
+        beside: bool,
         /// Print the amx command line instead of running it; with --cloud,
         /// print the prompt, and record and start nothing, in a thread too.
         #[arg(long)]
@@ -492,7 +506,8 @@ usage: workflow <command> [options]
       write the embedded skills, agents and hook stubs where they are read,
       replacing symlinks with files and removing what older installs left
       0 installed · 1 something could not be written or removed
-  go [<project>] [--milestone <slug>] [--model <m>] [--effort <l>] [--dry-run]
+  go [<project>] [--milestone <slug>] [--model <m>] [--effort <l>]
+     [--beside] [--dry-run]
       start the orchestrator for the project's next milestone as an amx agent
       and print its name; --dry-run prints the amx command line instead, or
       for --cloud the prompt; --cloud --print in a thread of a Claude Project

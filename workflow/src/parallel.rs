@@ -1,13 +1,14 @@
 //! `workflow go` in a project set parallel (`mem project set parallel on`):
-//! several milestones of it run at once, each claimed on origin. Every other
-//! project goes through [`crate::go`] as before.
+//! several milestones of it run at once, each claimed on origin and built in
+//! a worktree of its own. Every other project goes through [`crate::go`] as
+//! before.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::gitcmd::Git;
-use crate::go::{self, Options, Start};
+use crate::go::{self, AmxRow, Options, Start};
 use crate::memcli::{self, ProjectRow};
-use crate::{check, claim, exit, machine, warn};
+use crate::{check, claim, cloud, exit, machine, paths, warn, worktree};
 
 /// A milestone line of a roadmap: `- [ ] <slug> <title>  [after: <slugs>]`.
 struct Line<'a> {
@@ -117,6 +118,88 @@ fn roadmap(project: &str) -> Option<String> {
     Some(go::place_checks_next(&text, held >= check::FULL))
 }
 
+/// The live orchestrator of `project` on this device whose milestone is still
+/// open, and that milestone. One whose milestone is ticked idles after it
+/// started the next.
+fn beside<'a>(rows: &'a [AmxRow], project: &str, roadmap: &str) -> Option<(&'a str, &'a str)> {
+    rows.iter().filter(|row| go::live(row)).find_map(|row| {
+        let goal = row.task.as_deref()?;
+        let slug = go::goal_slug(goal)?;
+        (go::orchestrates(goal) == Some(project) && go::open(roadmap, slug))
+            .then_some((row.id.as_str(), slug))
+    })
+}
+
+/// The folder of one milestone's run on this device: its worktree in `tree`,
+/// and beside it the logs and images its walk leaves.
+pub fn run_folder(project: &str, slug: &str) -> Option<PathBuf> {
+    Some(paths::home()?.join(format!(".cache/{project}-{slug}")))
+}
+
+/// The worktree of `slug` at `tree`, on the milestone's branch: whether this
+/// made it. It starts where the branch is on origin, when a run pushed work
+/// there before, else at origin's trunk. A branch here with commits origin
+/// lacks is kept as it is.
+fn make_tree(repo: &Path, project: &str, slug: &str, tree: &Path) -> Result<bool, String> {
+    let branch = cloud::branch(project, slug);
+    if tree.join(".git").exists() {
+        let on = Git::at(tree).out(&["branch", "--show-current"]);
+        if on.as_deref() == Some(branch.as_str()) {
+            return Ok(false);
+        }
+        return Err(format!(
+            "{} is on {}, not {branch}",
+            tree.display(),
+            on.as_deref().unwrap_or("no branch")
+        ));
+    }
+    let git = Git::at(repo);
+    let said = |stderr: &[u8]| String::from_utf8_lossy(stderr).trim().to_string();
+    let fetched = git.capture(&["fetch", "-q", "--prune", "origin"]);
+    if !fetched.ok {
+        return Err(said(&fetched.stderr));
+    }
+    let pushed = format!("refs/remotes/origin/{branch}");
+    let base = if git.quiet(&["rev-parse", "-q", "--verify", &pushed]) {
+        format!("origin/{branch}")
+    } else {
+        format!("origin/{}", cloud::trunk(project, &repo.to_string_lossy()))
+    };
+    // A folder deleted by hand leaves its entry, which holds the branch.
+    git.quiet(&["worktree", "prune"]);
+    let here = format!("refs/heads/{branch}");
+    let ahead = git.quiet(&["rev-parse", "-q", "--verify", &here])
+        && !git.quiet(&["merge-base", "--is-ancestor", &here, &base]);
+    let at = tree.to_string_lossy();
+    let added = if ahead {
+        git.capture(&["worktree", "add", "-q", &at, &branch])
+    } else {
+        git.capture(&[
+            "worktree",
+            "add",
+            "-q",
+            "--no-track",
+            "-B",
+            &branch,
+            &at,
+            &base,
+        ])
+    };
+    if !added.ok {
+        return Err(said(&added.stderr));
+    }
+    worktree::fill(repo, tree);
+    Ok(true)
+}
+
+/// Take back the worktree and the branch [`make_tree`] made for a run that
+/// never started.
+fn unmake_tree(repo: &Path, project: &str, slug: &str, tree: &Path) {
+    let git = Git::at(repo);
+    git.quiet(&["worktree", "remove", "--force", &tree.to_string_lossy()]);
+    git.quiet(&["branch", "-D", &cloud::branch(project, slug)]);
+}
+
 pub fn cmd_go(opts: &Options, dry_run: bool, row: &ProjectRow) -> i32 {
     let project = row.name.as_str();
     let refuse = |why: String| {
@@ -137,7 +220,13 @@ pub fn cmd_go(opts: &Options, dry_run: bool, row: &ProjectRow) -> i32 {
             row.roadmap_status.as_deref().unwrap_or("none")
         ));
     }
-    let Some(dir) = row.checkouts.iter().find(|dir| Path::new(dir).is_dir()) else {
+    // The main checkout, whichever worktree of it mem lists or go runs in.
+    let Some(repo) = row
+        .checkouts
+        .iter()
+        .find(|dir| Path::new(dir).is_dir())
+        .and_then(|dir| worktree::main_checkout(&Git::at(dir)))
+    else {
         return refuse(format!("{project} has no checkout on this machine"));
     };
     let Some(machine) = machine::name() else {
@@ -146,7 +235,20 @@ pub fn cmd_go(opts: &Options, dry_run: bool, row: &ProjectRow) -> i32 {
     let Some(roadmap) = roadmap(project) else {
         return fail(format!("cannot read the roadmap of {project}"));
     };
-    let git = Git::at(dir);
+    let git = Git::at(&repo);
+    // From the look at what runs here until the agent is there to be seen, so
+    // two goes on one device see each other.
+    let _lock = cloud::start_lock(&format!("go-{project}.lock"));
+    match go::amx_agents() {
+        Err(why) => return fail(why),
+        Ok(rows) => {
+            if let Some((id, slug)) = beside(&rows, project, &roadmap).filter(|_| !opts.beside) {
+                return refuse(format!(
+                    "{id} runs {slug} of {project} on this device; --beside starts a second one here"
+                ));
+            }
+        }
+    }
 
     loop {
         let claims = match claim::list(&git, project) {
@@ -207,7 +309,14 @@ it with mem finding close <id> --by <commit>, then run workflow go again",
                 Ok(_) => {}
             }
         }
-        let start = Start::parallel(opts, project, &slug, dir);
+        let Some(tree) = run_folder(project, &slug).map(|run| run.join("tree")) else {
+            return fail("HOME is not set".to_string());
+        };
+        let dir = match &row.subdir {
+            Some(subdir) => tree.join(subdir),
+            None => tree.clone(),
+        };
+        let start = Start::parallel(opts, project, &slug, &repo, &dir);
         if dry_run {
             println!(
                 "{}",
@@ -222,6 +331,18 @@ it with mem finding close <id> --by <commit>, then run workflow go again",
             Ok(None) => continue,
             Err(why) => return fail(format!("cannot claim {slug} on origin: {why}")),
         };
+        let unclaim = || {
+            if let Err(kept) = claim::drop(&git, project, &slug, &sha) {
+                warn(format!("go: the claim on {slug} stays on origin: {kept}"));
+            }
+        };
+        let made = match make_tree(&repo, project, &slug, &tree) {
+            Ok(made) => made,
+            Err(why) => {
+                unclaim();
+                return fail(format!("cannot make {slug}'s worktree: {why}"));
+            }
+        };
         return match go::launch(&start, go::amx_new) {
             Ok(name) => {
                 if !memcli::set_milestone_runner(project, &machine, &name, &slug) {
@@ -233,9 +354,10 @@ it with mem finding close <id> --by <commit>, then run workflow go again",
                 exit::OK
             }
             Err(why) => {
-                if let Err(kept) = claim::drop(&git, project, &slug, &sha) {
-                    warn(format!("go: the claim on {slug} stays on origin: {kept}"));
+                if made {
+                    unmake_tree(&repo, project, &slug, &tree);
                 }
+                unclaim();
                 fail(why)
             }
         };
