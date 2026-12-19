@@ -380,8 +380,9 @@ pub fn projects(app: &App) -> Result<i32> {
 }
 
 /// What a project page shows of one project, from project.toml, the two
-/// singletons, the wiki directory and the index. No item file is opened: this
-/// runs for every project on every read of the project list.
+/// singletons, the wiki directory and the index. No item file is opened but a
+/// running milestone's handoff: this runs for every project on every read of
+/// the project list.
 fn project_summary(
     app: &App,
     index: &crate::index::Index,
@@ -391,6 +392,7 @@ fn project_summary(
     let read = |path: std::path::PathBuf| std::fs::read_to_string(path).unwrap_or_default();
     let roadmap_text = read(app.store.roadmap_path(id));
     let mut roadmap = checkboxes(&roadmap_text, false);
+    let runners = runners_json(app, index, id, &roadmap);
     let checks_next = read(app.store.plan_slot(id, CHECKS_NEXT));
     let runner_milestone = declared("runner_milestone");
     place_checks_next(&mut roadmap, &checks_next, runner_milestone.as_deref());
@@ -442,7 +444,7 @@ fn project_summary(
             "parallel",
             json!(crate::project::is_parallel(&app.store, id)),
         ),
-        ("runners", runners_json(&app.store, id)),
+        ("runners", runners),
         (
             "milestone",
             json!(roadmap.iter().find(|(_, done)| !done).map(|(slug, _)| slug)),
@@ -1135,16 +1137,36 @@ fn runner_json(store: &crate::store::Store, id: &str) -> serde_json::Value {
     }
 }
 
-/// The milestones' runners as `projects --json` lists them.
-fn runners_json(store: &crate::store::Store, id: &str) -> serde_json::Value {
-    crate::project::runners(store, id)
+/// The milestones' runners as `projects --json` lists them, each with what
+/// the hub shows of its run: the ticks of its own checklist, the first line
+/// of its own latest handoff, and whether the roadmap has it ticked. The
+/// hosted pages read this list and cannot ask for one milestone's record.
+fn runners_json(
+    app: &App,
+    index: &crate::index::Index,
+    id: &str,
+    roadmap: &[(&str, bool)],
+) -> serde_json::Value {
+    crate::project::runners(&app.store, id)
         .iter()
         .map(|(milestone, runner)| {
+            let text =
+                std::fs::read_to_string(app.store.run_plan(id, milestone)).unwrap_or_default();
+            let plan = checkboxes(&text, true);
+            let handoff = index.milestone_handoff(id, milestone).ok().flatten();
+            let body = handoff.as_ref().map(read_body).unwrap_or_default();
             json!({
                 "machine": runner.machine,
                 "id": runner.id,
                 "since": runner.since,
                 "milestone": milestone,
+                "landed": roadmap.iter().any(|(slug, done)| *done && slug == milestone),
+                "plan_ticked": plan.iter().filter(|(_, done)| *done).count(),
+                "plan_total": plan.len(),
+                "handoff": body.lines().map(str::trim).find(|l| !l.is_empty()),
+                "handoff_at": handoff
+                    .and_then(|row| jiff::Timestamp::from_second(row.modified_epoch).ok())
+                    .map(|ts| ts.to_string()),
             })
         })
         .collect()

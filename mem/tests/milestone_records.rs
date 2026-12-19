@@ -73,14 +73,13 @@ fn row(w: &World, repo: &Path) -> Value {
 }
 
 /// Each runner as "<milestone> <machine> <id>", once it is known to carry a
-/// start time and no other key.
+/// start time.
 fn runners(row: &Value) -> Vec<String> {
     row["runners"]
         .as_array()
         .unwrap()
         .iter()
         .map(|r| {
-            assert_eq!(r.as_object().unwrap().len(), 4, "{r}");
             assert!(r["since"].as_str().unwrap().ends_with('Z'), "{r}");
             let word = |key: &str| r[key].as_str().unwrap().to_string();
             format!("{} {} {}", word("milestone"), word("machine"), word("id"))
@@ -219,6 +218,46 @@ fn each_milestone_has_a_runner_of_its_own() {
     set_runner(&w, &repo, "mini", "shop-m1", "m1-auth");
     ok(&mem(&w, &repo, &["project", "unset", "runner"]));
     assert_eq!(row(&w, &repo)["runners"], json!([]));
+}
+
+/// What the hub shows of each run and rings by: the hosted pages read the
+/// list alone, and cannot ask for one milestone's checklist or handoff.
+#[test]
+fn a_runner_carries_its_milestones_ticks_handoff_and_landing() {
+    let w = World::new("milestone-runner-row");
+    let repo = parallel_shop(&w);
+    let roadmap = file(
+        &w,
+        "roadmap.md",
+        "# roadmap: shop\n\n- [ ] m1-auth Sign in\n- [ ] m2-billing Pay\n",
+    );
+    ok(&mem(&w, &repo, &["roadmap", "--set-file", &roadmap]));
+    set_checklist(&w, &repo, "m1-auth", CHECKLIST_A);
+    ok(&as_run(&w, &repo, "m1-auth", &["plan", "--tick", "t1"]));
+    set_runner(&w, &repo, "mini", "shop-m1", "m1-auth");
+    set_runner(&w, &repo, "nuc", "shop-m2", "m2-billing");
+    let say = |milestone: &str, text: &str| {
+        ok(&as_run(&w, &repo, milestone, &["handoff", "--set", text]));
+    };
+    say("m1-auth", "\nparked: waiting on #Q1\n\nThe rest.");
+    // The project's newest handoff is nobody else's.
+    ok(&mem(&w, &repo, &["handoff", "--set", "nobody's: done"]));
+
+    let r = row(&w, &repo)["runners"].clone();
+    let (auth, billing) = (&r[0], &r[1]);
+    assert_eq!(auth["plan_ticked"], json!(1), "{r}");
+    assert_eq!(auth["plan_total"], json!(2), "{r}");
+    assert_eq!(auth["handoff"], json!("parked: waiting on #Q1"), "{r}");
+    assert!(auth["handoff_at"].as_str().unwrap().ends_with('Z'), "{r}");
+    assert_eq!(auth["landed"], json!(false), "{r}");
+    assert_eq!(billing["plan_total"], json!(0), "{r}");
+    assert_eq!(billing["handoff"], Value::Null, "{r}");
+    assert_eq!(billing["handoff_at"], Value::Null, "{r}");
+
+    ok(&mem(&w, &repo, &["roadmap", "--tick", "m1-auth"]));
+    let r = row(&w, &repo)["runners"].clone();
+    assert_eq!(r[0]["landed"], json!(true), "{r}");
+    assert_eq!(r[1]["landed"], json!(false), "{r}");
 }
 
 #[test]

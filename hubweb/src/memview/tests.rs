@@ -412,14 +412,49 @@ fn the_projects_listing_names_each_milestones_runner() {
     store.0.insert(record, on);
     let p = listed(&store);
     assert_eq!(p["parallel"], true, "{p}");
-    let since = "2026-10-02T10:00:00Z";
+    let runners = p["runners"].as_array().unwrap();
+    let named: Vec<String> = runners
+        .iter()
+        .map(|r| format!("{} {} {}", r["milestone"], r["machine"], r["id"]))
+        .collect();
     assert_eq!(
-        p["runners"],
-        json!([
-            {"machine": "mini", "id": "alpha-m1", "since": since, "milestone": "m1"},
-            {"machine": "nuc", "id": "alpha-m1-auth", "since": since, "milestone": "m1-auth"},
-        ])
+        named,
+        [
+            r#""m1" "mini" "alpha-m1""#,
+            r#""m1-auth" "nuc" "alpha-m1-auth""#
+        ]
     );
+
+    // What each run shows: its ticks, its own last handoff, its landing.
+    let m1 = &runners[0];
+    assert_eq!(
+        (&m1["plan_ticked"], &m1["plan_total"]),
+        (&json!(0), &json!(1))
+    );
+    assert_eq!(m1["handoff"], Value::Null, "{p}");
+    for (id, extra, title) in [
+        (
+            "01K0000000000000000000HND1",
+            "milestone = \"m1\"\n",
+            "parked: on #Q1",
+        ),
+        ("01K0000000000000000000HND2", "", "nobody's"),
+    ] {
+        store.item(ALPHA, id, "alpha", "handoff", title, extra);
+    }
+    store.0.insert(
+        format!("projects/{ALPHA}/roadmap.md"),
+        "# roadmap: alpha\n\n- [x] m1-auth In\n- [ ] m1 On\n".to_string(),
+    );
+    let runners = listed(&store)["runners"].clone();
+    assert_eq!(runners[0]["handoff"], "parked: on #Q1", "{runners}");
+    assert_eq!(
+        runners[0]["handoff_at"], "2026-10-02T10:00:00Z",
+        "{runners}"
+    );
+    assert_eq!(runners[0]["landed"], false, "{runners}");
+    assert_eq!(runners[1]["landed"], true, "{runners}");
+    assert_eq!(runners[1]["handoff"], Value::Null, "{runners}");
 }
 
 /// As mem lists it: when a cloud machine last made an item in the project,

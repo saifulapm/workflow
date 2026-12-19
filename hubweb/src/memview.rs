@@ -528,6 +528,11 @@ impl<F: Files> View<'_, F> {
         };
         let roadmap_text = read("roadmap.md");
         let mut roadmap = checkboxes(&roadmap_text, false);
+        let parallel = p.declared("parallel").as_deref() == Some("on");
+        let runners = match parallel {
+            true => self.runners(p, &roadmap),
+            false => Vec::new(),
+        };
         let runner_milestone = p.declared("runner_milestone");
         place_checks_next(
             &mut roadmap,
@@ -580,11 +585,6 @@ impl<F: Files> View<'_, F> {
             }),
             None => Value::Null,
         };
-        let parallel = p.declared("parallel").as_deref() == Some("on");
-        let runners = match parallel {
-            true => self.runners(p),
-            false => Vec::new(),
-        };
         vec![
             ("items", json!(count)),
             ("roadmap_status", json!(p.declared("roadmap_status"))),
@@ -633,23 +633,49 @@ impl<F: Files> View<'_, F> {
     }
 
     /// A parallel project's runners, by milestone, each from its own
-    /// `runs/<milestone>.toml`. A file mem cannot read as a runner is passed
-    /// over, as mem passes it over.
-    fn runners(&self, p: &Project) -> Vec<Value> {
+    /// `runs/<milestone>.toml`, with its checklist's ticks, the first line of
+    /// its own latest handoff and whether the roadmap has it ticked. A file
+    /// mem cannot read as a runner is passed over, as mem passes it over.
+    fn runners(&self, p: &Project, roadmap: &[(&str, bool)]) -> Vec<Value> {
         let prefix = format!("projects/{}/runs/", p.id);
-        let mut found: Vec<(String, Value)> = self
-            .files
-            .list(&prefix)
-            .into_iter()
+        let files = self.files.list(&prefix);
+        if files.is_empty() {
+            return Vec::new();
+        }
+        let plans: BTreeMap<&str, &str> = files
+            .iter()
+            .filter_map(|(path, text)| {
+                let slug = path.strip_prefix(&prefix)?.strip_suffix(".md")?;
+                Some((slug, text.as_str()))
+            })
+            .collect();
+        let mut handoffs = self.rows(p, &["handoff"]);
+        handoffs.retain(|row| row.active);
+        newest_first(&mut handoffs);
+        let mut found: Vec<(String, Value)> = files
+            .iter()
             .filter_map(|(path, text)| {
                 let slug = path.strip_prefix(&prefix)?.strip_suffix(".toml")?;
-                let toml: toml::Table = toml::from_str(&text).ok()?;
+                let toml: toml::Table = toml::from_str(text).ok()?;
                 let word = |key: &str| toml.get(key)?.as_str();
+                let plan = checkboxes(plans.get(slug).copied().unwrap_or_default(), true);
+                let handoff = handoffs
+                    .iter()
+                    .find(|row| row.meta().milestone.as_deref() == Some(slug));
                 let runner = json!({
                     "machine": word("machine")?,
                     "id": word("id")?,
                     "since": word("since")?,
                     "milestone": slug,
+                    "landed": roadmap.iter().any(|(s, done)| *done && *s == slug),
+                    "plan_ticked": plan.iter().filter(|(_, done)| *done).count(),
+                    "plan_total": plan.len(),
+                    "handoff": handoff.and_then(|row| {
+                        row.item.body.lines().map(str::trim).find(|l| !l.is_empty())
+                    }),
+                    "handoff_at": handoff
+                        .and_then(|row| jiff::Timestamp::from_second(row.meta().modified).ok())
+                        .map(|ts| ts.to_string()),
                 });
                 is_valid_slug(slug).then(|| (slug.to_string(), runner))
             })
