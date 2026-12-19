@@ -191,7 +191,10 @@ staging, walks and lands. It holds the turn, the branch turn/<project> on
 origin. Run it in the milestone's worktree.
 
 take prints `turn: yours`, exit 0, also for the run that holds it already, or
-`turn: held by <machine> <run>`, exit 3. give gives it up; a run that does not
+`turn: held by <machine> <run>`, exit 3. A run that parked since it took the turn
+loses it to the next take, and so does one its machine lists as dead: `turn:
+yours, taken from <machine> <run>`. A machine that is offline keeps it, and the
+line says so. give gives it up; a run that does not
 hold it is refused, exit 2. An origin that does not answer is exit 1.")]
     Turn {
         #[arg(value_parser = ["take", "give"])]

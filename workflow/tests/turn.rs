@@ -43,6 +43,7 @@ fn the_second_take_names_the_run_that_holds_the_turn() {
     let w = two_running("turn-held", "mini");
 
     assert_eq!(turned(&w, "nuc", "m55-b", "take", 0), "turn: yours\n");
+    w.local_hub("mini", "live");
     assert_eq!(
         turned(&w, "mini", "m56-a", "take", 3),
         "turn: held by nuc gamma-m55-b\n"
@@ -89,6 +90,7 @@ fn a_take_another_run_gets_in_before_is_lost() {
     turned(&w, "mini", "m56-a", "take", 0);
     let minis = held(&w);
     turned(&w, "mini", "m56-a", "give", 0);
+    w.local_hub("nuc", "live");
     // nuc sees a free turn, and mini's take lands before nuc's push starts.
     w.work.script(
         "bin/git",
@@ -187,4 +189,134 @@ fn a_project_not_set_parallel_has_no_turn() {
         complained(&out)
     );
     assert_eq!(held(&w), "");
+}
+
+/// Seconds no run in these tests lasts: a handoff this old is from before the
+/// turn was taken.
+const EARLIER: u64 = 3600;
+
+#[test]
+fn a_parked_run_loses_the_turn() {
+    let w = two_running("turn-parked", "mini");
+    turned(&w, "nuc", "m55-b", "take", 0);
+    w.handoff("mini", "m55-b", "parked: waits on a question", 0);
+
+    w.local_hub("nuc", "live");
+    assert_eq!(turned(&w, "mini", "m56-a", "take", 0), "turn: yours\n");
+    assert_eq!(
+        turned(&w, "nuc", "m55-b", "take", 3),
+        "turn: held by mini gamma-m56-a\n"
+    );
+}
+
+#[test]
+fn a_run_that_parked_before_its_turn_and_came_back_keeps_it() {
+    let w = two_running("turn-resumed", "mini");
+    turned(&w, "nuc", "m55-b", "take", 0);
+    w.handoff("mini", "m55-b", "parked: waits on a question", EARLIER);
+    w.local_hub("mini", "live");
+
+    assert_eq!(
+        turned(&w, "mini", "m56-a", "take", 3),
+        "turn: held by nuc gamma-m55-b\n"
+    );
+}
+
+#[test]
+fn a_handoff_that_is_not_parked_keeps_the_turn() {
+    let w = two_running("turn-handoff", "mini");
+    turned(&w, "nuc", "m55-b", "take", 0);
+    w.handoff("mini", "m55-b", "Next: walk step 3, then parked: no", 0);
+    w.local_hub("mini", "live");
+
+    turned(&w, "mini", "m56-a", "take", 3);
+}
+
+#[test]
+fn a_parked_handoff_counts_once_a_sync_brings_it() {
+    let w = two_running("turn-late", "mini");
+    turned(&w, "nuc", "m55-b", "take", 0);
+    w.local_hub("mini", "live");
+    w.handoff("mini/arrives", "m55-b", "parked: waits on a question", 0);
+    w.work.put("mini/stuck", "");
+
+    turned(&w, "mini", "m56-a", "take", 3);
+
+    std::fs::remove_file(w.work.at("mini/stuck")).unwrap();
+    assert_eq!(turned(&w, "mini", "m56-a", "take", 0), "turn: yours\n");
+}
+
+#[test]
+fn a_run_back_from_its_own_park_starts_its_turn_again() {
+    let w = two_running("turn-restart", "mini");
+    turned(&w, "nuc", "m55-b", "take", 0);
+    let before = held(&w);
+    w.handoff("nuc", "m55-b", "parked: waits on a question", 0);
+
+    assert_eq!(turned(&w, "nuc", "m55-b", "take", 0), "turn: yours\n");
+
+    // A new turn, which the old handoff is older than.
+    let now = held(&w);
+    assert_ne!(now, before);
+    w.handoff("mini", "m55-b", "parked: waits on a question", EARLIER);
+    w.local_hub("mini", "live");
+    turned(&w, "mini", "m56-a", "take", 3);
+    assert_eq!(held(&w), now);
+}
+
+#[test]
+fn a_run_the_hub_lists_dead_on_another_machine_loses_the_turn() {
+    let w = two_running("turn-dead", "mini");
+    turned(&w, "nuc", "m55-b", "take", 0);
+    w.local_hub("mini", "dead");
+
+    assert_eq!(
+        turned(&w, "mini", "m56-a", "take", 0),
+        "turn: yours, taken from nuc gamma-m55-b\n"
+    );
+    assert_eq!(
+        w.work.read("mini/hub.log"),
+        "GET /run?machine=nuc&id=gamma-m55-b HTTP/1.1\n"
+    );
+}
+
+#[test]
+fn a_dead_run_of_this_device_loses_the_turn_without_a_hub() {
+    let w = two_running("turn-dead-here", "nuc");
+    turned(&w, "nuc", "m55-b", "take", 0);
+    turned(&w, "nuc", "m56-a", "take", 3);
+    let agents = w.work.read("nuc/agents");
+    let left: Vec<&str> = agents.lines().filter(|l| !l.contains("m55-b")).collect();
+    w.work.put("nuc/agents", &format!("{}\n", left.join("\n")));
+
+    assert_eq!(
+        turned(&w, "nuc", "m56-a", "take", 0),
+        "turn: yours, taken from nuc gamma-m55-b\n"
+    );
+}
+
+#[test]
+fn a_run_on_a_machine_that_is_offline_keeps_the_turn() {
+    let w = two_running("turn-off", "mini");
+    turned(&w, "nuc", "m55-b", "take", 0);
+    let before = held(&w);
+    w.local_hub("mini", "offline");
+
+    assert_eq!(
+        turned(&w, "mini", "m56-a", "take", 3),
+        "turn: held by nuc gamma-m55-b; nuc is offline\n"
+    );
+    assert_eq!(held(&w), before);
+}
+
+#[test]
+fn a_run_nobody_can_tell_of_keeps_the_turn() {
+    let w = two_running("turn-unknown", "mini");
+    turned(&w, "nuc", "m55-b", "take", 0);
+    let said = "turn: held by nuc gamma-m55-b; the hub cannot say whether it runs\n";
+
+    // No local hub here, then one that asked a machine with an older hub.
+    assert_eq!(turned(&w, "mini", "m56-a", "take", 3), said);
+    w.local_hub("mini", "unknown");
+    assert_eq!(turned(&w, "mini", "m56-a", "take", 3), said);
 }

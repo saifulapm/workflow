@@ -168,7 +168,7 @@ fn say_choice(msg: impl AsRef<str>) {
 
 /// This machine's local hub's socket: `HUB_LOCAL_SOCKET`, else `hub/local.sock`
 /// under the state directory, the hub's own rule.
-fn local_socket() -> Option<PathBuf> {
+pub fn local_socket() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("HUB_LOCAL_SOCKET").filter(|p| !p.is_empty()) {
         return Some(PathBuf::from(path));
     }
@@ -178,14 +178,31 @@ fn local_socket() -> Option<PathBuf> {
     Some(state.join("hub/local.sock"))
 }
 
-/// One request to the local hub on its socket: its status and body.
+/// One request about the chosen device to the local hub.
 fn ask(socket: &Path, method: &str, body: &str) -> std::io::Result<(String, String)> {
+    request(
+        socket,
+        method,
+        "/device/choice",
+        body,
+        Duration::from_secs(5),
+    )
+}
+
+/// One request to the local hub on its socket: its status and body.
+pub fn request(
+    socket: &Path,
+    method: &str,
+    path: &str,
+    body: &str,
+    within: Duration,
+) -> std::io::Result<(String, String)> {
     let mut stream = UnixStream::connect(socket)?;
-    let timeout = Some(Duration::from_secs(5));
+    let timeout = Some(within);
     stream.set_read_timeout(timeout)?;
     stream.set_write_timeout(timeout)?;
     let request = format!(
-        "{method} /device/choice HTTP/1.1\r\nHost: local\r\nContent-Type: application/json\r\n\
+        "{method} {path} HTTP/1.1\r\nHost: local\r\nContent-Type: application/json\r\n\
          Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );

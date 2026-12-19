@@ -6,6 +6,8 @@
 #[path = "../../src/scratch.rs"]
 mod scratch;
 
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -76,9 +78,14 @@ sync)
 		echo '{"sync":"not performed","outbox":2,"detail":"outbox 2, which the hub has not taken yet"}'
 	else
 		[ -f "$dir/arrives.md" ] && mv "$dir/arrives.md" "$dir/../roadmap.md"
+		[ -d "$dir/arrives" ] && mv "$dir/arrives/"* "$dir"
 		echo '{"sync":"performed","outbox":0}'
 	fi ;;
-handoff) cat "$dir/handoff-$MEM_MILESTONE.md" 2>/dev/null ;;
+handoff)
+	case "$*" in
+	*--json*) cat "$dir/handoff-$MEM_MILESTONE.json" 2>/dev/null ;;
+	*) cat "$dir/handoff-$MEM_MILESTONE.md" 2>/dev/null ;;
+	esac ;;
 *) exit 1 ;;
 esac
 "#,
@@ -141,6 +148,7 @@ echo "/dev/nvme0n1p3 485673984 337363468 $(cat "$(dirname "$0")/free-kb") 71% /h
             .env("HOME", self.work.mkdir(&format!("{device}/home")))
             .env("XDG_STATE_HOME", self.work.at(&format!("{device}/state")))
             .env("GIT_CONFIG_GLOBAL", self.work.at("gitconfig"))
+            .env_remove("HUB_LOCAL_SOCKET")
             .env_remove("AMX_ID")
             .env_remove("MEM_MILESTONE")
             .current_dir(self.work.path())
@@ -166,6 +174,44 @@ echo "/dev/nvme0n1p3 485673984 337363468 $(cat "$(dirname "$0")/free-kb") 71% /h
             String::from_utf8_lossy(&out.stderr)
         );
         String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    /// A handoff of `slug` written `ago` seconds ago, as `mem handoff --json`
+    /// gives it, in `at`: a device's folder, or `<device>/arrives` for one
+    /// its next sync brings.
+    pub fn handoff(&self, at: &str, slug: &str, text: &str, ago: u64) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap();
+        let id = ulid(now.as_millis() as u64 - ago * 1000);
+        self.work.put(
+            &format!("{at}/handoff-{slug}.json"),
+            &format!(r#"{{"id":"{id}","kind":"handoff","body":"\n{text}\n"}}"#),
+        );
+    }
+
+    /// A device's local hub, which answers each `GET /run` with `state` and
+    /// keeps the request lines it got in `<device>/hub.log`.
+    pub fn local_hub(&self, device: &str, state: &str) {
+        let hub = self.work.mkdir(&format!("{device}/state/hub"));
+        let _ = std::fs::remove_file(hub.join("local.sock"));
+        let listener = UnixListener::bind(hub.join("local.sock")).unwrap();
+        let log = self.work.at(&format!("{device}/hub.log"));
+        let body = format!(r#"{{"state":"{state}"}}"#);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let mut line = String::new();
+                let _ = BufReader::new(&stream).read_line(&mut line);
+                let before = std::fs::read_to_string(&log).unwrap_or_default();
+                let _ = std::fs::write(&log, before + line.trim_end() + "\n");
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
     }
 
     /// The claims origin holds, by branch name.
@@ -195,6 +241,16 @@ echo "/dev/nvme0n1p3 485673984 337363468 $(cat "$(dirname "$0")/free-kb") 71% /h
             .map(str::to_string)
             .collect()
     }
+}
+
+/// A mem id made at `ms`: a ULID, whose first ten characters are its time.
+fn ulid(ms: u64) -> String {
+    const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let time: String = (0..10)
+        .rev()
+        .map(|n| CROCKFORD[(ms >> (5 * n)) as usize & 31] as char)
+        .collect();
+    format!("{time}XXXXXXXXXXXXXXXX")
 }
 
 pub fn said(out: &Output) -> String {

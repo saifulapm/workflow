@@ -4,9 +4,11 @@
 //! `turn/<project>` on origin, made as a claim is: one commit on an empty
 //! tree that names the run.
 
+use std::time::Duration;
+
 use crate::claim;
 use crate::gitcmd::Git;
-use crate::{cloud, exit, machine, memcli, warn};
+use crate::{cloud, device, exit, go, machine, memcli, warn};
 
 /// Origin's turn branch of `project`.
 fn branch(project: &str) -> String {
@@ -20,6 +22,9 @@ struct Turn {
     sha: String,
     machine: String,
     run: String,
+    milestone: String,
+    /// When it was taken, by the clock of the machine that took it.
+    taken: jiff::Timestamp,
 }
 
 /// The run that asks, as its own turn names it.
@@ -55,6 +60,8 @@ fn read(git: &Git, project: &str) -> Result<Option<Turn>, String> {
                 sha: sha.to_string(),
                 machine: claim::field(&message, "machine")?,
                 run: claim::field(&message, "run")?,
+                milestone: claim::field(&message, "milestone")?,
+                taken: claim::field(&message, "taken")?.parse().ok()?,
             })
         });
         if held.is_some() {
@@ -130,6 +137,46 @@ pub fn cmd_turn(action: &str) -> i32 {
     })
 }
 
+/// Whether a run parked since it took its turn: a parked run starts its turn
+/// again from the rebase. A handoff from before the turn is one it came back
+/// from. Both times are its own machine's.
+fn parked(project: &str, turn: &Turn) -> bool {
+    memcli::milestone_handoff_at(project, &turn.milestone)
+        .is_some_and(|(at, text)| at > turn.taken && text.trim_start().starts_with("parked:"))
+}
+
+/// What a machine says of a run. Only a listing that lacks it, or shows it
+/// ended, is dead: every other answer may be a run in the middle of its walk.
+enum Run {
+    Live,
+    Dead,
+    Offline,
+    Unknown,
+}
+
+/// The holder's run, from amx here or through this machine's local hub.
+fn run_of(turn: &Turn, me: &Me) -> Run {
+    if turn.machine == me.machine {
+        return match go::amx_agents() {
+            Ok(rows) if rows.iter().any(|r| r.id == turn.run && go::live(r)) => Run::Live,
+            Ok(_) => Run::Dead,
+            Err(_) => Run::Unknown,
+        };
+    }
+    let path = format!("/run?machine={}&id={}", turn.machine, turn.run);
+    // The hub pings each device and then waits up to 10 s for the one named.
+    let answer = device::local_socket()
+        .and_then(|hub| device::request(&hub, "GET", &path, "", Duration::from_secs(30)).ok())
+        .filter(|(status, _)| status == "200")
+        .and_then(|(_, body)| serde_json::from_str::<serde_json::Value>(&body).ok());
+    match answer.as_ref().and_then(|doc| doc["state"].as_str()) {
+        Some("live") => Run::Live,
+        Some("dead") => Run::Dead,
+        Some("offline") => Run::Offline,
+        _ => Run::Unknown,
+    }
+}
+
 fn take(git: &Git, me: &Me) -> Result<i32, String> {
     let name = branch(&me.project);
     let mine = claim::commit(
@@ -139,30 +186,54 @@ fn take(git: &Git, me: &Me) -> Result<i32, String> {
             ("machine", &me.machine),
             ("run", &me.run),
             ("milestone", &me.milestone),
+            ("taken", &jiff::Timestamp::now().to_string()),
         ],
     )?;
+    // A handoff another machine wrote arrives with a sync. One that cannot
+    // reach the store leaves the turn where it is.
+    memcli::sync();
     loop {
-        match read(git, &me.project)? {
-            Some(turn) if me.holds(&turn) => {}
-            Some(turn) => {
-                println!("turn: held by {} {}", turn.machine, turn.run);
+        let turn = read(git, &me.project)?;
+        let mut from = String::new();
+        if let Some(turn) = &turn
+            && !parked(&me.project, turn)
+        {
+            if me.holds(turn) {
+                println!("turn: yours");
+                return Ok(exit::OK);
+            }
+            let held = format!("{} {}", turn.machine, turn.run);
+            let why = match run_of(turn, me) {
+                Run::Dead => {
+                    from = format!(", taken from {held}");
+                    None
+                }
+                Run::Live => Some(String::new()),
+                Run::Offline => Some(format!("; {} is offline", turn.machine)),
+                Run::Unknown => Some("; the hub cannot say whether it runs".to_string()),
+            };
+            if let Some(why) = why {
+                println!("turn: held by {held}{why}");
                 return Ok(exit::AGAIN);
             }
-            None => {
-                // An empty lease holds only while origin has no such branch.
-                let lease = format!("--force-with-lease={name}:");
-                if let Err(why) = claim::push_from(git, &format!("{mine}:{name}"), &lease) {
-                    // Refused for a lost race, which the next look names, or
-                    // for an origin that takes no push.
-                    if read(git, &me.project)?.is_none() {
-                        return Err(why);
-                    }
-                    continue;
+        }
+        // An empty lease holds only while origin has no such branch.
+        let over = turn.as_ref().map_or("", |turn| turn.sha.as_str());
+        let lease = format!("--force-with-lease={name}:{over}");
+        match claim::push_from(git, &format!("{mine}:{name}"), &lease) {
+            Ok(()) => {
+                println!("turn: yours{from}");
+                return Ok(exit::OK);
+            }
+            // Refused for a lost race, which the next look names, or for an
+            // origin that takes no push.
+            Err(why) => {
+                let now = read(git, &me.project)?;
+                if now.map(|t| t.sha) == turn.map(|t| t.sha) {
+                    return Err(why);
                 }
             }
         }
-        println!("turn: yours");
-        return Ok(exit::OK);
     }
 }
 

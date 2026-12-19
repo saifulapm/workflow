@@ -362,6 +362,21 @@ pub fn milestone_handoff(project: &str, slug: &str) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).to_string())
 }
 
+/// The latest handoff of one milestone, and when it was written.
+pub fn milestone_handoff_at(project: &str, slug: &str) -> Option<(jiff::Timestamp, String)> {
+    let out = Command::new(bin())
+        .args(["handoff", "--project", project, "--json"])
+        .env("MEM_MILESTONE", slug)
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    Some((
+        ulid_time(doc["id"].as_str()?)?,
+        doc["body"].as_str()?.to_string(),
+    ))
+}
+
 #[derive(Debug, Deserialize)]
 struct FindingRows {
     items: Vec<FindingRow>,
