@@ -303,7 +303,8 @@ t_init() {
 	# read it beside WORKFLOW_AGENT (hook.rs agent_marked), so a suite run from
 	# inside pi would see every "human" commit as an agent's.
 	unset WORKFLOW_AGENT PI_CODING_AGENT WORKFLOW_ALLOW_PUSH
-	unset MEM_PROJECT
+	# An orchestrator's session names its project and its milestone.
+	unset MEM_PROJECT MEM_MILESTONE
 	unset GIT_DIR GIT_INDEX_FILE GIT_PREFIX GIT_WORK_TREE
 	# A session the hub starts carries the mini's local.env: its store and
 	# peer keys would point every sandboxed hub and mem at the real store.
