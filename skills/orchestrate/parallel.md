@@ -41,15 +41,21 @@ every task landed on your branch, take it:
 - `turn: yours`: go on below. The turn stays yours while your session lives,
   however long a fix in the middle of the walk takes.
 - `turn: held by <machine> <run>`, exit 3: do the review (SKILL.md §5), its
-  fixes and whatever else needs no staging. Then wait in the background:
+  fixes and whatever else needs no staging. Then wait in the background. The
+  wait ends when the turn is yours, or when its line says why nobody can tell
+  whether the holder lives:
 
-      until workflow turn take; [ $? != 3 ]; do sleep 120; done
+      while t=$(workflow turn take); [ $? = 3 ] && [ "$t" = "${t%;*}" ]; do sleep 120; done; echo "$t"
 
-- The same line ending in `<machine> is offline` or `the hub cannot say`: no
-  run may take that turn by itself. Ask `mem ask --for saiful "<machine> holds
+- The same line ending in `; <machine> is offline` or `; the hub cannot say
+  ...`: take once more after ten minutes. When it still says so, no run may
+  take that turn by itself. Note the turn's sha, from `git ls-remote origin
+  refs/heads/turn/<project>`, and ask `mem ask --for saiful "<machine> holds
   the walk turn of <project> and does not answer: wait for it, or may I take
-  the turn?"`. With his yes, delete the branch `turn/<project>` on origin and
-  take the turn.
+  the turn?"`. Only with his yes, free that very turn, then take it; the lease
+  keeps one that changed hands since:
+
+      WORKFLOW_ALLOW_PUSH=1 git push --force-with-lease=refs/heads/turn/<project>:<sha> origin :refs/heads/turn/<project>
 
 Inside the turn, in this order:
 

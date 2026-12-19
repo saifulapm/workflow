@@ -87,7 +87,7 @@ import re, sys
 NAMES = {"mem finding add", "mem ask --for saiful", "mem ask --for human", 'git -C "$w"'}
 for para in re.split(r"\n\s*\n", open(sys.argv[1]).read()):
     rows = para.split("\n")
-    shown = [r for r in rows if re.match(r"\s{4,}((workflow|mem|amx|git|until) |w=)", r)]
+    shown = [r for r in rows if re.match(r"\s{4,}((workflow|mem|amx|git|while) |w=)", r)]
     for row in shown:
         print("run\t" + re.sub(r"\s{2,}#.*$", "", row.strip()))
     prose = " ".join(" ".join(r for r in rows if r not in shown).split())
@@ -256,6 +256,35 @@ if cd "$repo"; then
 fi
 unset MEM_MILESTONE MEM_PROJECT
 cd "$main" || exit 1
+
+# The wait for a held turn ends by itself when its holder stops answering: one
+# that went on for every exit 3 never woke the run that has to ask Saiful.
+# Here workflow says one line of a list each time it is asked.
+loop=$(grep -E '^ +(until|while) .*workflow turn take' "$WF_ROOT/skills/orchestrate/parallel.md")
+mkdir -p "$T_TMP/turns"
+write_exec "$T_TMP/turns/workflow" <<'EOF'
+#!/bin/sh
+list=${0%/*}/list
+read -r code line <"$list" || { echo 'asked once too often'; exit 3; }
+sed -i 1d "$list"
+echo "$line"
+exit "$code"
+EOF
+write_exec "$T_TMP/turns/sleep" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+waited() { # waited <code and line>... -- the last line the loop printed
+	printf '%s\n' "$@" >"$T_TMP/turns/list"
+	PATH=$T_TMP/turns:$PATH timeout 5 bash -c "$loop" | tail -1
+}
+held='3 turn: held by mini shop-m1-b'
+is "$(waited "$held" "$held" '0 turn: yours')" "turn: yours" "the wait ends once the turn is free"
+is "$(waited "$held" "$held; mini is offline")" "turn: held by mini shop-m1-b; mini is offline" \
+	"and once its holder's machine is offline"
+is "$(waited "$held" "$held; the hub cannot say whether it runs")" \
+	"turn: held by mini shop-m1-b; the hub cannot say whether it runs" "and once the hub cannot say"
+is "$(waited "$held" '1 ')" "" "and on an origin that does not answer"
 
 # The wording the checks-next review stopped: nothing made walk.log before
 # the watch began, so it ended at once and stopped a healthy walk.

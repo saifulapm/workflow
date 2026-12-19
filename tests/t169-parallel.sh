@@ -114,10 +114,20 @@ run in_run nuc m1-a workflow land
 is "$RC" 2 "a landing without the turn is refused"
 like "$OUT" 'take the turn first: held by mini shop-m1-b' "and says whose it is"
 is "$(origin log --format=%s main | paste -sd,)" seed "main stays as it was"
+# Saiful's yes to free a turn is for the one he was asked about.
+free() { # free <sha> -- the push the page gives for it
+	in_run nuc m1-a env WORKFLOW_ALLOW_PUSH=1 git -c core.hooksPath="$HOOKS" push -q \
+		--force-with-lease=refs/heads/turn/shop:"$1" origin :refs/heads/turn/shop 2>/dev/null
+}
+asked=$(origin rev-parse refs/heads/turn/shop)
 is "$(in_run mini m1-b workflow turn give)" "turn: given up" "the holder gives it up"
+in_run mini m1-b workflow turn take >/dev/null
+if free "$asked"; then notok "a turn taken since is not freed" "it is gone"; else ok "a turn taken since is not freed"; fi
+free "$(origin rev-parse refs/heads/turn/shop)"
+is "$?" 0 "the one he was asked about is"
 
 # --- two land as soon as each has the turn, then the third --------------------
-land() { # land <device> <milestone> -- waits for the turn as the page says
+land() { # land <device> <milestone> -- no hub runs here, so it asks until the turn is free
 	in_run "$1" "$2" bash -c 'until workflow turn take; [ $? != 3 ]; do sleep 0.2; done; workflow land'
 }
 mkdir -p nuc/.cache/shop-m1-a && echo 'step 1' >nuc/.cache/shop-m1-a/walk.log
