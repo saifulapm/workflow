@@ -38,6 +38,9 @@ pub struct ProjectRow {
     /// The linked worktree recorded for it on this machine.
     #[serde(default)]
     pub worktree: Option<String>,
+    /// Several milestones of it may run at once (`mem project set parallel`).
+    #[serde(default)]
+    pub parallel: bool,
     /// "<when> by <who>" while the project is paused.
     #[serde(default)]
     pub paused: Option<String>,
@@ -399,6 +402,22 @@ pub fn set_runner(project: &str, machine: &str, id: &str) -> bool {
         "runner",
         machine,
         id,
+        "--project",
+        project,
+    ])
+}
+
+/// `mem project set runner <machine> <id> --milestone <slug>`: the run of one
+/// milestone of a parallel project.
+pub fn set_milestone_runner(project: &str, machine: &str, id: &str, slug: &str) -> bool {
+    silent(&[
+        "project",
+        "set",
+        "runner",
+        machine,
+        id,
+        "--milestone",
+        slug,
         "--project",
         project,
     ])

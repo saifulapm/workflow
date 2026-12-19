@@ -17,7 +17,7 @@ use serde::Deserialize;
 use crate::cloud;
 use crate::memcli::{self, Project, ProjectRow};
 use crate::suite_hook::runs_suite;
-use crate::{check, exit, machine, warn};
+use crate::{check, exit, machine, parallel, warn};
 
 pub const DEFAULT_MODEL: &str = "opus";
 pub const DEFAULT_EFFORT: &str = "high";
@@ -83,16 +83,39 @@ pub struct Start {
     /// The project's recorded worktree, the one folder that may work on a
     /// branch other than main.
     pub worktree: Option<String>,
+    /// Whether other milestones of the project may run beside it, so that
+    /// its session names its own in `MEM_MILESTONE`.
+    parallel: bool,
 }
 
 impl Start {
+    /// The orchestrator of `slug`, one of several of a parallel project,
+    /// working in `dir`.
+    pub fn parallel(opts: &Options, project: &str, slug: &str, dir: &str) -> Start {
+        Start {
+            name: amx_name(&format!("{project}-{slug}")),
+            project: project.to_string(),
+            slug: slug.to_string(),
+            model: opts.model.to_string(),
+            effort: opts.effort.to_string(),
+            task: task_in(project, slug, runs_suite(Path::new(dir))),
+            dir: dir.to_string(),
+            worktree: None,
+            parallel: true,
+        }
+    }
+
     /// The `amx` arguments that start it under `name`. Claude runs it under
     /// Remote Control by the same name, so the Code tab lists it as amx does.
     /// The session's environment names its project in `MEM_PROJECT`: mem
     /// refuses a write it would file under a root with child projects, and
     /// an orchestrator of ebdfy or shopify_themes works at that root.
     pub fn args(&self, name: &str) -> Vec<String> {
-        let settings = serde_json::json!({ "env": { "MEM_PROJECT": self.project } }).to_string();
+        let mut env = serde_json::json!({ "MEM_PROJECT": self.project });
+        if self.parallel {
+            env["MEM_MILESTONE"] = self.slug.clone().into();
+        }
+        let settings = serde_json::json!({ "env": env }).to_string();
         [
             "new",
             "--name",
@@ -251,7 +274,7 @@ fn goal_slug(goal: &str) -> Option<&str> {
 /// The roadmap with its open checks-next line, and the lines indented under
 /// it, moved before every other open line when it is full, or taken out
 /// while it waits for its fifth Check: a full one runs first.
-fn place_checks_next(roadmap: &str, full: bool) -> String {
+pub fn place_checks_next(roadmap: &str, full: bool) -> String {
     let lines: Vec<&str> = roadmap.lines().collect();
     let is_checks = |line: &str| {
         line.strip_prefix("- [ ] ")
@@ -280,7 +303,7 @@ fn place_checks_next(roadmap: &str, full: bool) -> String {
 }
 
 /// Whether the roadmap holds `slug` as an open line.
-fn open(roadmap: &str, slug: &str) -> bool {
+pub fn open(roadmap: &str, slug: &str) -> bool {
     roadmap.lines().any(|line| {
         line.strip_prefix("- [ ] ")
             .and_then(|rest| rest.split_whitespace().next())
@@ -550,6 +573,7 @@ one orchestrator per folder, so give {project} a worktree of its own (mem projec
             .find(|row| row.name == project)
             .and_then(|row| row.worktree.clone()),
         dir,
+        parallel: false,
     })
 }
 
@@ -700,7 +724,7 @@ fn branch_of(dir: &str) -> Option<String> {
     (out.status.success() && !name.is_empty()).then_some(name)
 }
 
-fn amx_new(args: &[String]) -> Spawned {
+pub fn amx_new(args: &[String]) -> Spawned {
     match Command::new(amx_bin()).args(args).output() {
         Ok(out) => Spawned {
             ok: out.status.success(),
@@ -720,6 +744,15 @@ pub fn cmd_go(opts: &Options, dry_run: bool) -> i32 {
     };
     let current = memcli::project_current();
     let me = std::env::var("AMX_ID").ok().filter(|id| !id.is_empty());
+    let named = opts
+        .project
+        .or(current.as_ref().map(|here| here.name.as_str()));
+    if let Some(row) = projects
+        .iter()
+        .find(|row| row.parallel && Some(row.name.as_str()) == named)
+    {
+        return parallel::cmd_go(opts, dry_run, row);
+    }
 
     // An unticked checks-next waits for its fifth Check: until then the
     // roadmap reads without it, so it neither starts nor holds back a line
@@ -940,6 +973,7 @@ The first stretch of a shop.
             roadmap_status: status.map(str::to_string),
             subdir: None,
             worktree: None,
+            parallel: false,
             paused: None,
             cloud: None,
             runner: None,
@@ -1872,6 +1906,7 @@ and never switch this folder's branch to get past this",
             dir: "/work".into(),
             task: "/goal x".into(),
             worktree: None,
+            parallel: false,
         }
     }
 

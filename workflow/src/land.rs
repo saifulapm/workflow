@@ -742,7 +742,7 @@ fn rebase(git: &Git, onto: &str) -> Result<(), String> {
 /// was. The push hook lets an agent's push through only with this variable:
 /// a green test run, or a branch of the thread's own, is the yes. On a
 /// refusal it says git's reason.
-fn push(dir: &std::path::Path, refspec: &str, lease: Option<&str>) -> Result<(), String> {
+pub fn push(dir: &std::path::Path, refspec: &str, lease: Option<&str>) -> Result<(), String> {
     let mut args = vec!["push".to_string(), "-q".to_string()];
     args.extend(lease.map(str::to_string));
     args.extend(["origin".to_string(), refspec.to_string()]);

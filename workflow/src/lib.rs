@@ -13,6 +13,7 @@
 //! git and mem, so it works the same under any agent runtime.
 
 pub mod check;
+pub mod claim;
 pub mod cli;
 pub mod cloud;
 pub mod device;
@@ -32,6 +33,7 @@ pub mod lint_staged;
 pub mod machine;
 pub mod mask;
 pub mod memcli;
+pub mod parallel;
 pub mod paths;
 pub mod pause;
 pub mod project_new;
