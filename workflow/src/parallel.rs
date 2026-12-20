@@ -253,18 +253,39 @@ pub fn pick_for_thread(git: &Git, opts: &Options, row: &ProjectRow, me: Option<&
     }
 }
 
+/// A claim a thread took, and the run of the thread it took it over from.
+pub struct Taken {
+    claim: Claim,
+    from: Option<String>,
+}
+
+impl Taken {
+    /// Leave origin as it was before: the store refused this run's record, so
+    /// the thread the claim was taken from may be the one that runs.
+    pub fn give_back(&self, git: &Git, project: &str) -> Result<(), String> {
+        let slug = &self.claim.milestone;
+        match &self.from {
+            Some(run) => {
+                claim::take(git, project, slug, "cloud", run, Some(&self.claim)).map(|_| ())
+            }
+            None => claim::drop(git, project, slug, &self.claim.sha),
+        }
+    }
+}
+
 /// Claim `slug` for the thread `me`, over a claim an earlier thread left:
-/// the new claim's sha, or no sha when it was the thread's already. `None`
-/// when a device holds it.
+/// the claim it took, or none when it was the thread's already. The outer
+/// `None` says a device holds it.
 pub fn claim_for_thread(
     git: &Git,
     project: &str,
     slug: &str,
     me: &str,
-) -> Result<Option<Option<String>>, String> {
+) -> Result<Option<Option<Taken>>, String> {
     let cannot = |why: String| format!("cannot claim {slug} on origin: {why}");
     let claims = claim::list(git, project).map_err(cannot)?;
     let over = claims.iter().find(|claim| claim.milestone == slug);
+    let mut from = None;
     if let Some(held) = over {
         let by = claim::holder(git, project, held)
             .ok_or_else(|| cannot("the claim there names no run".to_string()))?;
@@ -274,9 +295,16 @@ pub fn claim_for_thread(
         if by.run == me {
             return Ok(Some(None));
         }
+        from = Some(by.run);
     }
     let taken = claim::take(git, project, slug, "cloud", me, over).map_err(cannot)?;
-    Ok(taken.map(Some))
+    Ok(taken.map(|sha| {
+        let milestone = slug.to_string();
+        Some(Taken {
+            claim: Claim { milestone, sha },
+            from,
+        })
+    }))
 }
 
 /// Why `slug` waits, when a milestone it comes after has open findings: it

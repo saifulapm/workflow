@@ -413,3 +413,44 @@ fn a_landing_after_which_nothing_can_start_asks_for_no_next_thread() {
         complained(&out)
     );
 }
+
+#[test]
+fn a_thread_that_wrote_its_last_handoff_and_still_lands_keeps_its_milestone() {
+    let w = parked("cloud-landing", "01A", Some("pear"));
+    w.work.put(
+        &format!("{CLOUD}/handoff-m55-b.md"),
+        "Next: m56-a. m55-b landed on main.\n",
+    );
+
+    let out = w.thread("cse_01B").output().unwrap();
+
+    assert!(
+        said(&out).starts_with("parked: gamma already runs m55-b"),
+        "{}",
+        said(&out)
+    );
+    assert_eq!(holder(&w, "m55-b"), "cloud session_01A");
+}
+
+#[test]
+fn a_take_over_the_store_refuses_gives_the_claim_back() {
+    // The first thread's claim is on origin and its record on its way.
+    let w = World::new("cloud-give-back", THREE);
+    w.thread("cse_01A").output().unwrap();
+    w.runs(&[]);
+    w.work.put(&format!("{CLOUD}/runner-winner"), "session_01A");
+    let out = w.thread("cse_01B").output().unwrap();
+    assert!(
+        said(&out).starts_with("parked: gamma already runs m55-b"),
+        "{}",
+        said(&out)
+    );
+    assert_eq!(holder(&w, "m55-b"), "cloud session_01A");
+
+    // A parked thread woken by its answer records itself again first.
+    let w = parked("cloud-give-back-parked", "01A", Some("pear"));
+    w.work.put(&format!("{CLOUD}/runner-winner"), "session_01A");
+    let out = w.thread("cse_01B").output().unwrap();
+    assert!(said(&out).starts_with("parked: "), "{}", said(&out));
+    assert_eq!(holder(&w, "m55-b"), "cloud session_01A");
+}

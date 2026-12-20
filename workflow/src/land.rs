@@ -865,6 +865,9 @@ fn push_branch(git: &Git, dir: &std::path::Path, branch: &str, before: &str) -> 
 /// Push `branch`, which its run may have rebased, over origin's copy. A copy
 /// `branch` never held here, as another machine's commits would be, is kept.
 pub fn push_rebased(git: &Git, dir: &std::path::Path, branch: &str) -> Result<(), String> {
+    if git.out(&["branch", "--show-current"]).as_deref() != Some(branch) {
+        return Err(format!("this checkout is not on {branch}"));
+    }
     let refname = format!("refs/heads/{branch}");
     let tip = remote_tip(git, branch).ok_or_else(|| format!("cannot read origin's {branch}"))?;
     let states = git

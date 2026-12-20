@@ -8,7 +8,7 @@ use crate::gitcmd::Git;
 use crate::go::{self, Decision, Options};
 use crate::memcli::{self, ProjectRow};
 use crate::parallel::{self, CloudPick};
-use crate::{claim as origin_claim, embedded, exit, land, warn};
+use crate::{embedded, exit, land, warn};
 
 /// The prompt a cloud run follows, which `workflow go --cloud --print`
 /// prints in a thread of the project's Claude Project.
@@ -250,6 +250,10 @@ pub fn state(
             State::LocalOnly
         } else if text.starts_with("parked:") && within {
             State::Parked
+        } else if row.parallel && within {
+            // A thread writes its last handoff before it lands, and another
+            // one started meanwhile would take the claim and the turn.
+            State::Live
         } else {
             State::Ended
         });
@@ -477,7 +481,7 @@ environment's old copy; run `mem sync` until it says performed, then start again
         let mut taken = None;
         if let Some((git, slug)) = &picked {
             match parallel::claim_for_thread(git, &start.project, slug, me) {
-                Ok(Some(sha)) => taken = sha,
+                Ok(Some(took)) => taken = took,
                 // A device claimed it since the pick: the next ready one.
                 Ok(None) => return cmd_go_cloud(opts, print, dry_run),
                 Err(why) => return refuse(why, exit::FAILED),
@@ -485,8 +489,8 @@ environment's old copy; run `mem sync` until it says performed, then start again
         }
         if let Err(why) = claim(&start.project, &start.slug, me, again) {
             if let Some((git, slug)) = &picked
-                && let Some(sha) = taken
-                && let Err(kept) = origin_claim::drop(git, &start.project, slug, &sha)
+                && let Some(taken) = taken
+                && let Err(kept) = taken.give_back(git, &start.project)
             {
                 warn(format!("go: the claim on {slug} stays on origin: {kept}"));
             }

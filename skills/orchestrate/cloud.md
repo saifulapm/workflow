@@ -345,7 +345,8 @@ holds the walk turn. Everything above holds, with these changes:
 
   `turn: yours`: go on below. `turn: held by <machine> <run>`: do the review,
   its fixes and whatever else needs no staging, then run the line again until
-  the turn is yours. When the held line ends in `<machine> is offline` twice,
+  the turn is yours. Every third time, write `mem log "<milestone> waits for the
+  walk turn"`: a thread that writes nothing for 30 minutes rings Saiful. When the held line ends in `<machine> is offline` twice,
   ten minutes apart, ask Saiful as any question whether to wait, and never free
   another run's turn yourself.
 - Inside the turn, follow parallel.md's numbered steps under The walk turn:
@@ -361,5 +362,9 @@ holds the walk turn. Everything above holds, with these changes:
 - `workflow land` gives up your claim and your turn. Its last line may be
   `parked: nothing ready: ...`: the devices build every milestone that could
   start, and it is the line your report ends on.
-- Before a park, give the turn up with `workflow turn give`. The next turn takes
-  it again and starts from the rebase.
+- Before a park inside the turn, first run `git rebase --abort` when a rebase
+  stands stopped on a conflict: until then mem and the turn cannot tell which
+  milestone you are. Write the handoff and commit the outbox as above, then run
+  `workflow turn give` in place of the push: it pushes your branch, rebased or
+  not, and gives the turn up. The next turn takes it again and starts from the
+  rebase.

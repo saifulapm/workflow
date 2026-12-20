@@ -264,9 +264,14 @@ fn thread_of(turn: &Turn, project: &str) -> Run {
 }
 
 /// The holder's run, from amx here or through this machine's local hub.
-fn run_of(turn: &Turn, me: &Me) -> Run {
+/// `synced` says whether mem here holds what the store does: an older record
+/// may name the thread before the one that holds the turn.
+fn run_of(turn: &Turn, me: &Me, synced: bool) -> Run {
     if turn.machine == "cloud" {
-        return thread_of(turn, &me.project);
+        return match synced {
+            true => thread_of(turn, &me.project),
+            false => Run::Unknown,
+        };
     }
     if turn.machine == me.machine {
         return match go::amx_agents() {
@@ -298,7 +303,7 @@ fn take(git: &Git, me: &Me) -> Result<i32, String> {
     let mine = commit(git, me, &jiff::Timestamp::now(), None)?;
     // A handoff another machine wrote arrives with a sync. One that cannot
     // reach the store leaves the turn where it is.
-    memcli::sync();
+    let synced = memcli::sync();
     loop {
         let turn = read(git, &me.project)?;
         let mut from = String::new();
@@ -311,7 +316,7 @@ fn take(git: &Git, me: &Me) -> Result<i32, String> {
                 return Ok(exit::OK);
             }
             let held = format!("{} {}", turn.machine, turn.run);
-            let why = match run_of(turn, me) {
+            let why = match run_of(turn, me, synced) {
                 Run::Dead => {
                     from = format!(", taken from {held}");
                     None
@@ -357,6 +362,14 @@ fn give(git: &Git, me: &Me) -> Result<i32, String> {
         }
         Some(turn) => turn,
     };
+    // A run that parks after its rebase leaves its work on origin.
+    let pushed = git
+        .toplevel()
+        .ok_or("not a git checkout".to_string())
+        .and_then(|dir| land::push_rebased(git, &dir, &cloud::branch(&me.project, &me.milestone)));
+    if let Err(why) = pushed {
+        warn(format!("turn: the branch is not pushed: {why}"));
+    }
     drop(git, &me.project, &turn)?;
     println!("turn: given up");
     Ok(exit::OK)

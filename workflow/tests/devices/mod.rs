@@ -84,6 +84,9 @@ project)
 		python3 - "$dir/projects.json" "$5" "$7" <<'PY_EOF'
 import datetime, json, sys
 path, id, slug = sys.argv[1:4]
+# The store keeps the record that reached it first, and the replica takes it.
+try: id = open(path.replace("projects.json", "runner-winner")).read().strip()
+except FileNotFoundError: pass
 doc = json.load(open(path))
 row = doc["projects"][0]
 since = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -92,7 +95,8 @@ earlier = [s for r in was for s in r["earlier"] + [r["id"]] if s != id]
 first = next((r["first"] for r in was if r["id"] == id), since)
 row["runners"] = [r for r in row["runners"] if r["milestone"] != slug] + [
     {"machine": "cloud", "id": id, "since": since, "first": first, "earlier": earlier,
-     "account": "main", "milestone": slug, "landed": False, "handoff_at": None}]
+     "account": "main", "milestone": slug, "landed": False,
+     "handoff_at": next((r["handoff_at"] for r in was), None)}]
 json.dump(doc, open(path, "w"))
 PY_EOF
 	fi
@@ -114,9 +118,12 @@ sync)
 	fi
 	sh "$SYNC" $n "" "$(cat "$dir/seq" 2>/dev/null)" ;;
 handoff)
+	on=$(git branch --show-current 2>/dev/null)
+	case "$on" in cloud/gamma-*) on=${on#cloud/gamma-} ;; *) on= ;; esac
+	on=${MEM_MILESTONE:-$on}
 	case "$*" in
-	*--json*) cat "$dir/handoff-$MEM_MILESTONE.json" 2>/dev/null ;;
-	*) cat "$dir/handoff-$MEM_MILESTONE.md" 2>/dev/null ;;
+	*--json*) cat "$dir/handoff-$on.json" 2>/dev/null ;;
+	*) cat "$dir/handoff-$on.md" 2>/dev/null ;;
 	esac ;;
 *) exit 1 ;;
 esac

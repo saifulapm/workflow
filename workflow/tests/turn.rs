@@ -744,3 +744,52 @@ fn a_verify_never_drops_commits_another_machine_pushed_to_the_branch() {
     );
     assert_eq!(on_origin(&w, "cloud/gamma-m55-b"), before);
 }
+
+#[test]
+fn a_device_the_store_does_not_answer_takes_no_threads_turn() {
+    let w = thread_holds("turn-thread-stale", 2);
+    // The replica still names the thread before the one that holds the turn.
+    nuc_reads_thread(&w, "session_01Z", 8);
+    w.work.put("nuc/stuck", "");
+
+    assert_eq!(
+        turned(&w, "nuc", "m55-b", "take", 3),
+        "turn: held by cloud session_01A; the hub cannot say whether it runs\n"
+    );
+}
+
+#[test]
+fn a_verify_outside_the_milestones_branch_pushes_nothing() {
+    let w = walked("turn-push-main");
+    let tree = tree(&w, "nuc", "m55-b");
+    w.git(&tree, &["push", "-q", "origin", "cloud/gamma-m55-b"]);
+    let before = on_origin(&w, "cloud/gamma-m55-b");
+
+    let out = w
+        .in_run("nuc", "m55-b", &["turn", "verify"])
+        .env("MEM_MILESTONE", "m55-b")
+        .current_dir(w.checkout("nuc"))
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(2), "{}", said(&out));
+    assert_eq!(on_origin(&w, "cloud/gamma-m55-b"), before);
+}
+
+/// A thread that parks between its rebase and its verify may not force the
+/// push itself.
+#[test]
+fn a_give_pushes_the_branch_the_run_rebased() {
+    let w = walked("turn-give-rebased");
+    let tree = tree(&w, "nuc", "m55-b");
+    w.git(&tree, &["push", "-q", "origin", "cloud/gamma-m55-b"]);
+    w.git(&tree, &["commit", "-q", "--amend", "-m", "Build it anew"]);
+
+    assert_eq!(turned(&w, "nuc", "m55-b", "give", 0), "turn: given up\n");
+
+    assert_eq!(
+        on_origin(&w, "cloud/gamma-m55-b"),
+        w.git(&tree, &["rev-parse", "HEAD"])
+    );
+    assert_eq!(held(&w), "");
+}
