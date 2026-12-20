@@ -116,11 +116,12 @@ fn new(amx: &Amx, session: &str, project: &str, task: &[String]) -> Outcome {
             ..Outcome::fail(5, String::new())
         };
     }
-    let folder =
-        match crate::device_tmux::job_name(project).and_then(|n| crate::device_tmux::folder(&n)) {
-            Ok(folder) => folder.to_string_lossy().into_owned(),
-            Err(refused) => return refused,
-        };
+    let folder = match crate::device_tmux::job_name(project, session)
+        .and_then(|n| crate::device_tmux::folder(&n))
+    {
+        Ok(folder) => folder.to_string_lossy().into_owned(),
+        Err(refused) => return refused,
+    };
     let done = match amx.run(&["new", "--dir", &folder, &task.join(" ")]) {
         Ok(done) if done.code == Some(0) => done,
         other => return passed(other),

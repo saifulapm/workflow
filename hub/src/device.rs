@@ -531,7 +531,7 @@ pub(crate) fn run_over(
     mem: &MemCli,
     projects: &std::cell::OnceCell<Vec<serde_json::Value>>,
 ) -> bool {
-    cloud_run_of(project, mem, projects).is_some_and(|run| {
+    cloud_run_of(session, project, mem, projects).is_some_and(|run| {
         run.id == runner_of(session) && run.state != crate::live::CloudState::Live
     })
 }
@@ -545,7 +545,7 @@ pub(crate) fn run_ended(
     mem: &MemCli,
     projects: &std::cell::OnceCell<Vec<serde_json::Value>>,
 ) -> bool {
-    cloud_run_of(project, mem, projects).is_some_and(|run| {
+    cloud_run_of(session, project, mem, projects).is_some_and(|run| {
         run.id != runner_of(session) || run.state != crate::live::CloudState::Live
     })
 }
@@ -557,22 +557,24 @@ pub(crate) fn runs_project(
     mem: &MemCli,
     projects: &std::cell::OnceCell<Vec<serde_json::Value>>,
 ) -> bool {
-    cloud_run_of(project, mem, projects).is_some_and(|run| {
+    cloud_run_of(session, project, mem, projects).is_some_and(|run| {
         run.id == runner_of(session) && run.state == crate::live::CloudState::Live
     })
 }
 
 /// A thread sends CLAUDE_CODE_REMOTE_SESSION_ID, and the runner record names
 /// the same session with `session_` for `cse_`, as fleet reads it.
-fn runner_of(session: &str) -> String {
+pub(crate) fn runner_of(session: &str) -> String {
     match session.strip_prefix("cse_") {
         Some(rest) => format!("session_{rest}"),
         None => session.to_string(),
     }
 }
 
-/// `project`'s cloud run as the home page reads it, if it has one.
+/// `project`'s cloud run as the home page reads it, if it has one; in a
+/// parallel project, `session`'s own.
 fn cloud_run_of(
+    session: &str,
     project: &str,
     mem: &MemCli,
     projects: &std::cell::OnceCell<Vec<serde_json::Value>>,
@@ -581,12 +583,13 @@ fn cloud_run_of(
     let row = rows
         .iter()
         .find(|row| row["name"].as_str() == Some(project))?;
-    let summary = crate::page_home::summary_of(row);
-    crate::live::cloud_run(
-        &summary,
-        || crate::doorbell::handoff_body(mem, project),
-        jiff::Timestamp::now(),
-    )
+    let row = crate::nudge::row_of(row, &runner_of(session))?;
+    let handoff = || match row["parallel_run"] == true {
+        true => crate::nudge::handoff_of(&row),
+        false => crate::doorbell::handoff_body(mem, project),
+    };
+    let summary = crate::page_home::summary_of(&row);
+    crate::live::cloud_run(&summary, handoff, jiff::Timestamp::now())
 }
 
 /// Ends `session` when `due` holds for its last call: closes the tabs it
@@ -1565,6 +1568,9 @@ pub fn run_device(request: &Request) -> Option<String> {
     let row = projects
         .iter()
         .find(|row| row["name"].as_str() == Some(call.project.as_str()))?;
+    // A park or a landing of another milestone ends nothing of this run.
+    let runner = runner_of(call.session.as_deref().unwrap_or_default());
+    let row = crate::nudge::row_of(row, &runner)?;
     let handed_off = match &row["handoff_at"] {
         serde_json::Value::Null => None,
         at => Some(

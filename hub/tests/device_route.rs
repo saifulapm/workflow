@@ -719,6 +719,34 @@ fn a_run_s_device_answered_after_the_park_it_caused_is_followed() {
     assert_eq!(answer["machine"], "nuc", "{answer}");
 }
 
+/// In a parallel project a device milestone parks and lands beside the
+/// thread, whose own run goes on with the device it was given.
+#[test]
+fn another_milestones_handoff_keeps_the_run_s_device() {
+    let dir = TempDir::new("device-run-parallel");
+    let nuc = spawn(&dir, "nuc", &[]);
+    let mini = spawn(&dir, "mac-mini-m2", &[&nuc]);
+    asked_run(&dir, "palmshop", "palmshop", "nuc", "nuc", AFTER_ASKED);
+    let thread = |handoff_at: Option<&str>| {
+        let row = serde_json::json!({"machine": "cloud", "id": "session_01Walk", "since": BEFORE_ASKED,
+            "first": BEFORE_ASKED, "earlier": [], "milestone": "m2-b", "landed": false,
+            "handoff": null, "handoff_at": handoff_at});
+        let doc = serde_json::json!({"projects": [{"name": "palmshop", "parallel": true,
+            "device": null, "device_by": null, "handoff_at": AFTER_ASKED, "runners": [row]}]});
+        projects(&dir, "mac-mini-m2", &doc.to_string());
+        device_body(
+            &mini,
+            &format!(
+                r#"{{"verb":"whoami","args":[],"project":"palmshop","session":"cse_01Walk","question":"{QUESTION}"}}"#
+            ),
+        )
+    };
+
+    assert_eq!(thread(None)["machine"], "nuc");
+    // Its own park ends the choice, as a serial run's does.
+    assert_eq!(thread(Some(AFTER_ASKED))["machine"], "mac-mini-m2");
+}
+
 #[test]
 fn a_run_s_answer_that_is_not_a_device_is_not_followed() {
     let dir = TempDir::new("device-run-turn-on");

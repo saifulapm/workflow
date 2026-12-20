@@ -265,6 +265,28 @@ impl Rig {
         std::fs::write(self.state.join("handoff.json"), body.to_string()).unwrap();
     }
 
+    /// cloud_walk set parallel: the nuc builds w13, the first open milestone,
+    /// and wrote the project's newest handoff; the thread cse_01Walk builds
+    /// w14, or has `landed` it.
+    fn beside_a_device(&self, landed: bool) {
+        let now = jiff::Timestamp::now();
+        let since = (now - jiff::SignedDuration::from_secs(60)).to_string();
+        let run = |machine: &str, id: &str, milestone: &str, landed: bool| {
+            serde_json::json!({"machine": machine, "id": id, "since": since, "first": since,
+                "earlier": [], "account": null, "milestone": milestone, "landed": landed,
+                "plan_ticked": 0, "plan_total": 2, "handoff": null, "handoff_at": null})
+        };
+        self.projects(serde_json::json!({"projects": [
+            {"name": "cloud_walk", "parallel": true, "roadmap_status": "approved",
+             "remote": REMOTE, "checkouts": self.checkouts("cloud_walk"),
+             "milestone": "w13", "milestones_done": 1, "milestones_total": 4,
+             "handoff_at": now.to_string(),
+             "runner": {"machine": "nuc", "id": "cloud_walk-w12", "since": since, "milestone": null},
+             "runners": [run("nuc", "cloud_walk-w13", "w13", false),
+                         run("cloud", "session_01Walk", "w14", landed)]},
+        ]}));
+    }
+
     /// cloud_walk's question #AAAA1111 asking for `line`, asked by the
     /// mini and answered `answer` from `machine`.
     fn asked(&self, line: &str, answer: &str, machine: &str) {
@@ -2300,4 +2322,42 @@ fn an_ended_no_wall_line_gets_no_status_line() {
     std::thread::sleep(Duration::from_millis(2000));
     let read = rig.walk(&["read"]);
     assert!(!last_line(&read).starts_with("device: "), "{read}");
+}
+
+/// The project's first open milestone is the one a device builds: a thread's
+/// staging deploy would put that unfinished branch up and walk it.
+#[test]
+fn a_thread_beside_a_device_works_on_its_own_milestones_branch() {
+    let rig = rig();
+    rig.beside_a_device(false);
+
+    let sent = rig.walk(&["send", "git rev-parse HEAD"]);
+
+    assert_eq!(sent["exit"], 0, "{sent}");
+    assert_eq!(rig.sessions(), ["cloud-cloud_walk-w14"]);
+    rig.read_until(&rig.origin_sha("cloud/cloud_walk-w14"));
+}
+
+#[test]
+fn a_session_that_runs_no_milestone_of_a_parallel_project_gets_no_job() {
+    let rig = rig();
+    rig.beside_a_device(false);
+
+    let sent = rig.call("cloud_walk", "cse_01Other", &["send", "true"]);
+
+    assert_eq!(sent["exit"], 2, "{sent}");
+    assert!(rig.sessions().is_empty(), "{:?}", rig.sessions());
+}
+
+#[test]
+fn a_landed_thread_s_job_ends_while_a_device_still_builds() {
+    let rig = rig_env(&[("HUB_DEVICE_SWEEP_MS", "200")]);
+    rig.beside_a_device(false);
+    rig.walk(&["send", "true"]);
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(rig.sessions(), ["cloud-cloud_walk-w14"]);
+
+    rig.beside_a_device(true);
+
+    wait_until(Duration::from_secs(5), || rig.sessions().is_empty());
 }

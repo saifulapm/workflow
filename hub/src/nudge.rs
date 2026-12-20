@@ -116,12 +116,38 @@ fn runs(project: &Value) -> Vec<Value> {
         .into_iter()
         .flatten()
         .filter(|run| run["machine"] == "cloud" && run["landed"] != true)
-        .map(|run| {
-            json!({"name": project["name"], "runner": run, "milestone": run["milestone"],
-                   "handoff_at": run["handoff_at"], "run_handoff": run["handoff"],
-                   "parallel_run": true})
-        })
+        .map(|run| as_row(project, run))
         .collect()
+}
+
+/// The row a serial project would have if `run`, a row of `project`'s
+/// `runners`, were its one run. A landed one's milestone is open no more.
+fn as_row(project: &Value, run: &Value) -> Value {
+    let open = match run["landed"] == true {
+        true => &Value::Null,
+        false => &run["milestone"],
+    };
+    json!({"name": project["name"], "runner": run, "milestone": open,
+           "handoff_at": run["handoff_at"], "run_handoff": run["handoff"],
+           "parallel_run": true})
+}
+
+/// The row the thread `runner` reads `project` by: the project's own, or in a
+/// parallel one that of the milestone it runs, or ran before another thread
+/// took it up. None when it runs none there.
+pub(crate) fn row_of(project: &Value, runner: &str) -> Option<Value> {
+    if project["parallel"] != true {
+        return Some(project.clone());
+    }
+    let mine = |run: &&Value| {
+        run["machine"] == "cloud"
+            && (run["id"] == runner
+                || run["earlier"]
+                    .as_array()
+                    .is_some_and(|ids| ids.iter().any(|id| id == runner)))
+    };
+    let run = project["runners"].as_array()?.iter().find(mine)?;
+    Some(as_row(project, run))
 }
 
 fn all_runs(projects: &Value) -> Vec<Value> {
@@ -135,7 +161,7 @@ fn all_runs(projects: &Value) -> Vec<Value> {
 
 /// `project`'s `mem handoff` text, or for a parallel run its row's first
 /// line, which is all `park` and `live` look at.
-fn handoff_of(project: &Value) -> Option<String> {
+pub(crate) fn handoff_of(project: &Value) -> Option<String> {
     if project["parallel_run"] == true {
         return Some(
             project["run_handoff"]

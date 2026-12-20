@@ -105,7 +105,7 @@ pub(crate) fn call(
             ));
         }
         Some(job) => (job.name.clone(), job.started),
-        None => match job_name(project) {
+        None => match job_name(project, session) {
             Ok(name) => (name, now),
             Err(refused) => return refused,
         },
@@ -224,13 +224,15 @@ fn plain(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-/// `cloud-<project>-<milestone>`, from the project's open milestone in mem.
-pub(crate) fn job_name(project: &str) -> Result<String, Outcome> {
+/// `cloud-<project>-<milestone>`, from the project's open milestone in mem, or
+/// in a parallel project from the one `session` runs.
+pub(crate) fn job_name(project: &str, session: &str) -> Result<String, Outcome> {
     let rows = MemCli::new().read(&["projects", "--json"]).rows("projects");
-    let milestone = rows
+    let row = rows
         .iter()
         .find(|row| row["name"].as_str() == Some(project))
-        .and_then(|row| row["milestone"].as_str());
+        .and_then(|row| crate::nudge::row_of(row, &crate::device::runner_of(session)));
+    let milestone = row.as_ref().and_then(|row| row["milestone"].as_str());
     let Some(milestone) = milestone else {
         return Err(Outcome::refuse(format!("{project} has no open milestone")));
     };
