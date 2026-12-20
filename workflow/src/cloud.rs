@@ -576,16 +576,30 @@ your landed tasks: fetch it, keep its commits and carry on from the first open t
     )
 }
 
+/// The row of the project the thread `me` stands in; a parallel project's
+/// reads as the run that is, or was before another thread took it up, its own.
+fn own_row(me: &str) -> Option<ProjectRow> {
+    let current = memcli::project_current()?;
+    let row = memcli::projects()?
+        .into_iter()
+        .find(|row| row.name == current.name)?;
+    if !row.parallel {
+        return Some(row);
+    }
+    let run = row.runners.iter().find(|run| {
+        run.machine == "cloud"
+            && !run.landed
+            && (run.id == me || run.earlier.iter().any(|s| s == me))
+    })?;
+    Some(row.as_cloud_run(run.milestone.as_deref()?))
+}
+
 /// When this thread's own cloud run was last recorded, as a start or a
 /// wake; `None` outside a thread, or when the run is another session's.
 pub fn own_since() -> Option<jiff::Timestamp> {
     let me = this_session()?;
-    let current = memcli::project_current()?;
-    let projects = memcli::projects()?;
-    let row = projects.iter().find(|row| row.name == current.name)?;
-    let runner = row
+    let runner = own_row(&me)?
         .runner
-        .as_ref()
         .filter(|r| r.machine == "cloud" && r.id == me)?;
     runner.since.as_deref()?.parse().ok()
 }
@@ -598,13 +612,7 @@ pub fn carry_on() -> Result<(), String> {
     let Some(me) = this_session() else {
         return Ok(());
     };
-    let Some(current) = memcli::project_current() else {
-        return Ok(());
-    };
-    let Some(projects) = memcli::projects() else {
-        return Ok(());
-    };
-    let Some(row) = projects.iter().find(|row| row.name == current.name) else {
+    let Some(row) = own_row(&me) else {
         return Ok(());
     };
     let Some(runner) = row.runner.as_ref().filter(|r| r.machine == "cloud") else {
@@ -613,7 +621,7 @@ pub fn carry_on() -> Result<(), String> {
     let Some(slug) = runner.milestone.as_deref() else {
         return Ok(());
     };
-    let project = &current.name;
+    let project = &row.name;
     if runner.id != me {
         return Err(format!(
             "parked: another thread took up {slug} of {project}: {CODE_PAGE}/{}",
@@ -622,7 +630,9 @@ pub fn carry_on() -> Result<(), String> {
     }
     let time = |text: &Option<String>| text.as_deref()?.parse::<jiff::Timestamp>().ok();
     let parked = matches!((time(&runner.since), time(&row.handoff_at)), (Some(since), Some(at)) if at > since)
-        && memcli::handoff(project).is_some_and(|text| text.trim_start().starts_with("parked:"));
+        && row
+            .handoff()
+            .is_some_and(|text| text.trim_start().starts_with("parked:"));
     if parked
         && !(memcli::set_cloud_runner(project, &me, slug)
             && (0..3).any(|_| memcli::sync_outbox() == Some(0)))

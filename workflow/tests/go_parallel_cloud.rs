@@ -4,7 +4,7 @@
 
 mod devices;
 
-use devices::{CLOUD, World, complained, said};
+use devices::{CLOUD, World, complained, said, ulid};
 
 /// Three groups with one ready milestone each, and one that waits.
 const THREE: &str = "\
@@ -190,4 +190,141 @@ fn a_milestone_whose_thread_went_silent_is_taken_up_by_the_next() {
         said(&out)
     );
     assert_eq!(holder(&w, "m55-b"), "cloud session_01B");
+}
+
+/// `session` claimed m55-b two hours ago, asked Q1 an hour ago and parked on
+/// it, while a device wrote the project's newest handoff.
+fn parked(tag: &str, session: &str, answer: Option<&str>) -> World {
+    let w = World::new(tag, THREE);
+    w.thread(&format!("cse_{session}")).output().unwrap();
+    let ago = |minutes: i64| jiff::Timestamp::now() - jiff::SignedDuration::from_mins(minutes);
+    w.runs(&[format!(
+        r#"{{"machine":"cloud","id":"session_{session}","since":"{0}","first":"{0}","earlier":[],"account":"main","milestone":"m55-b","landed":false,"handoff_at":"{1}"}}"#,
+        ago(120),
+        ago(30)
+    )]);
+    w.work.put(
+        &format!("{CLOUD}/handoff-m55-b.md"),
+        "parked: question #Q1 waits on Saiful: which word?\n",
+    );
+    w.work.put(
+        &format!("{CLOUD}/handoff-.md"),
+        "Next: m57-a. m56-a landed.\n",
+    );
+    let id = ulid(ago(60).as_millisecond() as u64);
+    let question = format!(
+        r#"{{"id":"{id}","short_id":"Q1","title":"Which word?","project":"gamma","audience":"saiful","session":null,"answered":{},"answer":{}}}"#,
+        answer.is_some(),
+        answer.map_or("null".to_string(), |a| format!("{a:?}")),
+    );
+    w.work.put(
+        &format!("{CLOUD}/questions.json"),
+        &format!(r#"{{"questions":[{question}]}}"#),
+    );
+    w.work.put(
+        &format!("{CLOUD}/q-Q1.json"),
+        &format!(r#"{{"items":[{question}]}}"#),
+    );
+    w
+}
+
+#[test]
+fn a_start_line_waits_for_the_answer_the_parked_milestone_asked_for() {
+    let w = parked("cloud-park-open", "01A", None);
+
+    let out = w.thread("cse_01B").output().unwrap();
+
+    assert_eq!(said(&out), "parked: question #Q1 still waits on Saiful\n");
+    assert_eq!(holder(&w, "m55-b"), "cloud session_01A");
+}
+
+#[test]
+fn the_next_thread_takes_up_the_answered_milestone_and_its_claim() {
+    let w = parked("cloud-park-answered", "01A", Some("pear"));
+
+    let prompt = said(&w.thread("cse_01B").output().unwrap());
+
+    assert!(prompt.starts_with("Land milestone m55-b"), "{prompt}");
+    assert!(
+        prompt.contains("question #Q1 (Which word?), answered: pear"),
+        "{prompt}"
+    );
+    assert_eq!(holder(&w, "m55-b"), "cloud session_01B");
+
+    // The first thread, woken late, leaves it alone.
+    let late = said(&w.thread("cse_01A").output().unwrap());
+    assert!(
+        late.starts_with("parked: another thread took up m55-b of gamma"),
+        "{late}"
+    );
+    assert_eq!(holder(&w, "m55-b"), "cloud session_01B");
+}
+
+#[test]
+fn a_woken_thread_carries_on_its_own_milestone_past_its_open_question() {
+    let w = parked("cloud-park-own", "01A", None);
+    let before = w.git(
+        &w.work.at("origin.git"),
+        &["rev-parse", "claim/gamma-m55-b"],
+    );
+
+    let prompt = said(&w.thread("cse_01A").output().unwrap());
+
+    assert!(prompt.starts_with("Land milestone m55-b"), "{prompt}");
+    assert!(
+        prompt.contains("This is a new turn of your own run"),
+        "{prompt}"
+    );
+    let after = w.git(
+        &w.work.at("origin.git"),
+        &["rev-parse", "claim/gamma-m55-b"],
+    );
+    assert_eq!(before, after);
+}
+
+#[test]
+fn an_answer_after_the_park_records_the_milestones_run_again() {
+    let w = parked("cloud-wait", "01A", Some("pear"));
+    let records = || {
+        let log = w.work.read(&format!("{CLOUD}/mem.log"));
+        log.matches("set runner cloud session_01A --milestone m55-b")
+            .count()
+    };
+    let before = records();
+
+    let out = w
+        .in_thread("cse_01A", &["wait-answer", "Q1"])
+        .output()
+        .unwrap();
+
+    assert_eq!(said(&out), "answered: question #Q1: pear\n");
+    assert_eq!(records(), before + 1);
+}
+
+#[test]
+fn a_wait_whose_milestone_another_thread_took_up_parks() {
+    let w = parked("cloud-wait-taken", "01A", Some("pear"));
+    w.thread("cse_01B").output().unwrap();
+
+    let out = w
+        .in_thread("cse_01A", &["wait-answer", "Q1"])
+        .output()
+        .unwrap();
+
+    assert!(
+        said(&out).starts_with("parked: another thread took up m55-b of gamma"),
+        "{}",
+        said(&out)
+    );
+}
+
+#[test]
+fn a_woken_thread_whose_milestone_landed_starts_no_other() {
+    let w = World::new("cloud-own-landed", THREE);
+    w.runs(&[run("session_01A", "m55-a", 3).replace(r#""landed":false"#, r#""landed":true"#)]);
+
+    let out = w.thread("cse_01A").output().unwrap();
+
+    assert_eq!(said(&out), "next: Run the next milestone of gamma.\n");
+    assert!(w.claims().is_empty(), "{:?}", w.claims());
 }

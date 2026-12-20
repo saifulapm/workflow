@@ -100,6 +100,7 @@ PY_EOF
 	printf '{"id":"01G","name":"gamma","root":"%s","verify":"%s"}' \
 		"$(git rev-parse --show-toplevel)" "$(cat "$dir/verify" 2>/dev/null || echo true)" ;;
 log) cat "$dir/log.json" ;;
+show) cat "$dir/q-$2.json" ;;
 # With none, the real one prints an empty list and exits 1.
 questions) cat "$dir/questions.json" 2>/dev/null || { echo '{"questions":[]}'; exit 1; } ;;
 sync)
@@ -181,12 +182,33 @@ echo "/dev/nvme0n1p3 485673984 337363468 $(cat "$(dirname "$0")/free-kb") 71% /h
 
     /// `workflow go gamma --cloud --print` in the thread `session`.
     pub fn thread(&self, session: &str) -> Command {
-        let mut command = self.command(CLOUD, &["--cloud", "--print"]);
-        command
-            .env("CLAUDE_CODE_REMOTE_SESSION_ID", session)
+        self.in_thread(session, &["go", "gamma", "--cloud", "--print"])
+    }
+
+    /// `workflow <args>` in the thread `session`, standing in its clone.
+    pub fn in_thread(&self, session: &str, args: &[&str]) -> Command {
+        let mut run = self.same_machine(CLOUD, args);
+        run.env("CLAUDE_CODE_REMOTE_SESSION_ID", session)
             .env("WORKFLOW_ACCOUNT", "main")
             .current_dir(self.checkout(CLOUD));
-        command
+        run
+    }
+
+    /// `workflow <args>` with the environment [`World::command`] gives.
+    fn same_machine(&self, device: &str, args: &[&str]) -> Command {
+        let command = self.command(device, &[]);
+        let mut run = Command::new(command.get_program());
+        for (key, value) in command.get_envs() {
+            match value {
+                Some(value) => run.env(key, value),
+                None => run.env_remove(key),
+            };
+        }
+        run.args(args)
+            .env_remove("WORKFLOW_ALLOW_PUSH")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        run
     }
 
     pub fn checkout(&self, device: &str) -> PathBuf {
@@ -317,7 +339,7 @@ echo "/dev/nvme0n1p3 485673984 337363468 $(cat "$(dirname "$0")/free-kb") 71% /h
 }
 
 /// A mem id made at `ms`: a ULID, whose first ten characters are its time.
-fn ulid(ms: u64) -> String {
+pub fn ulid(ms: u64) -> String {
     const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
     let time: String = (0..10)
         .rev()
@@ -360,20 +382,8 @@ impl World {
     /// `workflow <args>` as the milestone's orchestrator runs it, standing in
     /// its worktree.
     pub fn in_run(&self, device: &str, slug: &str, args: &[&str]) -> Command {
-        let command = self.command(device, &[]);
-        let mut run = Command::new(command.get_program());
-        for (key, value) in command.get_envs() {
-            match value {
-                Some(value) => run.env(key, value),
-                None => run.env_remove(key),
-            };
-        }
-        run.args(args)
-            .env_remove("WORKFLOW_ALLOW_PUSH")
-            .env_remove("CLAUDE_CODE_REMOTE_SESSION_ID")
-            .current_dir(tree(self, device, slug))
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        let mut run = self.same_machine(device, args);
+        run.current_dir(tree(self, device, slug));
         run
     }
 
