@@ -246,11 +246,7 @@ pub fn pick_for_thread(git: &Git, opts: &Options, row: &ProjectRow, me: Option<&
             Pick::Nothing(waits) => return refuse(nothing(project, &waits)),
         },
     };
-    match findings_before(project, &roadmap, &slug) {
-        Err(why) => fail(why),
-        Ok(Some(why)) => refuse(why),
-        Ok(None) => CloudPick::Take(slug),
-    }
+    CloudPick::Take(slug)
 }
 
 /// A claim a thread took, and the run of the thread it took it over from.
@@ -305,26 +301,6 @@ pub fn claim_for_thread(
             from,
         })
     }))
-}
-
-/// Why `slug` waits, when a milestone it comes after has open findings: it
-/// builds on that one, so its walk fixes land first.
-fn findings_before(project: &str, roadmap: &str, slug: &str) -> Result<Option<String>, String> {
-    for before in lines(roadmap)
-        .iter()
-        .filter(|line| line.slug == slug)
-        .flat_map(|line| &line.after)
-    {
-        let open = memcli::open_findings(project, before)?;
-        if !open.is_empty() {
-            return Ok(Some(format!(
-                "{project}: {before} still has open findings ({}); fix each and close \
-it with mem finding close <id> --by <commit>, then run workflow go again",
-                open.join(", ")
-            )));
-        }
-    }
-    Ok(None)
 }
 
 /// Whether the run of `slug` ended its session to wait for an answer, which
@@ -691,11 +667,6 @@ pub fn cmd_go(opts: &Options, dry_run: bool, row: &ProjectRow) -> i32 {
                 }
             }
         };
-        match findings_before(project, &roadmap, &slug) {
-            Err(why) => return fail(why),
-            Ok(Some(why)) => return refuse(why),
-            Ok(None) => {}
-        }
         let Some(tree) = run_folder(project, &slug).map(|run| run.join("tree")) else {
             return fail("HOME is not set".to_string());
         };

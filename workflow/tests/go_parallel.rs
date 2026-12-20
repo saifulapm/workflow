@@ -197,23 +197,24 @@ fn a_paused_parallel_project_starts_only_a_parked_milestone_that_is_named() {
     assert_eq!(w.claims(), ["claim/gamma-m55-b"]);
 }
 
+/// A landing is its session's last act, so what is open then was filed to
+/// stay: 29 low findings of one milestone would hold back all that follow it.
 #[test]
-fn open_findings_of_the_milestone_it_builds_on_hold_it_back() {
+fn findings_a_landed_milestone_left_open_hold_nothing_back() {
     let w = World::new("par-findings", ROADMAP);
     w.work.put(
         "nuc/findings-m55-a.json",
-        r#"{"items":[{"short_id":"ABC12345","title":"a cut word"}]}"#,
+        r#"{"items":[{"short_id":"ABC12345","title":"[low] a cut word"}]}"#,
+    );
+    w.work.put(
+        "cloud/findings-m55-a.json",
+        r#"{"items":[{"short_id":"ABC12345","title":"[low] a cut word"}]}"#,
     );
 
-    let out = w.go("nuc", &[]);
+    assert_eq!(said(&w.go("nuc", &[])), "gamma-m55-b\n");
+    let prompt = said(&w.thread("cse_01A").output().unwrap());
 
-    assert_eq!(out.status.code(), Some(2));
-    let why = complained(&out);
-    assert!(
-        why.contains("m55-a still has open findings (#ABC12345)"),
-        "{why}"
-    );
-    assert!(w.claims().is_empty());
+    assert!(prompt.starts_with("Land milestone m56-a"), "{prompt}");
 }
 
 #[test]
