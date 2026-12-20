@@ -1029,10 +1029,18 @@ pub fn project_runner(
             ));
         };
         check_slug(milestone, "milestone")?;
+        let before = crate::project::read_runner(&app.store, project, milestone)
+            .filter(|run| run.machine == "cloud" && machine == "cloud");
         let runner = crate::project::Runner {
             machine: machine.to_string(),
             id: id.to_string(),
             since: now.to_string(),
+            first: before
+                .as_ref()
+                .filter(|run| run.id == id)
+                .and_then(|run| run.first.clone())
+                .or_else(|| Some(now.to_string())),
+            earlier: before.map_or(Vec::new(), |run| earlier_sessions(run.earlier, &run.id, id)),
             account: account.map(str::to_string),
         };
         let path = crate::project::write_runner(&app.store, project, milestone, &runner)?;
@@ -1064,19 +1072,16 @@ pub fn project_runner(
         Some(session) if session == id => declared("runner_first"),
         _ => None,
     };
-    let earlier: Vec<String> = match &before {
-        Some(session) => declared("runner_earlier")
-            .unwrap_or_default()
-            .split_whitespace()
-            .map(str::to_string)
-            .chain(std::iter::once(session.clone()))
-            .filter(|s| s != id)
-            .fold(Vec::new(), |mut all, s| {
-                if !all.contains(&s) {
-                    all.push(s);
-                }
-                all
-            }),
+    let earlier = match &before {
+        Some(session) => earlier_sessions(
+            declared("runner_earlier")
+                .unwrap_or_default()
+                .split_whitespace()
+                .map(str::to_string)
+                .collect(),
+            session,
+            id,
+        ),
         None => Vec::new(),
     };
     crate::project::set_key(&app.store, project, "runner_since", &now.to_string())?;
@@ -1112,6 +1117,15 @@ pub fn project_runner(
     // has to reach the hub's store now, as a pause does.
     crate::sync::trigger(&app.dirs.qshell_status_json());
     Ok(code)
+}
+
+/// The cloud sessions that ran a milestone before `id` does: those before
+/// `last`, the one recorded now, and `last` itself, each once.
+fn earlier_sessions(mut before: Vec<String>, last: &str, id: &str) -> Vec<String> {
+    before.push(last.to_string());
+    let mut seen = std::collections::HashSet::new();
+    before.retain(|session| session != id && seen.insert(session.clone()));
+    before
 }
 
 /// The runner as `projects --json` shows it, or null when none is recorded.
@@ -1159,6 +1173,9 @@ fn runners_json(
                 "machine": runner.machine,
                 "id": runner.id,
                 "since": runner.since,
+                "first": runner.first,
+                "earlier": runner.earlier,
+                "account": runner.account,
                 "milestone": milestone,
                 "landed": roadmap.iter().any(|(slug, done)| *done && slug == milestone),
                 "plan_ticked": plan.iter().filter(|(_, done)| *done).count(),

@@ -260,6 +260,59 @@ fn a_runner_carries_its_milestones_ticks_handoff_and_landing() {
     assert_eq!(r[1]["landed"], json!(false), "{r}");
 }
 
+/// A thread woken after its park reads its questions from the run's first
+/// start, and one whose run another thread took up finds itself among the
+/// earlier ones; the hub types an answer in with the run's own account.
+#[test]
+fn a_milestones_cloud_runner_keeps_its_first_start_its_earlier_threads_and_its_account() {
+    let w = World::new("milestone-cloud-runner");
+    let repo = parallel_shop(&w);
+    let record = |session: &str, milestone: &str, account: &str| {
+        let args = [
+            "project",
+            "set",
+            "runner",
+            "cloud",
+            session,
+            "--milestone",
+            milestone,
+        ];
+        ok(&mem(
+            &w,
+            &repo,
+            &[&args[..], &["--account", account]].concat(),
+        ));
+    };
+    let auth = || row(&w, &repo)["runners"][0].clone();
+    record("session_1", "m1-auth", "main");
+    let first = auth()["first"].clone();
+    assert_eq!(first, auth()["since"]);
+    assert_eq!(auth()["earlier"], json!([]));
+    assert_eq!(auth()["account"], json!("main"));
+
+    // The same thread woken: a new start of the same run.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    record("session_1", "m1-auth", "main");
+    assert_eq!(auth()["first"], first);
+    assert_ne!(auth()["since"], first);
+    assert_eq!(auth()["earlier"], json!([]));
+
+    // Another milestone's thread changes nothing here.
+    record("session_9", "m2-billing", "main");
+    assert_eq!(auth()["earlier"], json!([]));
+
+    record("session_2", "m1-auth", "work");
+    assert_eq!(auth()["first"], auth()["since"]);
+    record("session_3", "m1-auth", "work");
+    assert_eq!(auth()["earlier"], json!(["session_1", "session_2"]));
+    assert_eq!(auth()["account"], json!("work"));
+
+    // A device that takes the milestone over starts a run of its own.
+    set_runner(&w, &repo, "nuc", "shop-m1", "m1-auth");
+    assert_eq!(auth()["earlier"], json!([]));
+    assert_eq!(auth()["account"], Value::Null);
+}
+
 #[test]
 fn runners_set_at_the_same_moment_are_all_recorded() {
     let w = World::new("milestone-race");

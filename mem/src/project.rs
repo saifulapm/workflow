@@ -705,8 +705,19 @@ pub struct Runner {
     pub machine: String,
     pub id: String,
     pub since: String,
+    /// The run's first start, which a cloud session that records its own
+    /// milestone again keeps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first: Option<String>,
+    /// The cloud sessions that ran the milestone before this one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
+}
+
+pub fn read_runner(store: &Store, id: &str, slug: &str) -> Option<Runner> {
+    toml::from_str(&std::fs::read_to_string(store.run_runner(id, slug)).ok()?).ok()
 }
 
 pub fn write_runner(store: &Store, id: &str, slug: &str, runner: &Runner) -> Result<PathBuf> {
