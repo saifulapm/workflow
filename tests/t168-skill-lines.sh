@@ -165,6 +165,8 @@ ready() {
 		;;
 	'mem ask --for saiful "<slug> polish'*) cp "$d/before-1.png" "$d/before-2.png" ;;
 	'mem evidence add '*) echo png >after-1.png ;;
+	# A rebase stopped halfway, as a conflict leaves it.
+	'git rebase --abort') git rebase -q --exec false HEAD~1 ;;
 	# The page gives the turn up for a park; this run goes on to land.
 	'workflow land') workflow turn take ;;
 	'workflow release --milestone '*) echo archive >"$T_TMP/$(git rev-parse HEAD).tar.gz" ;;

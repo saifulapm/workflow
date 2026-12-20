@@ -90,9 +90,10 @@ Inside the turn, in this order:
    §6 says. After the last fix, run `workflow turn verify` once more.
 6. Land, as below. That ends the turn.
 
-Before you park, give the turn up: `workflow turn give`, after a `git rebase
---abort` when a rebase stands stopped. It pushes your branch, rebased or not. A
-resumed run takes the turn again and starts from step 1.
+Before you park, end a rebase that stands stopped on a conflict with `git rebase
+--abort`, then give the turn up with `workflow turn give`. It pushes your
+branch, rebased or not. A resumed run takes the turn again and starts from step
+1.
 
 ## Land
 
