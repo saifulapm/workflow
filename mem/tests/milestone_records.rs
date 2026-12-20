@@ -539,4 +539,10 @@ fn context_shows_a_milestones_own_state_and_every_running_one() {
     );
     let brief = ok(&as_run(&w, &repo, "m1-auth", &["context", "--brief"]));
     assert_eq!(brief, "handoff: auth: t2 next\nnext: - [ ] t1 Sign in\n");
+
+    // A landed thread's record stays, and it runs no more.
+    ok(&mem(&w, &repo, &["roadmap", "--tick", "m1-auth"]));
+    let text = ok(&mem(&w, &repo, &["context"]));
+    assert!(!text.contains("running m1-auth"), "{text}");
+    assert!(text.contains("running m2-billing"), "{text}");
 }

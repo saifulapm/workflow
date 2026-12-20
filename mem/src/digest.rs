@@ -148,7 +148,17 @@ impl Sources {
         id: &str,
         milestone: Option<String>,
     ) -> Result<()> {
+        let roadmap = std::fs::read_to_string(store.roadmap_path(id)).unwrap_or_default();
+        let boxes = top_level_boxes(&roadmap);
+        let landed = |slug: &str| {
+            boxes
+                .iter()
+                .any(|(done, text)| *done && text.split_whitespace().next() == Some(slug))
+        };
         for (slug, runner) in crate::project::runners(store, id) {
+            if landed(&slug) {
+                continue;
+            }
             let mut line = format!("running {slug} on {}", runner.machine);
             if let Some(row) = index.milestone_handoff(id, &slug)?
                 && let Ok(item) = crate::store::read_item(&row.path)
