@@ -37,7 +37,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::proc::{self, Ended};
 use crate::slack::Slack;
@@ -101,11 +101,57 @@ fn time(value: &Value) -> Option<jiff::Timestamp> {
     value.as_str()?.parse().ok()
 }
 
+/// The runs of one `projects --json` row, each shaped like a serial row so
+/// `park`, `live`, `asked` and `deliver` read it alike. A parallel
+/// project's own `runner`, `milestone` and `handoff_at` say nothing about a
+/// milestone running now, so each cloud row of its `runners` that has not
+/// landed becomes a row of its own, with that run's handoff line in
+/// `run_handoff`. A device's row, and a landed one, give no run.
+fn runs(project: &Value) -> Vec<Value> {
+    if project["parallel"] != true {
+        return vec![project.clone()];
+    }
+    project["runners"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|run| run["machine"] == "cloud" && run["landed"] != true)
+        .map(|run| {
+            json!({"name": project["name"], "runner": run, "milestone": run["milestone"],
+                   "handoff_at": run["handoff_at"], "run_handoff": run["handoff"],
+                   "parallel_run": true})
+        })
+        .collect()
+}
+
+fn all_runs(projects: &Value) -> Vec<Value> {
+    projects["projects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(runs)
+        .collect()
+}
+
+/// `project`'s `mem handoff` text, or for a parallel run its row's first
+/// line, which is all `park` and `live` look at.
+fn handoff_of(project: &Value) -> Option<String> {
+    if project["parallel_run"] == true {
+        return Some(
+            project["run_handoff"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+        );
+    }
+    let handoff = mem_out(&["handoff", "--project", project["name"].as_str()?])?;
+    Some(String::from_utf8_lossy(&handoff).into_owned())
+}
+
 /// A parked cloud run of `project`: its session, the park's key and
 /// whether it parked on a blocked step, or None when the run is live,
 /// another machine's, or its milestone landed.
 fn park(project: &Value) -> Option<(String, String, bool)> {
-    let name = project["name"].as_str()?;
     let runner = &project["runner"];
     if runner["machine"] != "cloud" || runner["milestone"].is_null() {
         return None;
@@ -119,8 +165,7 @@ fn park(project: &Value) -> Option<(String, String, bool)> {
     if at.parse::<jiff::Timestamp>().ok()? <= since {
         return None;
     }
-    let handoff = mem_out(&["handoff", "--project", name])?;
-    let handoff = String::from_utf8_lossy(&handoff);
+    let handoff = handoff_of(project)?;
     let handoff = handoff.trim_start();
     // Only a park on questions waits for answers: a hold, a 6-hour stop or
     // a local-only park (a device takes it over) does not, however its
@@ -183,15 +228,10 @@ fn live(project: &Value) -> Option<(String, jiff::Timestamp)> {
     }
     let session = runner["id"].as_str().filter(|id| !id.is_empty())?;
     let since = time(&runner["since"])?;
-    if time(&project["handoff_at"]).is_some_and(|at| at > since) {
-        let name = project["name"].as_str()?;
-        let handoff = mem_out(&["handoff", "--project", name])?;
-        if String::from_utf8_lossy(&handoff)
-            .trim_start()
-            .starts_with("parked:")
-        {
-            return None;
-        }
+    if time(&project["handoff_at"]).is_some_and(|at| at > since)
+        && handoff_of(project)?.trim_start().starts_with("parked:")
+    {
+        return None;
     }
     Some((session.to_string(), since))
 }
@@ -297,7 +337,7 @@ fn round(nudged: &mut HashSet<String>, pause: Duration, settle: Duration, slack:
     let Some(projects) = mem_json(&["projects", "--json"]) else {
         return;
     };
-    for project in projects["projects"].as_array().into_iter().flatten() {
+    for project in &all_runs(&projects) {
         let Some((session, key, blocked)) = park(project) else {
             continue;
         };
@@ -372,7 +412,7 @@ fn relay_round(nudged: &mut HashSet<String>, pause: Duration, slack: Option<&Sla
     let Some(projects) = mem_json(&["projects", "--json"]) else {
         return;
     };
-    for project in projects["projects"].as_array().into_iter().flatten() {
+    for project in &all_runs(&projects) {
         let Some((session, since)) = live(project) else {
             continue;
         };
@@ -443,52 +483,65 @@ fn quiet_round(nudged: &mut HashSet<String>, slack: Option<&Slack>) {
     };
     let now = jiff::Timestamp::now();
     for project in projects["projects"].as_array().into_iter().flatten() {
-        let s = hubpages::page_home::summary_of(project);
-        let handoff = || {
-            mem_out(&["handoff", "--project", &s.name])
-                .map(|text| String::from_utf8_lossy(&text).into_owned())
+        let whole = hubpages::page_home::summary_of(project);
+        // A parallel project lists several running milestones in `runs`,
+        // each read as a serial project's.
+        let each = if whole.runs.is_empty() {
+            vec![whole]
+        } else {
+            whole.runs
         };
-        let Some(run) = hubpages::live::cloud_run(&s, handoff, now) else {
-            continue;
-        };
-        // A question only holds the ring back or moves its start later, so
-        // they are read only for a run quiet without them.
-        if hubpages::live::quiet_since(&s, &run, &[], now).is_none() {
-            continue;
-        }
-        let Some(questions) = mem_json(&["questions", "--json", "--project", &s.name]) else {
-            continue;
-        };
-        let rows = questions["questions"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        let Some(start) = hubpages::live::quiet_since(&s, &run, &rows, now) else {
-            continue;
-        };
-        let key = format!("quiet {} {start}", run.id);
-        if nudged.contains(&key) {
-            continue;
-        }
-        let text = format!(
-            "{} {}: its thread has written nothing for 30 minutes and has no open question: {}/{}",
-            s.name,
-            run.milestone,
-            hubpages::page_project::CODE_PAGE,
-            run.id
-        );
-        // A failed post is tried again next round; with no Slack here, the
-        // log line is the ring, once.
-        match slack.map(|slack| slack.post_text(&text)) {
-            Some(Err(e)) => {
-                eprintln!("hub: nudge: {}: ringing for a quiet run: {e:#}", s.name);
+        for s in &each {
+            // A parallel run's row holds its milestone's handoff line.
+            let handoff = || match &s.own_handoff {
+                Some(line) => Some(line.clone()),
+                None => mem_out(&["handoff", "--project", &s.name])
+                    .map(|text| String::from_utf8_lossy(&text).into_owned()),
+            };
+            let Some(run) = hubpages::live::cloud_run(s, handoff, now) else {
+                continue;
+            };
+            // A question only holds the ring back or moves its start later, so
+            // they are read only for a run quiet without them.
+            if hubpages::live::quiet_since(s, &run, &[], now).is_none() {
                 continue;
             }
-            Some(Ok(())) => eprintln!("hub: nudge: {}: rang Saiful, quiet since {start}", s.name),
-            None => eprintln!("hub: nudge: {text} (no Slack here)"),
+            let Some(questions) = mem_json(&["questions", "--json", "--project", &s.name]) else {
+                continue;
+            };
+            let rows = questions["questions"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            let Some(start) = hubpages::live::quiet_since(s, &run, &rows, now) else {
+                continue;
+            };
+            let key = format!("quiet {} {start}", run.id);
+            if nudged.contains(&key) {
+                continue;
+            }
+            let text = format!(
+                "{} {}: its thread has written nothing for 30 minutes and has no open question: {}/{}",
+                s.name,
+                run.milestone,
+                hubpages::page_project::CODE_PAGE,
+                run.id
+            );
+            // A failed post is tried again next round; with no Slack here, the
+            // log line is the ring, once.
+            match slack.map(|slack| slack.post_text(&text)) {
+                Some(Err(e)) => {
+                    eprintln!("hub: nudge: {}: ringing for a quiet run: {e:#}", s.name);
+                    continue;
+                }
+                Some(Ok(())) => {
+                    eprintln!("hub: nudge: {}: rang Saiful, quiet since {start}", s.name)
+                }
+                None => eprintln!("hub: nudge: {text} (no Slack here)"),
+            }
+            nudged.insert(key);
+            write_nudged(nudged);
         }
-        nudged.insert(key);
-        write_nudged(nudged);
     }
 }
 

@@ -245,3 +245,34 @@ fn a_quiet_spell_rings_once_and_a_new_one_after_a_write_rings_again() {
     assert_eq!(rings(&posts).len(), 2, "{:?}", rings(&posts));
     drop(hub);
 }
+
+#[test]
+fn a_quiet_cloud_run_of_a_parallel_project_with_a_device_run_rings_for_its_own_milestone() {
+    let dir = TempDir::new("quiet-parallel");
+    let bin = bins(&dir);
+    let since = ago(60);
+    let row = |machine: &str, id: &str, milestone: &str| {
+        json!({"machine": machine, "id": id, "since": since, "first": since, "earlier": [],
+               "account": "work", "milestone": milestone, "landed": false,
+               "plan_ticked": 1, "plan_total": 2, "handoff": null, "handoff_at": null})
+    };
+    std::fs::write(
+        dir.join("projects.json"),
+        json!({"projects": [{"name": "cloud_walk", "checkouts": [], "parallel": true,
+            "milestone": "w19-first", "handoff_at": ago(5), "cloud_write_at": ago(31),
+            "runner": {"machine": "nuc", "id": "cloud_walk-old", "milestone": null,
+                       "first": since, "since": since, "earlier": []},
+            "runners": [row("mac-mini-m2", "amx_device", "w24-device"),
+                        row("cloud", SESSION, "w23-quiet")]}]})
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(dir.join("handoff.txt"), "Next: something else\n").unwrap();
+    let (api, posts) = fake_slack();
+    let _hub = spawn(&dir, &bin, "mac-mini-m2", &api);
+    wait_for("the ring", Duration::from_secs(5), || {
+        !rings(&posts).is_empty()
+    });
+    std::thread::sleep(Duration::from_millis(800));
+    assert_eq!(rings(&posts), [RING]);
+}

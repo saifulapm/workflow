@@ -1048,3 +1048,132 @@ fn a_relay_that_did_not_go_in_still_lets_a_blocked_park_be_woken() {
         sent(&dir)
     );
 }
+
+/// A parallel `cloud_walk` as mem's row tells it: the `runner` and
+/// `milestone` of before the switch (a device's leftover record, the
+/// roadmap's first open milestone, a newer handoff of another run), and the
+/// milestones running now in `runners`.
+fn set_parallel(dir: &TempDir, runners: &[Value]) {
+    std::fs::write(
+        dir.join("projects.json"),
+        json!({"projects": [{"name": "cloud_walk", "checkouts": [], "parallel": true,
+            "milestone": "w19-other", "handoff_at": "2026-11-13T19:30:00Z",
+            "runner": {"machine": "nuc", "id": "cloud_walk-old", "milestone": null,
+                       "first": "2026-11-13T10:00:00Z", "since": "2026-11-13T10:00:00Z",
+                       "earlier": []},
+            "runners": runners}]})
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(dir.join("handoff.txt"), "Next: something else\n").unwrap();
+}
+
+/// One row of a parallel project's `runners`.
+fn run_row(machine: &str, id: &str, handoff: Option<&str>, handoff_at: Option<&str>) -> Value {
+    json!({"machine": machine, "id": id, "since": FIRST, "first": FIRST, "earlier": [],
+           "account": "work", "milestone": "w20-nudge", "landed": false,
+           "plan_ticked": 1, "plan_total": 2, "handoff": handoff, "handoff_at": handoff_at})
+}
+
+const PARKED_ROW: &str =
+    "parked: question #Q1 waits on Saiful: w20-nudge on cloud/cloud_walk-w20-nudge";
+
+fn device_row() -> Value {
+    let mut row = run_row("mac-mini-m2", "amx_walk", None, None);
+    row["milestone"] = json!("w21-device");
+    row
+}
+
+#[test]
+fn a_parked_run_of_a_parallel_project_is_nudged_whatever_the_project_row_says() {
+    let dir = TempDir::new("nudge-parallel-park");
+    let bin = bins(&dir);
+    set_parallel(
+        &dir,
+        &[
+            device_row(),
+            run_row("cloud", SESSION, Some(PARKED_ROW), Some(PARKED_AT)),
+        ],
+    );
+    answered(&dir, Some("0"), Some("yes"));
+    let _hub = spawn(&dir, &bin, "mac-mini-m2");
+    wait_for("the nudge", Duration::from_secs(5), || {
+        !sent(&dir).is_empty()
+    });
+    std::thread::sleep(Duration::from_millis(600));
+    let calls = sent(&dir);
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    let (args, _) = calls[0].split_once('\n').unwrap();
+    assert_eq!(args, format!("-p --cloud {SESSION} --output-format json"));
+}
+
+#[test]
+fn a_live_run_of_a_parallel_project_gets_the_answer_with_its_rows_own_login() {
+    let dir = TempDir::new("relay-parallel-live");
+    let bin = bins(&dir);
+    set_parallel(&dir, &[device_row(), run_row("cloud", SESSION, None, None)]);
+    let row = asked_by(
+        &dir,
+        "2026-11-13T18:09:00Z",
+        "AAAA1111",
+        ASKED,
+        Some("Yes"),
+        "hub-web",
+    );
+    set_questions(&dir, &[row]);
+    let _hub = spawn(&dir, &bin, "mac-mini-m2");
+    wait_for("the relay", Duration::from_secs(5), || {
+        !sent(&dir).is_empty()
+    });
+    std::thread::sleep(Duration::from_millis(600));
+    let calls = sent(&dir);
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    let (args, text) = calls[0].split_once('\n').unwrap();
+    assert_eq!(args, format!("-p --cloud {SESSION} --output-format json"));
+    assert!(
+        text.starts_with("Saiful answered your question #AAAA1111"),
+        "{text}"
+    );
+    assert_eq!(
+        logins_used(&dir),
+        [dir.join("home/state/dots/claude-accounts/work")
+            .display()
+            .to_string()]
+    );
+}
+
+#[test]
+fn a_landed_run_and_a_devices_run_of_a_parallel_project_get_nothing() {
+    let dir = TempDir::new("nudge-parallel-none");
+    let bin = bins(&dir);
+    let mut landed = run_row("cloud", SESSION, Some(PARKED_ROW), Some(PARKED_AT));
+    landed["landed"] = json!(true);
+    let mut device = run_row(
+        "mac-mini-m2",
+        "session_01DEVICEDEVICEDEVICEDEVIC",
+        Some(PARKED_ROW),
+        Some(PARKED_AT),
+    );
+    device["milestone"] = json!("w21-device");
+    set_parallel(&dir, &[landed, device]);
+    // The stale record names the landed run's session as a cloud run.
+    let path = dir.join("projects.json");
+    let mut projects: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    projects["projects"][0]["runner"] = json!({"machine": "cloud", "id": SESSION,
+        "milestone": "w20-nudge", "first": FIRST, "since": FIRST, "earlier": []});
+    projects["projects"][0]["milestone"] = json!("w20-nudge");
+    std::fs::write(&path, projects.to_string()).unwrap();
+    let mut first = asked_by(
+        &dir,
+        "2026-11-13T18:09:00Z",
+        "AAAA1111",
+        ASKED,
+        Some("Yes"),
+        "hub-web",
+    );
+    first["machine"] = json!("cloud-vm-2");
+    set_questions(&dir, &[first]);
+    let _hub = spawn(&dir, &bin, "mac-mini-m2");
+    std::thread::sleep(Duration::from_millis(1200));
+    assert!(sent(&dir).is_empty(), "{:?}", sent(&dir));
+}
