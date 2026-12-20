@@ -286,6 +286,13 @@ is "$(waited "$held" "$held; the hub cannot say whether it runs")" \
 	"turn: held by mini shop-m1-b; the hub cannot say whether it runs" "and once the hub cannot say"
 is "$(waited "$held" '1 ')" "" "and on an origin that does not answer"
 
+# A thread's own wait fits in one Bash call, so it is run again.
+loop=$(grep -E '^ +for .*workflow turn take' "$WF_ROOT/skills/orchestrate/cloud.md")
+is "$(waited "$held" "$held" '0 turn: yours')" "turn: yours" "a thread's wait ends once the turn is free"
+is "$(waited "$held" '1 ')" "" "and a thread's on an origin that does not answer"
+is "$(waited "$held" "$held" "$held" "$held; mini is offline")" \
+	"turn: held by mini shop-m1-b; mini is offline" "and after four looks"
+
 # The wording the checks-next review stopped: nothing made walk.log before
 # the watch began, so it ended at once and stopped a healthy walk.
 cat >"$d/old.md" <<'EOF'

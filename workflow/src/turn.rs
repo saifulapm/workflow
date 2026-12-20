@@ -362,8 +362,9 @@ fn give(git: &Git, me: &Me) -> Result<i32, String> {
     Ok(exit::OK)
 }
 
-/// Run the project's test command on HEAD and write its sha into the turn, so
-/// the landing of that sha does not run it again.
+/// Push the branch, rebased since its last push, then run the project's test
+/// command on HEAD and write its sha into the turn, so the landing of that sha
+/// does not run it again. A thread may force no push of its own.
 fn verify(git: &Git, me: &Me) -> Result<i32, String> {
     let refused = |why: String| {
         warn(format!("turn: {why}"));
@@ -387,6 +388,9 @@ fn verify(git: &Git, me: &Me) -> Result<i32, String> {
             me.project
         ));
     };
+    if let Err(why) = land::push_rebased(git, &dir, &cloud::branch(&me.project, &me.milestone)) {
+        return refused(why);
+    }
     if !land::passes(&command, &land::test_folder(&here, &dir)) {
         warn(format!(
             "turn: the tests failed on {head}; fix it, commit, and verify again"

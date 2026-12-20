@@ -699,3 +699,48 @@ fn a_thread_waits_for_a_device_whose_hub_tells_threads_nothing() {
     assert_eq!(said(&out), "turn: held by nuc gamma-m55-b\n");
     assert_eq!(out.status.code(), Some(3));
 }
+
+fn on_origin(w: &World, branch: &str) -> String {
+    w.git(&w.work.at("origin.git"), &["rev-parse", branch])
+}
+
+/// A thread's safety check refuses a forced push it types itself, and the
+/// staging deploy is built from origin's copy of the branch.
+#[test]
+fn a_verify_pushes_the_branch_the_run_rebased() {
+    let w = walked("turn-push-rebased");
+    let tree = tree(&w, "nuc", "m55-b");
+    w.git(&tree, &["push", "-q", "origin", "cloud/gamma-m55-b"]);
+    // Another milestone lands on origin's main.
+    let mini = w.checkout("mini");
+    w.git(&mini, &["commit", "-q", "--allow-empty", "-m", "landed"]);
+    w.git(&mini, &["push", "-q", "origin", "HEAD:main"]);
+    w.git(&tree, &["fetch", "-q", "origin"]);
+    w.git(&tree, &["rebase", "-q", "origin/main"]);
+
+    turned(&w, "nuc", "m55-b", "verify", 0);
+
+    assert_eq!(
+        on_origin(&w, "cloud/gamma-m55-b"),
+        w.git(&tree, &["rev-parse", "HEAD"])
+    );
+}
+
+#[test]
+fn a_verify_never_drops_commits_another_machine_pushed_to_the_branch() {
+    let w = walked("turn-push-others");
+    let mini = w.checkout("mini");
+    w.git(&mini, &["commit", "-q", "--allow-empty", "-m", "from mini"]);
+    w.git(&mini, &["push", "-q", "origin", "HEAD:cloud/gamma-m55-b"]);
+    let before = on_origin(&w, "cloud/gamma-m55-b");
+
+    let out = turn(&w, "nuc", "m55-b", "verify");
+
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        complained(&out).contains("holds commits this checkout lacks"),
+        "{}",
+        complained(&out)
+    );
+    assert_eq!(on_origin(&w, "cloud/gamma-m55-b"), before);
+}

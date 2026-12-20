@@ -14,6 +14,12 @@ use crate::{claim as origin_claim, embedded, exit, land, warn};
 /// prints in a thread of the project's Claude Project.
 const PROMPT: &str = include_str!("cloud-prompt.txt");
 
+/// What follows the prompt in a project set parallel.
+const IN_PARALLEL: &str = " Devices build other milestones of {project} at this time, and they \
+share its staging and its main with you, so one milestone at a time rebases, deploys staging, walks \
+and lands. Read the last section of cloud.md, In a parallel project, and take the walk turn with \
+`workflow turn take` before any of those: `workflow land` refuses without it.";
+
 /// The standing text of a repository's Claude Project, pasted once into its
 /// Project instructions field: what its coordinator and its threads do.
 const PROJECT_TEXT: &str = include_str!("project-text.txt");
@@ -493,6 +499,9 @@ environment's old copy; run `mem sync` until it says performed, then start again
         &base(row, &start.dir),
         &start.dir,
     );
+    if picked.is_some() {
+        text.push_str(&IN_PARALLEL.replace("{project}", &start.project));
+    }
     let branch = branch(&start.project, &start.slug);
     if again {
         text.push_str(&so_far(&asked, &branch));

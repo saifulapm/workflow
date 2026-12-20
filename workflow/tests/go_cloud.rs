@@ -554,6 +554,8 @@ fn a_thread_claims_the_run_then_prints_the_prompt() {
         "{}",
         stdout(&out)
     );
+    // Only a project set parallel has a turn to take.
+    assert!(!stdout(&out).contains("workflow turn"), "{}", stdout(&out));
     assert!(w.claimed(), "{:?}", w.mem_calls());
     let calls = w.mem_calls();
     let set = calls

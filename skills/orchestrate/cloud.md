@@ -328,3 +328,38 @@ the skill holds, with these changes:
   with nothing after it: the coordinator reads only that line. A run
   parks only on a question with no answer after 30 minutes, on `hold`, and
   at the 6-hour stop.
+
+## In a parallel project
+
+Your prompt says so when devices build other milestones of the project beside
+you. They share its staging and its main with you, so one milestone at a time
+holds the walk turn. Everything above holds, with these changes:
+
+- mem keeps a checklist and a handoff for each milestone, and reads yours off
+  the branch you stand on: run `mem plan` and `mem handoff` on your milestone
+  branch, never on main. The log, the questions and the roadmap are the whole
+  project's, so name the milestone in each log line.
+- With every task landed on your branch, take the turn:
+
+      for i in 1 2 3 4; do workflow turn take && break; [ $? = 3 ] || break; sleep 120; done
+
+  `turn: yours`: go on below. `turn: held by <machine> <run>`: do the review,
+  its fixes and whatever else needs no staging, then run the line again until
+  the turn is yours. When the held line ends in `<machine> is offline` twice,
+  ten minutes apart, ask Saiful as any question whether to wait, and never free
+  another run's turn yourself.
+- Inside the turn, follow parallel.md's numbered steps under The walk turn:
+  rebase on origin/main, renumber migrations, `workflow turn verify`, deploy
+  staging, walk. `workflow turn verify` pushes the rebased branch for you, so
+  force no push yourself. Push before each `device tmux` deploy as always.
+- `workflow turn verify` and `workflow land` may run the whole test command,
+  which can take longer than one Bash call lasts. Start each in the background
+  with its output in a file, wait for it in calls of at most 9 minutes, and read
+  its last line from the file.
+- Write the handoff and commit the outbox before `workflow land`, as above. A
+  commit after the last verify makes `workflow land` run the tests once more.
+- `workflow land` gives up your claim and your turn. Its last line may be
+  `parked: nothing ready: ...`: the devices build every milestone that could
+  start, and it is the line your report ends on.
+- Before a park, give the turn up with `workflow turn give`. The next turn takes
+  it again and starts from the rebase.

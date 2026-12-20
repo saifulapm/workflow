@@ -17,6 +17,10 @@ SKILL.md holds.
 - Put your own worktrees and repo copies inside
   `~/.cache/<project>-<milestone>/`. The walk's `walk.log` and screenshots go
   there too.
+- The installs here are copies of the main checkout's, and that checkout stays
+  at the commit it had. Compare your lockfile with the one there (`git worktree
+  list` names it first). When they differ, run the project's install here before
+  the first test, and again after a rebase that changed the lockfile.
 - Another milestone may hold a port, a device or a test account. Take one that
   is free, and never stop a process you did not start.
 
@@ -70,11 +74,13 @@ Inside the turn, in this order:
    --for saiful` only when the two want opposite ones.
 2. Renumber your new database migrations. When main now holds one with the
    number of yours, rename yours to the next free number, in order, and
-   change each place that names it.
-3. Push the rebased branch, then test it. The turn keeps the sha that passed,
-   and `workflow land` does not test that sha again:
+   change each place that names it. When staging ran one under its old number,
+   as after a park, rename its row in the migration tool's own table there too,
+   before the deploy, or it runs twice. For Cloudflare D1: `UPDATE d1_migrations
+   SET name = '<new file>' WHERE name = '<old file>'` on the staging database.
+3. Test it. This pushes the rebased branch first. The turn keeps the sha that
+   passed, and `workflow land` does not test that sha again:
 
-       git push --force-with-lease origin cloud/<project>-<milestone>
        workflow turn verify
 
 4. Deploy staging, when the project has one. It now serves main plus this

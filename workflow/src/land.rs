@@ -862,6 +862,24 @@ fn push_branch(git: &Git, dir: &std::path::Path, branch: &str, before: &str) -> 
     push(dir, &format!("HEAD:{refname}"), Some(&lease))
 }
 
+/// Push `branch`, which its run may have rebased, over origin's copy. A copy
+/// `branch` never held here, as another machine's commits would be, is kept.
+pub fn push_rebased(git: &Git, dir: &std::path::Path, branch: &str) -> Result<(), String> {
+    let refname = format!("refs/heads/{branch}");
+    let tip = remote_tip(git, branch).ok_or_else(|| format!("cannot read origin's {branch}"))?;
+    let states = git
+        .out(&["reflog", "show", "--format=%H", &refname])
+        .unwrap_or_default();
+    let held = |at: &str| git.quiet(&["merge-base", "--is-ancestor", &tip, at]);
+    if !tip.is_empty() && !held("HEAD") && !states.lines().any(held) {
+        return Err(format!(
+            "origin's {branch} holds commits this checkout lacks; `git pull --rebase origin {branch}` first"
+        ));
+    }
+    let lease = format!("--force-with-lease={refname}:{tip}");
+    push(dir, &format!("HEAD:{refname}"), Some(&lease))
+}
+
 /// The tick and the writes before it may not have reached the store: a
 /// cloud machine that ends takes them with it. They go into the outbox file
 /// and onto each trunk that took the landing, where the next machine to

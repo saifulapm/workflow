@@ -53,6 +53,7 @@ fn a_thread_takes_the_milestone_no_device_builds() {
         complained(&out)
     );
     assert!(prompt.contains("cloud/gamma-m57-a"), "{prompt}");
+    assert!(prompt.contains("`workflow turn take`"), "{prompt}");
     assert_eq!(
         w.claims(),
         [
