@@ -242,8 +242,32 @@ enum Run {
     Unknown,
 }
 
+/// The thread that holds `turn`, from its record in the store: no hub answers
+/// for a cloud machine. One whose milestone another thread took up is dead,
+/// and so is one past the hours a thread runs. A handoff says nothing here,
+/// since a thread writes its last one right before it lands; a park frees the
+/// turn in [`parked`].
+fn thread_of(turn: &Turn, project: &str) -> Run {
+    let run = memcli::projects()
+        .and_then(|rows| rows.into_iter().find(|row| row.name == project))
+        .and_then(|row| row.as_cloud_run(&turn.milestone).runner);
+    let Some(run) = run else {
+        return Run::Unknown;
+    };
+    let since = run.since.as_deref().and_then(|at| at.parse().ok());
+    match since {
+        _ if run.id != turn.run => Run::Dead,
+        Some(since) if !cloud::within(since, jiff::Timestamp::now()) => Run::Dead,
+        Some(_) => Run::Live,
+        None => Run::Unknown,
+    }
+}
+
 /// The holder's run, from amx here or through this machine's local hub.
 fn run_of(turn: &Turn, me: &Me) -> Run {
+    if turn.machine == "cloud" {
+        return thread_of(turn, &me.project);
+    }
     if turn.machine == me.machine {
         return match go::amx_agents() {
             Ok(rows) if rows.iter().any(|r| r.id == turn.run && go::live(r)) => Run::Live,
@@ -262,6 +286,9 @@ fn run_of(turn: &Turn, me: &Me) -> Run {
         Some("live") => Run::Live,
         Some("dead") => Run::Dead,
         Some("offline") => Run::Offline,
+        // A device tells a thread nothing of its runs, so the thread waits
+        // for it as for a live one.
+        _ if me.machine == "cloud" => Run::Live,
         _ => Run::Unknown,
     }
 }

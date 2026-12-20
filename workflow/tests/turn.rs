@@ -608,3 +608,94 @@ fn a_landed_run_still_at_its_prompt_holds_no_turn() {
 
     assert_eq!(turned(&w, "mini", "m56-a", "take", 0), "turn: yours\n");
 }
+
+/// A thread on cloud/gamma-m56-a that holds the turn, recorded `hours` ago
+/// in the mem nuc reads, while nuc runs m55-b.
+fn thread_holds(tag: &str, hours: i64) -> World {
+    let w = World::new(tag, devices::ROADMAP);
+    assert_eq!(said(&w.go("nuc", &[])), "gamma-m55-b\n");
+    w.git(
+        &w.checkout(devices::CLOUD),
+        &["checkout", "-q", "-b", "cloud/gamma-m56-a"],
+    );
+    let took = w.in_thread("cse_01A", &["turn", "take"]).output().unwrap();
+    assert_eq!(said(&took), "turn: yours\n", "{}", complained(&took));
+    nuc_reads_thread(&w, "session_01A", hours);
+    w
+}
+
+fn nuc_reads_thread(w: &World, session: &str, hours: i64) {
+    let since = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(hours);
+    let row = format!(
+        r#"{{"machine":"cloud","id":"{session}","since":"{since}","first":"{since}","earlier":[],"account":"main","milestone":"m56-a","landed":false,"handoff_at":null}}"#
+    );
+    let checkout = w.checkout("nuc");
+    w.work.put(
+        "nuc/projects.json",
+        &format!(
+            r#"{{"projects":[{{"name":"gamma","parallel":true,"checkouts":["{}"],"roadmap_status":"approved","runners":[{row}]}}]}}"#,
+            checkout.display()
+        ),
+    );
+}
+
+#[test]
+fn a_running_threads_turn_is_waited_for_as_a_devices_is() {
+    let w = thread_holds("turn-thread-live", 2);
+    // No hub knows a machine named cloud; the store knows its run.
+    w.local_hub("nuc", "offline");
+
+    assert_eq!(
+        turned(&w, "nuc", "m55-b", "take", 3),
+        "turn: held by cloud session_01A\n"
+    );
+}
+
+#[test]
+fn a_thread_that_wrote_its_last_handoff_and_still_lands_keeps_the_turn() {
+    let w = thread_holds("turn-thread-landing", 2);
+    w.handoff("nuc", "m56-a", "Next: m57-a. m56-a landed on main.", 0);
+
+    assert_eq!(
+        turned(&w, "nuc", "m55-b", "take", 3),
+        "turn: held by cloud session_01A\n"
+    );
+}
+
+#[test]
+fn a_thread_silent_past_its_6_hours_loses_the_turn() {
+    let w = thread_holds("turn-thread-silent", 8);
+
+    assert_eq!(
+        turned(&w, "nuc", "m55-b", "take", 0),
+        "turn: yours, taken from cloud session_01A\n"
+    );
+}
+
+#[test]
+fn a_thread_whose_milestone_another_took_up_loses_the_turn() {
+    let w = thread_holds("turn-thread-replaced", 2);
+    nuc_reads_thread(&w, "session_01B", 0);
+
+    assert_eq!(
+        turned(&w, "nuc", "m55-b", "take", 0),
+        "turn: yours, taken from cloud session_01A\n"
+    );
+}
+
+#[test]
+fn a_thread_waits_for_a_device_whose_hub_tells_threads_nothing() {
+    let w = World::new("turn-thread-waits", devices::ROADMAP);
+    assert_eq!(said(&w.go("nuc", &[])), "gamma-m55-b\n");
+    turned(&w, "nuc", "m55-b", "take", 0);
+    w.git(
+        &w.checkout(devices::CLOUD),
+        &["checkout", "-q", "-b", "cloud/gamma-m56-a"],
+    );
+    w.local_hub(devices::CLOUD, "unknown");
+
+    let out = w.in_thread("cse_01A", &["turn", "take"]).output().unwrap();
+
+    assert_eq!(said(&out), "turn: held by nuc gamma-m55-b\n");
+    assert_eq!(out.status.code(), Some(3));
+}

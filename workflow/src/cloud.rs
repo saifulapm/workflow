@@ -212,6 +212,12 @@ pub enum State {
     Ended,
 }
 
+/// Whether a cloud run recorded at `since` may still be running: a thread
+/// stops itself after 6 hours.
+pub fn within(since: jiff::Timestamp, now: jiff::Timestamp) -> bool {
+    now.duration_since(since) < jiff::SignedDuration::from_hours(LIVE_HOURS)
+}
+
 /// The state of `row`'s cloud run, or `None` when a device runs it or
 /// nothing does. `handoff` is read only when one was written after the start.
 pub fn state(
@@ -228,9 +234,7 @@ pub fn state(
     let since = time(&runner.since);
     // Seven hours from the start end it whatever it said: a 6-hour stop
     // parks with no question, and must not hold its project back for ever.
-    let within = since.is_some_and(|since| {
-        now.duration_since(since) < jiff::SignedDuration::from_hours(LIVE_HOURS)
-    });
+    let within = since.is_some_and(|since| within(since, now));
     if let (Some(since), Some(at)) = (since, time(&row.handoff_at))
         && at > since
     {
