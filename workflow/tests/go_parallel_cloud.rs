@@ -328,3 +328,87 @@ fn a_woken_thread_whose_milestone_landed_starts_no_other() {
     assert_eq!(said(&out), "next: Run the next milestone of gamma.\n");
     assert!(w.claims().is_empty(), "{:?}", w.claims());
 }
+
+/// The thread session_01A builds the first milestone free to it, walks it and
+/// holds the turn; `slug` is the one it got.
+fn built(w: &World, slug: &str) {
+    let prompt = said(&w.thread("cse_01A").output().unwrap());
+    assert!(
+        prompt.starts_with(&format!("Land milestone {slug} of")),
+        "{prompt}"
+    );
+    let clone = w.checkout(CLOUD);
+    w.git(
+        &clone,
+        &["checkout", "-q", "-b", &format!("cloud/gamma-{slug}")],
+    );
+    w.work.put(&format!("{CLOUD}/gamma/{slug}.txt"), "built\n");
+    w.git(&clone, &["add", "."]);
+    w.git(&clone, &["commit", "-q", "-m", &format!("Build {slug}")]);
+    let sha = w.git(&clone, &["rev-parse", "HEAD"]);
+    w.work.put(
+        &format!("{CLOUD}/log.json"),
+        &format!(
+            r#"{{"items":[{{"id":"01KXXXXXXXXXXXXXXXXXXXXXXX","project":"gamma","title":"walked {slug} at {sha}"}}]}}"#
+        ),
+    );
+    // The store's number of the newest write, the tick among them.
+    w.work.put(&format!("{CLOUD}/seq"), "7");
+    let took = w.in_thread("cse_01A", &["turn", "take"]).output().unwrap();
+    assert_eq!(said(&took), "turn: yours\n", "{}", complained(&took));
+}
+
+fn branches(w: &World, under: &str) -> String {
+    w.git(
+        &w.work.at("origin.git"),
+        &["for-each-ref", "--format=%(refname:short)", under],
+    )
+}
+
+#[test]
+fn a_threads_landing_gives_up_its_claim_and_turn_and_records_its_tick() {
+    let w = World::new("cloud-land", THREE);
+    assert_eq!(said(&w.go("nuc", &[])), "gamma-m55-b\n");
+    built(&w, "m56-a");
+
+    let out = w.in_thread("cse_01A", &["land"]).output().unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    assert_eq!(
+        said(&out).lines().last(),
+        Some("next: Run the next milestone of gamma.")
+    );
+    assert_eq!(w.on_main()[0], "Build m56-a");
+    assert_eq!(w.claims(), ["claim/gamma-m55-b"]);
+    assert_eq!(branches(&w, "refs/heads/turn"), "");
+    let landed = w.git(
+        &w.work.at("origin.git"),
+        &["log", "-1", "--format=%B", "landed/gamma"],
+    );
+    assert!(landed.contains("write: 7"), "{landed}");
+    assert!(w.started(CLOUD).is_empty());
+
+    // The same thread, woken after it landed, takes no other milestone.
+    let woken = w.thread("cse_01A").output().unwrap();
+    assert_eq!(said(&woken), "next: Run the next milestone of gamma.\n");
+    assert_eq!(w.claims(), ["claim/gamma-m55-b"]);
+}
+
+#[test]
+fn a_landing_after_which_nothing_can_start_asks_for_no_next_thread() {
+    let w = World::new(
+        "cloud-land-last",
+        "- [ ] m1-a One\n- [ ] m1-b Two  [after: m1-a]\n- [ ] m2-a Three\n",
+    );
+    assert_eq!(said(&w.go("nuc", &[])), "gamma-m1-a\n");
+    built(&w, "m2-a");
+
+    let out = w.in_thread("cse_01A", &["land"]).output().unwrap();
+
+    assert_eq!(
+        said(&out).lines().last(),
+        Some("parked: nothing ready: m1-b waits on m1-a"),
+        "{}",
+        complained(&out)
+    );
+}

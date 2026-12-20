@@ -318,8 +318,10 @@ fn finish(row: &memcli::ProjectRow, slug: &str, dir: &std::path::Path) -> i32 {
     if row.parallel && cloud::this_session().is_none() {
         return parallel::after_landing(row, slug, dir);
     }
+    // The thread's record stays, as a serial project's does: woken later, it
+    // reads there that its milestone landed.
     if row.parallel {
-        end_turn(&Git::at(dir), project, slug);
+        parallel::release(&Git::at(dir), project, slug);
     }
     let line = next_line(project);
     if cloud::this_session().is_some() {
@@ -887,15 +889,21 @@ fn carry_outbox(git: &Git, dir: &std::path::Path, trunks: &[&str]) {
 }
 
 /// The line a landed thread ends its report on: the next start line, done,
-/// or parked while the project is paused.
+/// or parked while the project is paused, or while the devices build every
+/// milestone that could start.
 pub fn next_line(project: &str) -> String {
-    let paused = memcli::projects()
-        .and_then(|rows| rows.into_iter().find(|row| row.name == project))
-        .is_some_and(|row| row.paused.is_some());
+    let row = memcli::projects().and_then(|rows| rows.into_iter().find(|row| row.name == project));
+    let paused = row.as_ref().is_some_and(|row| row.paused.is_some());
+    let waits = row
+        .filter(|row| row.parallel)
+        .and_then(|_| parallel::nothing_ready(&Git::here(), project));
     let next = memcli::roadmap(project).and_then(|text| go::next_milestone(&text));
     match next {
         None => format!("done: {project}'s roadmap is done"),
         Some(_) if paused => format!("parked: {project} is paused"),
-        Some(_) => format!("next: {}", cloud::start_line(project)),
+        Some(_) => match waits {
+            Some(why) => format!("parked: {why}"),
+            None => format!("next: {}", cloud::start_line(project)),
+        },
     }
 }

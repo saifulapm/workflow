@@ -243,12 +243,7 @@ pub fn pick_for_thread(git: &Git, opts: &Options, row: &ProjectRow, me: Option<&
         (None, None) => match pick(&roadmap, &claimed) {
             Pick::Start(slug) => slug,
             Pick::Done => return CloudPick::Done,
-            Pick::Nothing(waits) if waits.is_empty() => {
-                return refuse(format!(
-                    "nothing ready: each open milestone of {project} runs"
-                ));
-            }
-            Pick::Nothing(waits) => return refuse(format!("nothing ready: {}", waits.join("; "))),
+            Pick::Nothing(waits) => return refuse(nothing(project, &waits)),
         },
     };
     match findings_before(project, &roadmap, &slug) {
@@ -430,6 +425,47 @@ pub fn open_on(roadmap: &str, project: &str, branch: &str) -> Option<String> {
     go::open(roadmap, slug).then(|| slug.to_string())
 }
 
+/// Give up the claim and the turn of `slug`, which landed. The claim goes only
+/// once the store has the tick and origin says which write it is: a machine
+/// that saw neither would build the milestone again.
+pub fn release(git: &Git, project: &str, slug: &str) {
+    let dropped = memcli::in_step().and_then(|reached| {
+        if let Some(tick) = reached.top.or(reached.seq) {
+            landed::record(git, project, tick)?;
+        }
+        let claims = claim::list(git, project)?;
+        match claims.iter().find(|c| c.milestone == slug) {
+            Some(held) => claim::drop(git, project, slug, &held.sha),
+            None => Ok(()),
+        }
+    });
+    if let Err(why) = dropped {
+        warn(format!("land: the claim on {slug} stays on origin: {why}"));
+    }
+    land::end_turn(git, project, slug);
+}
+
+/// Why no milestone of `project` can start now, when none can.
+pub fn nothing_ready(git: &Git, project: &str) -> Option<String> {
+    let claimed: Vec<String> = claim::list(git, project)
+        .ok()?
+        .into_iter()
+        .map(|claim| claim.milestone)
+        .collect();
+    match pick(&roadmap(project)?, &claimed) {
+        Pick::Nothing(waits) => Some(nothing(project, &waits)),
+        _ => None,
+    }
+}
+
+fn nothing(project: &str, waits: &[String]) -> String {
+    if waits.is_empty() {
+        format!("nothing ready: each open milestone of {project} runs")
+    } else {
+        format!("nothing ready: {}", waits.join("; "))
+    }
+}
+
 /// What is left once `slug` is on the trunk and ticked: its claim and its
 /// runner go, then its worktrees on this device, and the next ready milestone
 /// starts in its place. None of it undoes the landing, so a step that fails
@@ -446,22 +482,7 @@ pub fn after_landing(row: &ProjectRow, slug: &str, dir: &Path) -> i32 {
         return exit::FAILED;
     }
     let git = Git::at(&repo);
-    // The claim goes only once the store has the tick and origin says which
-    // write it is: a machine that saw neither would build the milestone again.
-    let dropped = memcli::in_step().and_then(|reached| {
-        if let Some(tick) = reached.top.or(reached.seq) {
-            landed::record(&git, project, tick)?;
-        }
-        let claims = claim::list(&git, project)?;
-        match claims.iter().find(|c| c.milestone == slug) {
-            Some(held) => claim::drop(&git, project, slug, &held.sha),
-            None => Ok(()),
-        }
-    });
-    if let Err(why) = dropped {
-        warn(format!("land: the claim on {slug} stays on origin: {why}"));
-    }
-    land::end_turn(&git, project, slug);
+    release(&git, project, slug);
     if !memcli::unset_milestone_runner(project, slug) {
         warn(format!("land: mem would not clear the runner of {slug}"));
     }
