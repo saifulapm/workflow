@@ -393,6 +393,11 @@ fn the_projects_listing_names_each_milestones_runner() {
     for (name, body) in [
         ("m1-auth.toml", runner("nuc", "alpha-m1-auth")),
         ("m1.toml", runner("mini", "alpha-m1")),
+        (
+            "m4-cloud.toml",
+            runner("cloud", "session_2")
+                + "first = \"2026-10-02T09:00:00Z\"\nearlier = [\"session_1\"]\naccount = \"main\"\n",
+        ),
         ("m1.md", "# plan: m1\n\n- [ ] t1 Sign in\n".to_string()),
         ("m2.toml", "machine = \"mini\"\n".to_string()),
         ("M3.toml", runner("mini", "alpha-m3")),
@@ -421,9 +426,21 @@ fn the_projects_listing_names_each_milestones_runner() {
         named,
         [
             r#""m1" "mini" "alpha-m1""#,
-            r#""m1-auth" "nuc" "alpha-m1-auth""#
+            r#""m1-auth" "nuc" "alpha-m1-auth""#,
+            r#""m4-cloud" "cloud" "session_2""#
         ]
     );
+
+    // A cloud run's first start, the threads before it and its account; a
+    // record from before mem kept them has none.
+    let cloud = &runners[2];
+    assert_eq!(cloud["first"], "2026-10-02T09:00:00Z", "{p}");
+    assert_eq!(cloud["earlier"], json!(["session_1"]), "{p}");
+    assert_eq!(cloud["account"], "main", "{p}");
+    for key in ["first", "account"] {
+        assert_eq!(runners[0].get(key), Some(&Value::Null), "{key}: {p}");
+    }
+    assert_eq!(runners[0]["earlier"], json!([]), "{p}");
 
     // What each run shows: its ticks, its own last handoff, its landing.
     let m1 = &runners[0];
