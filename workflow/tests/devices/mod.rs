@@ -24,7 +24,11 @@ pub const ROADMAP: &str = "\
 - [ ] m56-a Four  [after: m55-a]
 ";
 
-/// An origin whose main holds one commit, and the clones `nuc` and `mini`.
+/// The clone a thread of the project's Claude Project stands in.
+pub const CLOUD: &str = "cloud";
+
+/// An origin whose main holds one commit, the clones `nuc` and `mini`, and
+/// a cloud VM's, [`CLOUD`], which mem there lists no checkout for.
 pub struct World {
     pub work: Scratch,
 }
@@ -42,7 +46,7 @@ impl World {
         let origin = w.work.at("origin.git");
         let origin = origin.to_str().unwrap();
         w.git(w.work.path(), &["init", "-q", "--bare", origin]);
-        for device in ["nuc", "mini"] {
+        for device in ["nuc", "mini", CLOUD] {
             let clone = w.checkout(device);
             let clone_arg = clone.to_str().unwrap();
             w.git(w.work.path(), &["clone", "-q", origin, clone_arg]);
@@ -52,12 +56,16 @@ impl World {
                 w.git(&clone, &["commit", "-q", "-m", "start"]);
                 w.git(&clone, &["push", "-q", "origin", "HEAD:main"]);
             }
-            w.work.put(
-                &format!("{device}/projects.json"),
-                &format!(
-                    r#"{{"projects":[{{"name":"gamma","parallel":true,"checkouts":["{clone_arg}"],"roadmap_status":"approved"}}]}}"#
-                ),
-            );
+            if device == CLOUD {
+                w.runs(&[]);
+            } else {
+                w.work.put(
+                    &format!("{device}/projects.json"),
+                    &format!(
+                        r#"{{"projects":[{{"name":"gamma","parallel":true,"checkouts":["{clone_arg}"],"roadmap_status":"approved"}}]}}"#
+                    ),
+                );
+            }
             w.work.script(
                 &format!("{device}/mem"),
                 r#"
@@ -71,10 +79,29 @@ roadmap)
 	[ -f "$dir/roadmap.md" ] && cat "$dir/roadmap.md" || cat "$dir/../roadmap.md" ;;
 finding) [ -f "$dir/findings-$5.json" ] && cat "$dir/findings-$5.json" || echo '{"items":[]}' ;;
 project)
+	# A thread's record lands in its replica, unless the store kept another's.
+	if [ "$2 $3 $4" = "set runner cloud" ] && [ ! -f "$dir/runner-refused" ]; then
+		python3 - "$dir/projects.json" "$5" "$7" <<'PY_EOF'
+import datetime, json, sys
+path, id, slug = sys.argv[1:4]
+doc = json.load(open(path))
+row = doc["projects"][0]
+since = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+was = [r for r in row["runners"] if r["milestone"] == slug]
+earlier = [s for r in was for s in r["earlier"] + [r["id"]] if s != id]
+first = next((r["first"] for r in was if r["id"] == id), since)
+row["runners"] = [r for r in row["runners"] if r["milestone"] != slug] + [
+    {"machine": "cloud", "id": id, "since": since, "first": first, "earlier": earlier,
+     "account": "main", "milestone": slug, "landed": False, "handoff_at": None}]
+json.dump(doc, open(path, "w"))
+PY_EOF
+	fi
 	[ "$2" = current ] || exit 0
 	printf '{"id":"01G","name":"gamma","root":"%s","verify":"%s"}' \
 		"$(git rev-parse --show-toplevel)" "$(cat "$dir/verify" 2>/dev/null || echo true)" ;;
 log) cat "$dir/log.json" ;;
+# With none, the real one prints an empty list and exits 1.
+questions) cat "$dir/questions.json" 2>/dev/null || { echo '{"questions":[]}'; exit 1; } ;;
 sync)
 	# What another machine wrote arrives with a sync, unless it is stuck.
 	n=0
@@ -135,6 +162,33 @@ echo "/dev/nvme0n1p3 485673984 337363468 $(cat "$(dirname "$0")/free-kb") 71% /h
         );
     }
 
+    /// The row a thread's mem gives for gamma, with `runners`. The rest is
+    /// what palmshop's row held when it was set parallel: the runner of its
+    /// last serial milestone, and the first open milestone, which a device
+    /// builds.
+    pub fn runs(&self, runners: &[String]) {
+        self.work.put(
+            &format!("{CLOUD}/projects.json"),
+            &format!(
+                r#"{{"projects":[{{"name":"gamma","parallel":true,"checkouts":[],"roadmap_status":"approved",
+"remote":"github.com-lareys/me/gamma","milestone":"m55-b","handoff_at":"2026-12-19T22:27:08Z",
+"runner":{{"machine":"nuc","id":"gamma-m55-a","since":"2026-12-19T22:27:15Z","first":"2026-12-19T22:27:15Z","earlier":[],"milestone":null,"account":null}},
+"runners":[{}]}}]}}"#,
+                runners.join(",")
+            ),
+        );
+    }
+
+    /// `workflow go gamma --cloud --print` in the thread `session`.
+    pub fn thread(&self, session: &str) -> Command {
+        let mut command = self.command(CLOUD, &["--cloud", "--print"]);
+        command
+            .env("CLAUDE_CODE_REMOTE_SESSION_ID", session)
+            .env("WORKFLOW_ACCOUNT", "main")
+            .current_dir(self.checkout(CLOUD));
+        command
+    }
+
     pub fn checkout(&self, device: &str) -> PathBuf {
         self.work.at(&format!("{device}/gamma"))
     }
@@ -155,6 +209,7 @@ echo "/dev/nvme0n1p3 485673984 337363468 $(cat "$(dirname "$0")/free-kb") 71% /h
             .env("XDG_STATE_HOME", self.work.at(&format!("{device}/state")))
             .env("GIT_CONFIG_GLOBAL", self.work.at("gitconfig"))
             .env_remove("HUB_LOCAL_SOCKET")
+            .env_remove("CLAUDE_CODE_REMOTE_SESSION_ID")
             .env_remove("AMX_ID")
             .env_remove("MEM_MILESTONE")
             .current_dir(self.work.path())

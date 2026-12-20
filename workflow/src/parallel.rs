@@ -153,6 +153,157 @@ fn dead(git: &Git, project: &str, claim: &Claim, machine: &str, rows: &[AmxRow])
         && claim::holder(git, project, claim).is_some_and(|by| by.machine == machine)
 }
 
+/// What a thread of the project's Claude Project does next.
+pub enum CloudPick {
+    /// Run this milestone.
+    Take(String),
+    /// The thread's own milestone has landed.
+    Landed,
+    /// Every milestone is ticked.
+    Done,
+    /// Not now, and why.
+    Refuse(String, i32),
+}
+
+/// The milestone for the thread `me` of the parallel project `row`, or for
+/// the prompt a machine prints when there is none: its own, then the one a
+/// thread before it left, then the first ready one nobody claims. One thread
+/// runs the project at a time, whatever the devices build.
+pub fn pick_for_thread(git: &Git, opts: &Options, row: &ProjectRow, me: Option<&str>) -> CloudPick {
+    let project = row.name.as_str();
+    let refuse = |why: String| CloudPick::Refuse(why, exit::USAGE);
+    let fail = |why: String| CloudPick::Refuse(why, exit::FAILED);
+    if row.roadmap_status.as_deref() != Some("approved") {
+        return refuse(format!(
+            "{project}: the roadmap is not approved (status: {})",
+            row.roadmap_status.as_deref().unwrap_or("none")
+        ));
+    }
+    let claims = match claim::list(git, project) {
+        Ok(claims) => claims,
+        Err(why) => return fail(format!("cannot read {project}'s claims on origin: {why}")),
+    };
+    if let Err(why) = landed::arrived(git, project) {
+        return fail(format!(
+            "a milestone may have landed that this machine has not seen: {why}"
+        ));
+    }
+    let Some(roadmap) = roadmap(project) else {
+        return fail(format!("cannot read the roadmap of {project}"));
+    };
+    let runs: Vec<(&str, &memcli::Runner)> = row
+        .runners
+        .iter()
+        .filter(|run| run.machine == "cloud")
+        .filter_map(|run| Some((run.milestone.as_deref()?, run)))
+        .collect();
+    let mine = |run: &memcli::Runner| {
+        me.is_some_and(|me| run.id == me || run.earlier.iter().any(|id| id == me))
+    };
+    let unlanded = |slug: &str| go::open(&roadmap, slug);
+    if let Some((slug, _)) = runs.iter().find(|(slug, run)| mine(run) && unlanded(slug)) {
+        return CloudPick::Take(slug.to_string());
+    }
+    if runs.iter().any(|(_, run)| mine(run)) {
+        return CloudPick::Landed;
+    }
+    let mut left = None;
+    for (slug, _) in runs.iter().filter(|(slug, _)| unlanded(slug)) {
+        if let Some(why) = cloud::held(&row.as_cloud_run(slug), me, jiff::Timestamp::now()) {
+            return refuse(why);
+        }
+        left.get_or_insert(slug.to_string());
+    }
+    // A thread records its run before it reads its prompt, so a claim whose
+    // thread left no record started nothing.
+    let unrecorded = |claim: &Claim| {
+        claim::holder(git, project, claim).is_some_and(|by| {
+            by.machine == "cloud"
+                && !runs
+                    .iter()
+                    .any(|(slug, run)| *slug == claim.milestone && run.id == by.run)
+        })
+    };
+    let claimed: Vec<String> = claims
+        .iter()
+        .filter(|claim| unlanded(&claim.milestone) && !unrecorded(claim))
+        .map(|claim| claim.milestone.clone())
+        .collect();
+    let slug = match (opts.milestone, left) {
+        (Some(slug), left) => {
+            if let Some(why) = named_refusal(&roadmap, slug) {
+                return refuse(why);
+            }
+            if left.as_deref() != Some(slug) && claimed.iter().any(|held| held == slug) {
+                return refuse(format!("{slug} is claimed by another run"));
+            }
+            slug.to_string()
+        }
+        (None, Some(left)) => left,
+        (None, None) => match pick(&roadmap, &claimed) {
+            Pick::Start(slug) => slug,
+            Pick::Done => return CloudPick::Done,
+            Pick::Nothing(waits) if waits.is_empty() => {
+                return refuse(format!(
+                    "nothing ready: each open milestone of {project} runs"
+                ));
+            }
+            Pick::Nothing(waits) => return refuse(format!("nothing ready: {}", waits.join("; "))),
+        },
+    };
+    match findings_before(project, &roadmap, &slug) {
+        Err(why) => fail(why),
+        Ok(Some(why)) => refuse(why),
+        Ok(None) => CloudPick::Take(slug),
+    }
+}
+
+/// Claim `slug` for the thread `me`, over a claim an earlier thread left:
+/// the new claim's sha, or no sha when it was the thread's already. `None`
+/// when a device holds it.
+pub fn claim_for_thread(
+    git: &Git,
+    project: &str,
+    slug: &str,
+    me: &str,
+) -> Result<Option<Option<String>>, String> {
+    let cannot = |why: String| format!("cannot claim {slug} on origin: {why}");
+    let claims = claim::list(git, project).map_err(cannot)?;
+    let over = claims.iter().find(|claim| claim.milestone == slug);
+    if let Some(held) = over {
+        let by = claim::holder(git, project, held)
+            .ok_or_else(|| cannot("the claim there names no run".to_string()))?;
+        if by.machine != "cloud" {
+            return Ok(None);
+        }
+        if by.run == me {
+            return Ok(Some(None));
+        }
+    }
+    let taken = claim::take(git, project, slug, "cloud", me, over).map_err(cannot)?;
+    Ok(taken.map(Some))
+}
+
+/// Why `slug` waits, when a milestone it comes after has open findings: it
+/// builds on that one, so its walk fixes land first.
+fn findings_before(project: &str, roadmap: &str, slug: &str) -> Result<Option<String>, String> {
+    for before in lines(roadmap)
+        .iter()
+        .filter(|line| line.slug == slug)
+        .flat_map(|line| &line.after)
+    {
+        let open = memcli::open_findings(project, before)?;
+        if !open.is_empty() {
+            return Ok(Some(format!(
+                "{project}: {before} still has open findings ({}); fix each and close \
+it with mem finding close <id> --by <commit>, then run workflow go again",
+                open.join(", ")
+            )));
+        }
+    }
+    Ok(None)
+}
+
 /// Whether the run of `slug` ended its session to wait for an answer, which
 /// then wakes it. A run stopped at its 6 hours waits for nothing.
 fn parked(project: &str, slug: &str) -> bool {
@@ -491,24 +642,10 @@ pub fn cmd_go(opts: &Options, dry_run: bool, row: &ProjectRow) -> i32 {
                 }
             }
         };
-        // It builds on the milestones it comes after, so their walk fixes
-        // land first.
-        for before in lines(&roadmap)
-            .iter()
-            .filter(|line| line.slug == slug)
-            .flat_map(|line| &line.after)
-        {
-            match memcli::open_findings(project, before) {
-                Err(why) => return fail(why),
-                Ok(open) if !open.is_empty() => {
-                    return refuse(format!(
-                        "{project}: {before} still has open findings ({}); fix each and close \
-it with mem finding close <id> --by <commit>, then run workflow go again",
-                        open.join(", ")
-                    ));
-                }
-                Ok(_) => {}
-            }
+        match findings_before(project, &roadmap, &slug) {
+            Err(why) => return fail(why),
+            Ok(Some(why)) => return refuse(why),
+            Ok(None) => {}
         }
         let Some(tree) = run_folder(project, &slug).map(|run| run.join("tree")) else {
             return fail("HOME is not set".to_string());

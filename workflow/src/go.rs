@@ -1007,6 +1007,7 @@ The first stretch of a shop.
             paused: None,
             cloud: None,
             runner: None,
+            runners: Vec::new(),
             remote: None,
             milestone: None,
             handoff_at: None,

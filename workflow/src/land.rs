@@ -888,7 +888,7 @@ fn carry_outbox(git: &Git, dir: &std::path::Path, trunks: &[&str]) {
 
 /// The line a landed thread ends its report on: the next start line, done,
 /// or parked while the project is paused.
-fn next_line(project: &str) -> String {
+pub fn next_line(project: &str) -> String {
     let paused = memcli::projects()
         .and_then(|rows| rows.into_iter().find(|row| row.name == project))
         .is_some_and(|row| row.paused.is_some());

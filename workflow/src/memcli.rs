@@ -51,6 +51,10 @@ pub struct ProjectRow {
     /// The machine and amx session running it, while one does.
     #[serde(default)]
     pub runner: Option<Runner>,
+    /// A parallel project's runs, one for each milestone; its `runner`,
+    /// `milestone` and `handoff_at` say nothing of them.
+    #[serde(default)]
+    pub runners: Vec<Runner>,
     /// Its origin remote, normalized; none for a project without one.
     #[serde(default)]
     pub remote: Option<String>,
@@ -90,6 +94,37 @@ pub struct Runner {
     /// The claude.ai account a cloud run's Project runs on, "work" or "main".
     #[serde(default)]
     pub account: Option<String>,
+    /// For a row of `runners`: whether its milestone is ticked, and when its
+    /// own latest handoff was written.
+    #[serde(default)]
+    pub landed: bool,
+    #[serde(default)]
+    pub handoff_at: Option<String>,
+}
+
+impl ProjectRow {
+    /// A parallel project as the cloud run of `slug` alone would have it read:
+    /// what asks about a project's one run then asks about that one.
+    pub fn as_cloud_run(&self, slug: &str) -> ProjectRow {
+        let run = self
+            .runners
+            .iter()
+            .find(|run| run.machine == "cloud" && run.milestone.as_deref() == Some(slug));
+        ProjectRow {
+            milestone: Some(slug.to_string()),
+            handoff_at: run.and_then(|run| run.handoff_at.clone()),
+            runner: run.cloned(),
+            ..self.clone()
+        }
+    }
+
+    /// The latest handoff of what this row reads as running.
+    pub fn handoff(&self) -> Option<String> {
+        match &self.milestone {
+            Some(slug) if self.parallel => milestone_handoff(&self.name, slug),
+            _ => handoff(&self.name),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]

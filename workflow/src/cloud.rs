@@ -7,7 +7,8 @@ use std::process::Command;
 use crate::gitcmd::Git;
 use crate::go::{self, Decision, Options};
 use crate::memcli::{self, ProjectRow};
-use crate::{embedded, exit, warn};
+use crate::parallel::{self, CloudPick};
+use crate::{claim as origin_claim, embedded, exit, land, warn};
 
 /// The prompt a cloud run follows, which `workflow go --cloud --print`
 /// prints in a thread of the project's Claude Project.
@@ -300,15 +301,66 @@ environment's old copy; run `mem sync` until it says performed, then start again
             exit::USAGE,
         );
     }
-    let Some(projects) = memcli::projects() else {
+    let Some(mut projects) = memcli::projects() else {
         return refuse("mem cannot list its projects".into(), exit::FAILED);
     };
+    let current = memcli::project_current();
+    let name = opts
+        .project
+        .map(str::to_string)
+        .or_else(|| current.as_ref().map(|here| here.name.clone()));
+    // In a parallel project the devices build other milestones: this one is
+    // picked past their claims, and the project then read as its run alone.
+    let mut picked = None;
+    if let Some(row) = projects
+        .iter_mut()
+        .find(|row| row.parallel && Some(&row.name) == name.as_ref())
+    {
+        let stood = current.as_ref().filter(|here| here.name == row.name);
+        let Some(dir) = stood
+            .and_then(|here| here.root.clone())
+            .or_else(|| row.checkouts.first().cloned())
+        else {
+            return refuse(
+                format!("{} has no checkout on this machine", row.name),
+                exit::USAGE,
+            );
+        };
+        let git = Git::at(dir);
+        match parallel::pick_for_thread(&git, opts, row, me.as_deref()) {
+            CloudPick::Take(slug) => {
+                *row = row.as_cloud_run(&slug);
+                picked = Some((git, slug));
+            }
+            CloudPick::Landed => {
+                println!("{}", land::next_line(&row.name));
+                return exit::OK;
+            }
+            CloudPick::Done if me.is_some() => {
+                println!("done: {}'s roadmap is done", row.name);
+                return exit::OK;
+            }
+            CloudPick::Done => {
+                println!("{}: the roadmap is done", row.name);
+                return exit::OK;
+            }
+            CloudPick::Refuse(why, code) => return refuse(why, code),
+        }
+    }
+    let of_milestone = Options {
+        milestone: picked
+            .as_ref()
+            .map(|(_, slug)| slug.as_str())
+            .or(opts.milestone),
+        ..*opts
+    };
+    let handoff = |project: &str| projects.iter().find(|row| row.name == project)?.handoff();
     let start = match go::decide(
-        opts,
+        &of_milestone,
         &projects,
-        memcli::project_current(),
+        current,
         memcli::roadmap,
-        memcli::handoff,
+        handoff,
         memcli::open_findings,
         || Ok(Vec::new()),
         None,
@@ -410,12 +462,26 @@ environment's old copy; run `mem sync` until it says performed, then start again
         return exit::OK;
     }
     // A woken run is recorded again, so a start line reads it live.
-    let again = own
-        && state(row, || memcli::handoff(&row.name), jiff::Timestamp::now()) != Some(State::Live);
-    if let Some(me) = me.as_deref().filter(|_| !dry_run)
-        && let Err(why) = claim(&start.project, &start.slug, me, again)
-    {
-        return refuse(why, exit::USAGE);
+    let again = own && state(row, || row.handoff(), jiff::Timestamp::now()) != Some(State::Live);
+    if let Some(me) = me.as_deref().filter(|_| !dry_run) {
+        let mut taken = None;
+        if let Some((git, slug)) = &picked {
+            match parallel::claim_for_thread(git, &start.project, slug, me) {
+                Ok(Some(sha)) => taken = sha,
+                // A device claimed it since the pick: the next ready one.
+                Ok(None) => return cmd_go_cloud(opts, print, dry_run),
+                Err(why) => return refuse(why, exit::FAILED),
+            }
+        }
+        if let Err(why) = claim(&start.project, &start.slug, me, again) {
+            if let Some((git, slug)) = &picked
+                && let Some(sha) = taken
+                && let Err(kept) = origin_claim::drop(git, &start.project, slug, &sha)
+            {
+                warn(format!("go: the claim on {slug} stays on origin: {kept}"));
+            }
+            return refuse(why, exit::USAGE);
+        }
     }
     let mut text = prompt(
         &start.project,
@@ -585,7 +651,9 @@ fn parked_questions(row: &ProjectRow) -> Option<Vec<memcli::Question>> {
         return Some(Vec::new());
     };
     if time(&row.handoff_at).is_none_or(|at| at <= since)
-        || !memcli::handoff(&row.name).is_some_and(|text| text.trim_start().starts_with("parked:"))
+        || !row
+            .handoff()
+            .is_some_and(|text| text.trim_start().starts_with("parked:"))
     {
         return Some(Vec::new());
     }
@@ -616,11 +684,16 @@ fn paused(project: &str, thread: bool) -> i32 {
 /// the claim stands once nothing waits in the outbox and the runner read
 /// back is `me`. `again` records a run of `me`'s own once more, a woken one.
 fn claim(project: &str, slug: &str, me: &str, again: bool) -> Result<(), String> {
+    let of = |projects: &[ProjectRow]| {
+        let row = projects.iter().find(|row| row.name == project)?;
+        Some(match row.parallel {
+            true => row.as_cloud_run(slug),
+            false => row.clone(),
+        })
+    };
     let mine = |projects: &[ProjectRow]| {
-        projects
-            .iter()
-            .find(|row| row.name == project)
-            .and_then(|row| row.runner.as_ref())
+        of(projects)
+            .and_then(|row| row.runner)
             .is_some_and(|r| r.machine == "cloud" && r.id == me)
     };
     // A record of its own already in the replica may never have reached
@@ -654,9 +727,8 @@ run could hold it; run `mem sync` and start again",
     if mine(&projects) {
         return Ok(());
     }
-    let row = projects.iter().find(|row| row.name == project);
-    Err(row
-        .and_then(|row| held(row, Some(me), jiff::Timestamp::now()))
+    Err(of(&projects)
+        .and_then(|row| held(&row, Some(me), jiff::Timestamp::now()))
         .unwrap_or_else(|| format!("another run took {project} first")))
 }
 
@@ -725,7 +797,7 @@ pub fn cmd_plan_cloud(project: Option<&str>, print: bool) -> i32 {
 /// one parked local-only holds it back, since a device takes that from its
 /// branch, and so does a device's run under 7 hours that has written no
 /// handoff since, or a park.
-fn held(row: &ProjectRow, me: Option<&str>, now: jiff::Timestamp) -> Option<String> {
+pub fn held(row: &ProjectRow, me: Option<&str>, now: jiff::Timestamp) -> Option<String> {
     let project = &row.name;
     let runner = row.runner.as_ref()?;
     if me == Some(runner.id.as_str()) {
@@ -734,7 +806,7 @@ fn held(row: &ProjectRow, me: Option<&str>, now: jiff::Timestamp) -> Option<Stri
     let milestone = runner.milestone.as_deref().unwrap_or("?");
     if runner.machine == "cloud" {
         let link = format!("{CODE_PAGE}/{}", runner.id);
-        return match state(row, || memcli::handoff(project), now)? {
+        return match state(row, || row.handoff(), now)? {
             // A thread waits for an answer inside its turn and never parks
             // for one: a thread's park means it ended.
             State::Live if me.is_some() => Some(match runner.account.as_deref() {
