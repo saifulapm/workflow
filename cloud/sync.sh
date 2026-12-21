@@ -24,9 +24,10 @@ cp "$(readlink -f "$HOME/.config/git/ignore")" "$here/gitignore"
 # nothing and never fails the start. It runs detached, in a session of its
 # own, with no time limit: a fresh VM's first mem replays the store for
 # about 25 s, and a limit would cut the line off. The project is the cwd's:
-# a session's MEM_PROJECT names its own.
+# a session's MEM_PROJECT names its own. The session is claude.ai's id, or
+# Claude Code's own in a Project's thread, where claude.ai sets none.
 # shellcheck disable=SC2016
-ran='[ -z "$CLAUDE_CODE_REMOTE_SESSION_ID" ] || { setsid sh -c '"'"'p=$(env -u MEM_PROJECT mem project current 2>/dev/null | sed -n "s/^name  *//p"); mem log --project workflow "hooks ran: $CLAUDE_CODE_REMOTE_SESSION_ID in ${p:-none}"'"'"' </dev/null >/dev/null 2>&1 & }; true'
+ran='s=$CLAUDE_CODE_REMOTE_SESSION_ID; [ -n "$s" ] || [ "$CLAUDE_CODE_REMOTE" != true ] || s=$CLAUDE_CODE_SESSION_ID; [ -z "$s" ] || { s="$s" setsid sh -c '"'"'p=$(env -u MEM_PROJECT mem project current 2>/dev/null | sed -n "s/^name  *//p"); mem log --project workflow "hooks ran: $s in ${p:-none}"'"'"' </dev/null >/dev/null 2>&1 & }; true'
 jq --arg ran "$ran" '.hooks + {SessionStart: (.hooks.SessionStart + [{hooks: [{type: "command", command: $ran}]}]),
   Stop: [{hooks: [{type: "command",
   command: "mem stop-hook --session-id \"$CLAUDE_CODE_SESSION_ID\" || true"}]}]}' \

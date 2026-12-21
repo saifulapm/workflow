@@ -146,6 +146,34 @@ fn a_start_and_a_resume_write_a_line_each() {
     assert_eq!(logged(&w, 2), [line, line]);
 }
 
+/// The same in a Project's thread, where claude.ai sets no session id.
+#[test]
+fn a_thread_with_no_session_id_of_claude_ais_names_its_own() {
+    let w = Scratch::new("hooks-uuid");
+    let bin = fake_mem(&w, "");
+    for command in session_start() {
+        let out = Command::new("/bin/sh")
+            .args(["-c", &command])
+            .current_dir(w.path())
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .env("HOME", "/nonexistent")
+            .env_remove("CLAUDE_CODE_REMOTE_SESSION_ID")
+            .env_remove("MEM_PROJECT")
+            .env("CLAUDE_CODE_REMOTE", "true")
+            .env("CLAUDE_CODE_SESSION_ID", "69661193-5535")
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+    }
+    let lines = logged(&w, 1);
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("hooks ran: 69661193-5535 in ")),
+        "{lines:?}"
+    );
+}
+
 #[test]
 fn a_local_session_start_writes_no_line() {
     let w = Scratch::new("hooks-ran-local");

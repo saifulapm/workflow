@@ -1,14 +1,15 @@
 # Cloud plan
 
 A cloud plan is the plan skill in a claude.ai cloud session
-(`CLAUDE_CODE_REMOTE_SESSION_ID` is set), started by `workflow plan <project>
+(`CLAUDE_CODE_REMOTE` is `true`), started by `workflow plan <project>
 --cloud` from its prompt. Everything in the skill holds, with these changes:
 
 - First check out the branch `cloud/<project>-plan` as the prompt says,
   never `main`: mem here reads the same store the devices read, and it tells
   this project from others in the same repo by that branch. Then record the
   run: `mem project set runner cloud <id> --milestone plan`, where `<id>` is
-  `$CLAUDE_CODE_REMOTE_SESSION_ID` with `cse_` swapped for `session_`.
+  `$CLAUDE_CODE_REMOTE_SESSION_ID` with `cse_` swapped for `session_`, or
+  `$CLAUDE_CODE_SESSION_ID` where the first is not set.
 - A plan changes no file of the repository but the `.mem-outbox.json` that
   `mem share export` stages. Write in a scratch directory and
   store everything with mem, as §4 and §5 say.

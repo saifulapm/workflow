@@ -1639,6 +1639,27 @@ fn a_cloud_session_reports_itself_as_its_session() {
 }
 
 #[test]
+fn a_thread_claude_ai_gives_no_session_id_reports_as_its_own() {
+    let dir = TempDir::new("share-report-uuid");
+    let bin = report_bins(&dir);
+    seed_machine(&dir, "[]");
+    let store = FakeStore::start();
+    let _hub = spawn_local_env(
+        &dir,
+        &bin,
+        Some(&store),
+        &[
+            ("CLAUDE_CODE_REMOTE", "true"),
+            ("CLAUDE_CODE_SESSION_ID", "69661193-5535"),
+        ],
+    );
+    wait_for("a report", Duration::from_secs(5), || {
+        !reports_on(&store, 0).is_empty()
+    });
+    assert_eq!(reports_on(&store, 0)[0]["cloud"], "69661193-5535");
+}
+
+#[test]
 fn a_cloud_session_without_amx_still_reports() {
     let dir = TempDir::new("share-report-cloud-noamx");
     let bin = report_bins(&dir);

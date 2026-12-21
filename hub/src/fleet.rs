@@ -95,13 +95,17 @@ fn stdout_of(program: &str, args: &[&str]) -> Option<String> {
 
 /// The claude.ai session this machine is, when it is a cloud session, as
 /// its runner record names it: `CLAUDE_CODE_REMOTE_SESSION_ID` with `cse_`
-/// swapped for `session_`.
+/// swapped for `session_`, or Claude Code's own id where claude.ai sets none,
+/// as `workflow go` records it (workflow/src/cloud.rs `session_id`).
 pub fn cloud_session() -> Option<String> {
-    let id = std::env::var("CLAUDE_CODE_REMOTE_SESSION_ID").ok()?;
-    let id = id.trim();
-    if id.is_empty() {
-        return None;
-    }
+    let set = |name| {
+        let value: String = std::env::var(name).ok()?;
+        Some(value.trim().to_string()).filter(|v| !v.is_empty())
+    };
+    let id = set("CLAUDE_CODE_REMOTE_SESSION_ID").or_else(|| {
+        set("CLAUDE_CODE_REMOTE").filter(|v| v == "true")?;
+        set("CLAUDE_CODE_SESSION_ID")
+    })?;
     Some(match id.strip_prefix("cse_") {
         Some(rest) => format!("session_{rest}"),
         None => id.to_string(),

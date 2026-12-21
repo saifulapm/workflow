@@ -45,7 +45,7 @@ mismatch to the orchestrator.
 The `desktop` skill holds the tools and their rules (text before pixels,
 region screenshots, OCR before reading an image). Load it before the walk.
 
-In a cloud session (`CLAUDE_CODE_REMOTE_SESSION_ID` is set) there is no
+In a cloud session (`CLAUDE_CODE_REMOTE` is `true`) there is no
 desktop, no phone in reach and no `desktop` skill. A web page walks headless
 through `playwright-cli`, which the cloud setup points at the image's Chrome:
 open, snapshot, click, fill and screenshot work as above, with no `--headed`

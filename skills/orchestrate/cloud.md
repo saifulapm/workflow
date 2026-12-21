@@ -1,7 +1,7 @@
 # Cloud run
 
 A cloud run is the orchestrate skill in a thread of a project's Claude
-Project on claude.ai (`CLAUDE_CODE_REMOTE_SESSION_ID` is set). The
+Project on claude.ai (`CLAUDE_CODE_REMOTE` is `true`). The
 Project's coordinator starts the thread on the start line, `Run the next
 milestone of <project>.`; the Project instructions have the thread run
 `workflow go <project> --cloud --print`, which claims the run in mem and
@@ -15,12 +15,12 @@ the skill holds, with these changes:
   the thread starts, and a resumed thread finds its own among several. Wait
   for it up to a minute:
 
-      timeout 60 sh -c 'until mem log --project workflow --limit 200 | grep -qF "hooks ran: $CLAUDE_CODE_REMOTE_SESSION_ID "; do sleep 5; done'
+      timeout 60 sh -c 'until mem log --project workflow --limit 200 | grep -qF "hooks ran: ${CLAUDE_CODE_REMOTE_SESSION_ID:-$CLAUDE_CODE_SESSION_ID} "; do sleep 5; done'
 
   When that exits non-zero, file it and carry on; nothing waits on it, so
   ask nothing and park nothing:
 
-      mem finding add --project workflow --milestone hooks-in-threads --step 0 "hooks did not run in thread $CLAUDE_CODE_REMOTE_SESSION_ID"
+      mem finding add --project workflow --milestone hooks-in-threads --step 0 "hooks did not run in thread ${CLAUDE_CODE_REMOTE_SESSION_ID:-$CLAUDE_CODE_SESSION_ID}"
 
 - The run is already recorded as this session's: `workflow go --cloud
   --print` did it, and refused if another run held the project. Check out

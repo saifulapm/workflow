@@ -32,7 +32,7 @@ fn env(name: &str) -> Option<String> {
 
 /// The session id, reduced to what the hub accepts: [A-Za-z0-9_-], 64 chars.
 fn session() -> String {
-    let raw = env("CLAUDE_CODE_REMOTE_SESSION_ID").unwrap_or_else(|| {
+    let raw = crate::cloud::session_id().unwrap_or_else(|| {
         let host = std::fs::read_to_string("/proc/sys/kernel/hostname")
             .or_else(|_| std::fs::read_to_string("/etc/hostname"))
             .unwrap_or_default();

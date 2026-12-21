@@ -59,8 +59,7 @@ dispatch the task again. Leave every other `worktree-*` branch
 alone. The branches belong to the whole repo, and another orchestrator
 working on another app in another worktree owns it.
 
-With `CLAUDE_CODE_REMOTE_SESSION_ID` set (a claude.ai cloud session), read
-`cloud.md` in this folder first; with `MEM_MILESTONE` set (a parallel
+With `CLAUDE_CODE_REMOTE` set (a claude.ai cloud session), read `cloud.md` in this folder first; with `MEM_MILESTONE` set (a parallel
 project), `parallel.md`. Each changes the trunk, pushes and end.
 
 Done when you can say what the milestone delivers, the trunk is green, and

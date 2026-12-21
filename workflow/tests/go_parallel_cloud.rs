@@ -454,3 +454,40 @@ fn a_take_over_the_store_refuses_gives_the_claim_back() {
     assert!(said(&out).starts_with("parked: "), "{}", said(&out));
     assert_eq!(holder(&w, "m55-b"), "cloud session_01A");
 }
+
+const UUID: &str = "69661193-5535-594c-a56d-e566fdb23f10";
+
+/// claude.ai sets no CLAUDE_CODE_REMOTE_SESSION_ID in a Project's thread
+/// (seen 2026-12-21). Taken for a machine, palmshop's thread got its prompt
+/// and claimed nothing, so a device could have started the same milestone.
+#[test]
+fn a_thread_claude_ai_gives_no_session_id_claims_by_its_own() {
+    let w = World::new("cloud-uuid", THREE);
+    let mut thread = w.thread("");
+    thread
+        .env("CLAUDE_CODE_REMOTE", "true")
+        .env("CLAUDE_CODE_SESSION_ID", UUID);
+
+    let out = thread.output().unwrap();
+
+    assert!(
+        said(&out).starts_with("Land milestone m55-b"),
+        "{}{}",
+        said(&out),
+        complained(&out)
+    );
+    assert_eq!(holder(&w, "m55-b"), format!("cloud {UUID}"));
+}
+
+#[test]
+fn a_session_on_a_device_is_no_thread() {
+    let w = World::new("cloud-not-thread", THREE);
+    let mut session = w.thread("");
+    session
+        .env_remove("CLAUDE_CODE_REMOTE")
+        .env("CLAUDE_CODE_SESSION_ID", UUID);
+
+    session.output().unwrap();
+
+    assert!(w.claims().is_empty(), "{:?}", w.claims());
+}

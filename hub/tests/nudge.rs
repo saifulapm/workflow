@@ -1177,3 +1177,29 @@ fn a_landed_run_and_a_devices_run_of_a_parallel_project_get_nothing() {
     std::thread::sleep(Duration::from_millis(1200));
     assert!(sent(&dir).is_empty(), "{:?}", sent(&dir));
 }
+
+/// claude.ai takes a message only for its own session id. With a thread that
+/// has none, his answer would wake nobody and nobody would say so.
+#[test]
+fn a_parked_thread_the_hub_cannot_address_rings_him_once() {
+    let dir = TempDir::new("nudge-uuid");
+    let bin = bins(&dir);
+    let uuid = "69661193-5535-594c-a56d-e566fdb23f10";
+    set_parallel(
+        &dir,
+        &[run_row("cloud", uuid, Some(PARKED_ROW), Some(PARKED_AT))],
+    );
+    answered(&dir, Some("0"), Some("yes"));
+    let (api, posts) = fake_slack();
+    let _hub = spawn_slack(&dir, &bin, "mac-mini-m2", &api);
+    let ring = "cloud_walk w20-nudge: every question its thread parked on is answered, and the hub \
+                cannot wake it: type `carry on` in that thread of the Claude Project";
+
+    wait_for("the ring", Duration::from_secs(5), || {
+        count(&posts, ring) > 0
+    });
+    std::thread::sleep(Duration::from_millis(600));
+
+    assert_eq!(count(&posts, ring), 1);
+    assert!(sent(&dir).is_empty(), "{:?}", sent(&dir));
+}

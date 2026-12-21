@@ -408,6 +408,23 @@ fn round(nudged: &mut HashSet<String>, pause: Duration, settle: Duration, slack:
             continue;
         }
         let name = project["name"].as_str().unwrap_or_default();
+        if !session.starts_with("session_") {
+            // claude.ai set this thread no id of its own, and takes a message
+            // for no other: only he can wake it.
+            let ring = format!(
+                "{name} {}: every question its thread parked on is answered, and the hub cannot \
+                 wake it: type `carry on` in that thread of the Claude Project",
+                project["milestone"].as_str().unwrap_or_default()
+            );
+            eprintln!("hub: nudge: {ring}");
+            if let Some(Err(e)) = slack.map(|slack| slack.post_text(&ring)) {
+                eprintln!("hub: nudge: {name}: ringing Saiful: {e:#}");
+                continue;
+            }
+            nudged.insert(key);
+            write_nudged(nudged);
+            continue;
+        }
         let text = message(name, &fresh);
         match deliver(project, &session, &text, pause, nudged, slack) {
             Some(Ok(())) => {
@@ -439,7 +456,10 @@ fn relay_round(nudged: &mut HashSet<String>, pause: Duration, slack: Option<&Sla
         return;
     };
     for project in &all_runs(&projects) {
-        let Some((session, since)) = live(project) else {
+        // A thread with no id of claude.ai's reads its answers from
+        // `workflow wait-answer` alone.
+        let Some((session, since)) = live(project).filter(|(id, _)| id.starts_with("session_"))
+        else {
             continue;
         };
         let Some(asked) = asked(project) else {

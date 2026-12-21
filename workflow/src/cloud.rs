@@ -169,17 +169,26 @@ pub fn cmd_project_text(project: Option<&str>) -> i32 {
     exit::OK
 }
 
-/// This cloud session as claude.ai's links name it, `session_...`, when this
-/// runs in one: `CLAUDE_CODE_REMOTE_SESSION_ID` says `cse_...`.
+/// The id of the cloud session this runs in: claude.ai's `cse_...`, or Claude
+/// Code's own where claude.ai sets none, as in a Project's thread since
+/// December 2026. `None` on a machine, whose sessions have the second too.
+pub fn session_id() -> Option<String> {
+    let set = |name| {
+        let value: String = std::env::var(name).ok()?;
+        Some(value.trim().to_string()).filter(|v| !v.is_empty())
+    };
+    set("CLAUDE_CODE_REMOTE_SESSION_ID").or_else(|| {
+        set("CLAUDE_CODE_REMOTE").filter(|v| v == "true")?;
+        set("CLAUDE_CODE_SESSION_ID")
+    })
+}
+
+/// [`session_id`] as claude.ai's links name it, `session_...` for `cse_...`.
 pub fn this_session() -> Option<String> {
-    let id = std::env::var("CLAUDE_CODE_REMOTE_SESSION_ID").ok()?;
-    let id = id.trim();
-    if id.is_empty() {
-        return None;
-    }
+    let id = session_id()?;
     Some(match id.strip_prefix("cse_") {
         Some(rest) => format!("session_{rest}"),
-        None => id.to_string(),
+        None => id,
     })
 }
 
