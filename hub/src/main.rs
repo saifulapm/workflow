@@ -193,6 +193,11 @@ fn run() -> Result<()> {
         return hub::mint::run(&runner, &machine);
     }
     if args.local {
+        // It outlives the folder a cloud session started it in, and mem run
+        // from a deleted one fails.
+        if let Some(home) = std::env::var_os("HOME") {
+            std::env::set_current_dir(home).context("the local hub works from HOME")?;
+        }
         return run_local(args.port.unwrap_or(local::PORT));
     }
     if args.pair && args.web {

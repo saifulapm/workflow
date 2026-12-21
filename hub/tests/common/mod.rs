@@ -132,13 +132,24 @@ impl Hub {
     /// `env` is applied last, so a test can set a seam like `HUB_IO_TIMEOUT_MS`
     /// without the `env_clear` below wiping it again.
     pub fn spawn_env(home: &Path, path_dirs: &[&Path], args: &[&str], env: &[(&str, &str)]) -> Hub {
-        Hub::spawn_with(home, path_dirs, args, env, Stdio::inherit())
+        Hub::spawn_with(home, home, path_dirs, args, env, Stdio::inherit())
+    }
+
+    /// `spawn_env`, started in the folder `cwd` instead of at home.
+    pub fn spawn_in(
+        cwd: &Path,
+        home: &Path,
+        path_dirs: &[&Path],
+        args: &[&str],
+        env: &[(&str, &str)],
+    ) -> Hub {
+        Hub::spawn_with(cwd, home, path_dirs, args, env, Stdio::inherit())
     }
 
     /// `spawn`, with hub's stderr, what the journal would hold, in `log`.
     pub fn spawn_logged(home: &Path, path_dirs: &[&Path], args: &[&str], log: &Path) -> Hub {
         let file = std::fs::File::create(log).unwrap();
-        Hub::spawn_with(home, path_dirs, args, &[], Stdio::from(file))
+        Hub::spawn_with(home, home, path_dirs, args, &[], Stdio::from(file))
     }
 
     /// `spawn_env`, with hub's stderr in `stderr`.
@@ -149,10 +160,11 @@ impl Hub {
         env: &[(&str, &str)],
         stderr: std::fs::File,
     ) -> Hub {
-        Hub::spawn_with(home, path_dirs, args, env, Stdio::from(stderr))
+        Hub::spawn_with(home, home, path_dirs, args, env, Stdio::from(stderr))
     }
 
     fn spawn_with(
+        cwd: &Path,
         home: &Path,
         path_dirs: &[&Path],
         args: &[&str],
@@ -214,7 +226,7 @@ impl Hub {
             // Nor may a local hub tell the real tailnet's hubs about a test's
             // question: empty means no peers.
             .env("HUB_PEERS", "")
-            .current_dir(home)
+            .current_dir(cwd)
             .stdout(Stdio::piped())
             .stderr(stderr);
         for (name, value) in env {

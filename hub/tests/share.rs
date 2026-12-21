@@ -390,6 +390,47 @@ fn the_store_gets_the_bearer_then_the_hello_mem_printed() {
     assert_eq!(store.texts_on(0)[0], HELLO);
 }
 
+/// The first mem of a cloud session starts the hub from whatever folder it
+/// stands in. One started in a folder deleted since ran every mem of its own
+/// without a working folder, and nothing the thread wrote reached the store.
+#[test]
+fn the_hub_runs_mem_at_home_whatever_folder_it_was_started_in() {
+    let dir = TempDir::new("share-home");
+    let bin = dir.join("bin");
+    fixture_mem(
+        &bin,
+        &format!(
+            "case \"$1 $2\" in 'share hello') pwd >'{}'; echo '{HELLO}' ;; esac",
+            dir.join("stood").display()
+        ),
+    );
+    let store = FakeStore::start();
+    let (home, clone) = (dir.join("home"), dir.join("clone"));
+    std::fs::create_dir_all(home.join("config/qshell")).unwrap();
+    std::fs::write(home.join("config/qshell/machine"), "testbox\n").unwrap();
+    std::fs::create_dir_all(&clone).unwrap();
+    let socket = dir.join("local.sock");
+    let _hub = Hub::spawn_in(
+        &clone,
+        &home,
+        &[&bin],
+        &["local", "--port", "0"],
+        &[
+            ("HUB_PEER_TOKEN", PEER_TOKEN),
+            ("HUB_LOCAL_SOCKET", socket.to_str().unwrap()),
+            ("HUB_STORE_URL", store.url.as_str()),
+            ("HUB_STORE_TOKEN", STORE_TOKEN),
+        ],
+    );
+
+    wait_for("the hello", Duration::from_secs(5), || {
+        std::fs::read_to_string(dir.join("stood")).is_ok_and(|text| !text.is_empty())
+    });
+
+    let stood = std::fs::read_to_string(dir.join("stood")).unwrap();
+    assert_eq!(stood.trim(), home.to_str().unwrap());
+}
+
 #[test]
 fn pending_lines_follow_the_hello_and_a_kick_sends_a_new_one_once() {
     let dir = TempDir::new("share-pending");
