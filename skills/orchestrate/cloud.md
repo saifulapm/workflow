@@ -346,9 +346,11 @@ holds the walk turn. Everything above holds, with these changes:
   `turn: yours`: go on below. `turn: held by <machine> <run>`: do the review,
   its fixes and whatever else needs no staging, then run the line again until
   the turn is yours. Every third time, write `mem log "<milestone> waits for the
-  walk turn"`: a thread that writes nothing for 30 minutes rings Saiful. When the held line ends in `<machine> is offline` twice,
-  ten minutes apart, ask Saiful as any question whether to wait, and never free
-  another run's turn yourself.
+  walk turn"`: a thread that writes nothing for 30 minutes rings Saiful. You
+  cannot see from here whether a device's run lives, so never free a turn
+  another run holds, not even when he says to take it: a dead run's turn is
+  freed on its own machine. When one run holds it for hours, ask him to look
+  there.
 - Inside the turn, follow parallel.md's numbered steps under The walk turn:
   rebase on origin/main, renumber migrations, `workflow turn verify`, deploy
   staging, walk. `workflow turn verify` pushes the rebased branch for you, so

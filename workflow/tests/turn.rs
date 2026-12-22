@@ -683,21 +683,27 @@ fn a_thread_whose_milestone_another_took_up_loses_the_turn() {
     );
 }
 
+/// A thread cannot tell: a device answers it nothing about its runs, and
+/// `offline` may be the thread's own machine cut off. palmshop's first thread
+/// was told so of a run that landed 24 minutes later, and set out to free its
+/// turn.
 #[test]
-fn a_thread_waits_for_a_device_whose_hub_tells_threads_nothing() {
-    let w = World::new("turn-thread-waits", devices::ROADMAP);
-    assert_eq!(said(&w.go("nuc", &[])), "gamma-m55-b\n");
-    turned(&w, "nuc", "m55-b", "take", 0);
-    w.git(
-        &w.checkout(devices::CLOUD),
-        &["checkout", "-q", "-b", "cloud/gamma-m56-a"],
-    );
-    w.local_hub(devices::CLOUD, "unknown");
+fn a_thread_waits_for_a_devices_turn_whatever_its_own_hub_says() {
+    for says in ["unknown", "offline", "dead"] {
+        let w = World::new(&format!("turn-thread-waits-{says}"), devices::ROADMAP);
+        assert_eq!(said(&w.go("nuc", &[])), "gamma-m55-b\n");
+        turned(&w, "nuc", "m55-b", "take", 0);
+        w.git(
+            &w.checkout(devices::CLOUD),
+            &["checkout", "-q", "-b", "cloud/gamma-m56-a"],
+        );
+        w.local_hub(devices::CLOUD, says);
 
-    let out = w.in_thread("cse_01A", &["turn", "take"]).output().unwrap();
+        let out = w.in_thread("cse_01A", &["turn", "take"]).output().unwrap();
 
-    assert_eq!(said(&out), "turn: held by nuc gamma-m55-b\n");
-    assert_eq!(out.status.code(), Some(3));
+        assert_eq!(said(&out), "turn: held by nuc gamma-m55-b\n", "{says}");
+        assert_eq!(out.status.code(), Some(3), "{says}");
+    }
 }
 
 fn on_origin(w: &World, branch: &str) -> String {

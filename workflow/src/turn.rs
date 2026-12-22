@@ -273,6 +273,12 @@ fn run_of(turn: &Turn, me: &Me, synced: bool) -> Run {
             false => Run::Unknown,
         };
     }
+    // A device tells a thread nothing of its runs, and a thread's hub calls
+    // it offline when the thread is the one cut off, so a thread waits for
+    // it as for a live one.
+    if me.machine == "cloud" {
+        return Run::Live;
+    }
     if turn.machine == me.machine {
         return match go::amx_agents() {
             Ok(rows) if rows.iter().any(|r| r.id == turn.run && go::live(r)) => Run::Live,
@@ -291,9 +297,6 @@ fn run_of(turn: &Turn, me: &Me, synced: bool) -> Run {
         Some("live") => Run::Live,
         Some("dead") => Run::Dead,
         Some("offline") => Run::Offline,
-        // A device tells a thread nothing of its runs, so the thread waits
-        // for it as for a live one.
-        _ if me.machine == "cloud" => Run::Live,
         _ => Run::Unknown,
     }
 }
