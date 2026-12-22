@@ -1774,6 +1774,18 @@ fn a_commit_waits_for_the_projects_related_tests_command_to_run_on_the_change() 
     free("git commit -m 'Reword the 404 page'");
     free("git commit -am 'Reword the 404 page'");
 
+    // Only what the commit takes counts, not what another session edits.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    w.put("repo/notes.log", "theirs\n");
+    w.put("repo/old.html", "theirs\n");
+    free("git add 404.html && git commit -m 'Reword the 404 page' -- 404.html");
+    free("git add 404.html && git commit -m 'Reword the 404 page'");
+    free("git commit -m\"Reword a page\"");
+    held("git add old.html && git commit -m 'Reword the old page'");
+    held("git add -A && git commit -m 'Reword every page'");
+    held("git commit -m 'Reword the old page' -- old.html > ~/c.log 2>&1");
+    git(&repo, &["checkout", "-q", "--", "old.html"]);
+
     // An edit after the run, and a file removed after it, want another.
     std::thread::sleep(std::time::Duration::from_millis(20));
     w.put("repo/404.html", "nowhere\n");
@@ -1785,11 +1797,20 @@ fn a_commit_waits_for_the_projects_related_tests_command_to_run_on_the_change() 
     git(&repo, &["rm", "-q", "old.html"]);
     held("git commit -m 'Drop the old page'");
 
-    // From another folder, the script's own checkout counts.
-    let out = guard(w.path(), "(cd repo && node scripts/related-tests.ts)");
-    assert!(passes(&out), "{out:?}");
-    let out = guard(w.path(), "git -C repo commit -m 'Drop the old page'");
-    assert!(passes(&out), "{out:?}");
+    // From another folder, the script's own checkout counts, whatever runs it.
+    w.put("repo/scripts/related-tests.json", "{}\n");
+    for run in [
+        "(cd repo && node scripts/related-tests.ts)",
+        "cd repo && pnpm tsx scripts/related-tests.ts HEAD",
+        "cd repo && node --import tsx scripts/related-tests.ts",
+        "cd repo && bun run scripts/related-tests.ts",
+    ] {
+        let _ = std::fs::remove_file(repo.join(".git/related-tests-ran"));
+        let commit = "git -C repo commit -m 'Drop the old page'";
+        assert!(refused(&guard(w.path(), commit), RELATED), "{run}");
+        assert!(passes(&guard(w.path(), run)), "{run}");
+        assert!(passes(&guard(w.path(), commit)), "{run}");
+    }
 }
 
 #[test]

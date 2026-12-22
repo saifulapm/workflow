@@ -18,13 +18,17 @@ use crate::shell::{argv, program_name};
 const SCRIPT: &str = "related-tests";
 /// In the checkout's git folder, written when the script last ran.
 const STAMP: &str = "related-tests-ran";
-const RUNNERS: &[&str] = &["node", "tsx", "bun", "bash", "sh", "python3"];
+const EXTENSIONS: &[&str] = &["ts", "mts", "js", "mjs", "cjs", "sh", "py"];
+const RUNNERS: &[&str] = &[
+    "node", "tsx", "bun", "deno", "pnpm", "npm", "yarn", "bash", "sh", "python3",
+];
 
 pub fn refusal(call: &Call) -> Option<String> {
     if call.agent.is_some() {
         return None;
     }
-    let mut added = false;
+    // The changes this call stages before the commit.
+    let mut added: Vec<PathBuf> = Vec::new();
     for (here, argv) in placed(call) {
         if argv.first().map(|w| program_name(w)) != Some("git") {
             continue;
@@ -32,7 +36,9 @@ pub fn refusal(call: &Call) -> Option<String> {
         let Some((sub, at)) = git_call(&here, argv) else {
             continue;
         };
-        added |= sub == "add";
+        if sub == "add" {
+            added.extend(changed(&at, &added_paths(argv), true));
+        }
         if sub != "commit" {
             continue;
         }
@@ -43,9 +49,10 @@ pub fn refusal(call: &Call) -> Option<String> {
         let ran = stamp(&top)
             .and_then(|stamp| std::fs::metadata(stamp).ok())
             .and_then(|m| m.modified().ok());
-        let newest = committed(&at, argv, added)
+        let newest = committed(&at, argv, &added)
             .iter()
-            .filter_map(|path| changed_at(&top.join(path)))
+            .filter(|path| path.starts_with(&top))
+            .filter_map(|path| changed_at(path))
             .max();
         if newest.is_some() && newest > ran {
             return Some(format!(
@@ -60,20 +67,20 @@ pub fn refusal(call: &Call) -> Option<String> {
 /// Note each run of a project's script that `call` starts.
 pub fn record(call: &Call) {
     for (here, argv) in placed(call) {
-        let script = match argv {
-            [runner, args @ ..] if RUNNERS.contains(&program_name(runner)) => {
-                args.iter().find(|a| !a.starts_with('-'))
+        let runner = argv
+            .first()
+            .is_some_and(|w| RUNNERS.contains(&program_name(w)));
+        // The script is any word of a runner's, past its options and their
+        // values, or the program itself.
+        for word in argv.iter().take(if runner { argv.len() } else { 1 }) {
+            let path = resolve(&here, word);
+            if let Some(top) = path.parent().and_then(Path::parent)
+                && script_of(top).is_some_and(|script| top.join(script) == path)
+                && let Some(stamp) = stamp(top)
+            {
+                // Some bytes: an empty file written empty may keep its time.
+                let _ = std::fs::write(stamp, "ran\n");
             }
-            _ => argv.first(),
-        };
-        let Some(path) = script.map(|script| resolve(&here, script)) else {
-            continue;
-        };
-        if let Some(top) = path.parent().and_then(Path::parent)
-            && script_of(top).is_some_and(|script| top.join(script) == path)
-            && let Some(stamp) = stamp(top)
-        {
-            let _ = std::fs::write(stamp, "");
         }
     }
 }
@@ -107,8 +114,12 @@ fn script_of(top: &Path) -> Option<String> {
         .ok()?
         .flatten()
         .filter(|entry| entry.path().is_file())
-        .find(|entry| entry.path().file_stem().is_some_and(|stem| stem == SCRIPT))
-        .map(|entry| format!("scripts/{}", entry.file_name().to_string_lossy()))
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .find(|name| {
+            name.split_once('.')
+                .is_some_and(|(stem, ext)| stem == SCRIPT && EXTENSIONS.contains(&ext))
+        })
+        .map(|name| format!("scripts/{name}"))
 }
 
 fn stamp(top: &Path) -> Option<PathBuf> {
@@ -116,48 +127,91 @@ fn stamp(top: &Path) -> Option<PathBuf> {
     Some(Path::new(git.trim()).join(STAMP))
 }
 
-/// What the commit `argv` takes in `at`, by path from the top: what is
-/// staged, or every change with an `add` before it, or with `-a` or the paths
-/// it names, the changes of tracked files there.
-fn committed(at: &Path, argv: &[String], added: bool) -> Vec<String> {
+/// What the commit `argv` takes in `at`: the paths it names, or what is
+/// staged and what the call `added` before it, and with `-a` every change of
+/// a tracked file.
+fn committed(at: &Path, argv: &[String], added: &[PathBuf]) -> Vec<PathBuf> {
     let end = argv.iter().position(|w| w == "--").unwrap_or(argv.len());
-    let named = argv.get(end + 1..).unwrap_or_default();
-    let all = argv[..end].iter().any(|w| w == "--all" || is_short(w, 'a'));
-    let (mut args, before) = if added || all || !named.is_empty() {
-        let untracked = match added {
-            true => "--untracked-files=all",
-            false => "--untracked-files=no",
-        };
-        // Each path stands after its two status letters and a space.
-        let status = [
-            "--no-optional-locks",
-            "status",
-            "--porcelain",
-            "-z",
-            "--no-renames",
-            untracked,
-        ];
-        (status.to_vec(), 3)
-    } else {
-        let staged = ["diff", "--cached", "--name-only", "-z", "--no-renames"];
-        (staged.to_vec(), 0)
-    };
-    if !added && !named.is_empty() {
-        args.push("--");
-        args.extend(named.iter().map(String::as_str));
+    let named = paths(argv.get(end + 1..).unwrap_or_default());
+    if !named.is_empty() {
+        return changed(at, &named, true);
     }
-    Git::at(at)
-        .bytes(&args)
+    let staged = Git::at(at).bytes(&["diff", "--cached", "--name-only", "-z", "--no-renames"]);
+    let mut taken = from_top(at, &staged, 0);
+    taken.extend(added.iter().cloned());
+    if argv[..end].iter().any(|w| w == "--all" || takes_all(w)) {
+        taken.extend(changed(at, &[], false));
+    }
+    taken
+}
+
+/// The changed files under `paths` in `at`, or everywhere without one.
+fn changed(at: &Path, paths: &[&str], untracked: bool) -> Vec<PathBuf> {
+    let mut args = vec![
+        "--no-optional-locks",
+        "status",
+        "--porcelain",
+        "-z",
+        "--no-renames",
+        if untracked {
+            "--untracked-files=all"
+        } else {
+            "--untracked-files=no"
+        },
+        "--",
+    ];
+    args.extend(paths);
+    // Each path stands after its two status letters and a space.
+    from_top(at, &Git::at(at).bytes(&args), 3)
+}
+
+/// The paths of git's `-z` output, each after `before` bytes, from the
+/// checkout's top.
+fn from_top(at: &Path, listed: &[u8], before: usize) -> Vec<PathBuf> {
+    let Some(top) = checkout(at) else {
+        return Vec::new();
+    };
+    listed
         .split(|b| *b == 0)
         .filter_map(|entry| std::str::from_utf8(entry).ok()?.get(before..))
         .filter(|path| !path.is_empty())
-        .map(String::from)
+        .map(|path| top.join(path))
         .collect()
 }
 
-/// A bundle of short flags that holds `flag`, as `-am` holds `a`.
-fn is_short(word: &str, flag: char) -> bool {
-    word.starts_with('-') && !word.starts_with("--") && word.contains(flag)
+/// The paths `git add` names, none when it takes every change.
+fn added_paths(argv: &[String]) -> Vec<&str> {
+    let all = ["-A", "--all", "-u", "--update"];
+    let after = argv.iter().position(|w| w == "add").map_or(0, |at| at + 1);
+    match argv.iter().any(|w| all.contains(&w.as_str())) {
+        true => Vec::new(),
+        false => paths(&argv[after..]),
+    }
+}
+
+/// The paths among `words`, up to a redirection: git's own options and the
+/// file its output goes to are none.
+fn paths(words: &[String]) -> Vec<&str> {
+    words
+        .iter()
+        .map(String::as_str)
+        .take_while(|w| {
+            !w.trim_start_matches(|c: char| c.is_ascii_digit())
+                .starts_with(['>', '<', '&'])
+        })
+        .filter(|w| !w.starts_with('-'))
+        .collect()
+}
+
+/// Whether a bundle of short flags holds `-a`, as `-am` does, before a flag
+/// whose value is the rest of the word, as in `-mAdd`.
+fn takes_all(word: &str) -> bool {
+    word.starts_with('-')
+        && !word.starts_with("--")
+        && word
+            .chars()
+            .take_while(|c| !matches!(c, 'm' | 'F' | 'C' | 'c' | 't' | 'S' | 'u'))
+            .any(|c| c == 'a')
 }
 
 /// When `path` last changed; for one that is gone, when its folder did.

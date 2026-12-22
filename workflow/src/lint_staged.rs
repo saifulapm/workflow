@@ -59,9 +59,7 @@ pub fn check_staged(git: &Git, top: &Path, spec: &[String]) -> i32 {
     }
     let mut failed = false;
     for (dir, (tool, files)) in &apps {
-        let (name, lead) = LINTERS[*tool];
-        let bin = PathBuf::from(format!("node_modules/.bin/{name}"));
-        failed |= complains(dir, &bin, lead, files, "found errors in staged files");
+        failed |= lint(dir, LINTERS[*tool], files);
     }
     if failed { exit::FAILED } else { exit::OK }
 }
@@ -91,18 +89,9 @@ pub(crate) fn inside(top: &Path, dir: &Path, rel: &str) -> String {
         .to_string()
 }
 
-/// Run `bin`, a linter or a formatter's check, over `files` from `dir` and
-/// print all it says. True, after a line that says what it `found`, when it
-/// exits 1.
-pub(crate) fn complains(
-    dir: &Path,
-    bin: &Path,
-    lead: &[&str],
-    files: &[String],
-    found: &str,
-) -> bool {
-    let name = bin.file_name().unwrap_or_default().display();
-    let out = Command::new(bin)
+/// Run one linter over `files` from `dir`. True when it exits non-zero.
+fn lint(dir: &Path, (name, lead): (&str, &[&str]), files: &[String]) -> bool {
+    let out = Command::new(format!("node_modules/.bin/{name}"))
         .args(lead)
         .args(files)
         .current_dir(dir)
@@ -122,16 +111,18 @@ pub(crate) fn complains(
     }
     print!("{}", String::from_utf8_lossy(&out.stdout));
     eprint!("{}", String::from_utf8_lossy(&out.stderr));
-    // Each of them exits 1 on what it is there to find; eslint and oxfmt
-    // exit 2 on a config they cannot read, a broken install that must not
-    // block a commit.
+    // Each of the three exits 1 on lint errors; eslint exits 2 on a config
+    // it cannot read, a broken install that must not block a commit.
     if out.status.code() != Some(1) {
         warn(format!(
-            "hygiene: {name} could not run in {}; not checked",
+            "hygiene: {name} could not lint in {}; not checked",
             dir.display()
         ));
         return false;
     }
-    warn(format!("hygiene: {name} {found} ({})", dir.display()));
+    warn(format!(
+        "hygiene: {name} found errors in staged files ({})",
+        dir.display()
+    ));
     true
 }

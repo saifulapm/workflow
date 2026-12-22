@@ -9,9 +9,11 @@ use std::process::{Command, Output};
 use scratch::Scratch;
 
 /// Exits 1 naming any file that holds two spaces in a row, as oxfmt does for
-/// a file it would change, and records the folder it ran in.
+/// a file it would change, and records the folder it ran in. Text on stdin
+/// comes back formatted.
 const FAKE: &str = r#"
 pwd >"$(dirname "$0")/cwd"
+case $1 in --stdin-filepath=*) exec sed 's/  / /g' ;; esac
 [ "$1" = --check ] || exit 2
 status=0
 for f in "$@"; do
@@ -116,12 +118,33 @@ fn a_project_with_no_format_check_or_no_formatter_passes() {
     assert_eq!(out.status.code(), Some(0), "{}", all(&out));
 }
 
+/// The commit is made of the index: a file formatted on disk and not staged
+/// again still lands unformatted, and an edit left out of it does no harm.
+#[test]
+fn what_is_staged_counts_and_not_the_file_on_disk() {
+    let w = repo("fmt-partial");
+    w.put("package.json", CHECKED);
+    w.script("node_modules/.bin/oxfmt", FAKE);
+    w.put("a.ts", "const a  = 1\n");
+    git(&w, &["add", "a.ts"]);
+    w.put("a.ts", "const a = 1\n");
+    let out = hygiene(&w);
+    let text = all(&out);
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    assert!(text.contains("a.ts"), "{text}");
+
+    git(&w, &["add", "a.ts"]);
+    w.put("a.ts", "const a  = 2\n");
+    let out = hygiene(&w);
+    assert_eq!(out.status.code(), Some(0), "{}", all(&out));
+}
+
 #[test]
 fn a_formatter_that_cannot_run_passes_with_a_warning() {
-    // oxfmt exits 2 on a config it cannot load.
+    // oxfmt exits 1 on a config it cannot load, as on a file it would change.
     let w = repo("fmt-broken");
     w.put("package.json", CHECKED);
-    w.script("node_modules/.bin/oxfmt", "echo 'no config' >&2\nexit 2\n");
+    w.script("node_modules/.bin/oxfmt", "echo 'no config' >&2\nexit 1\n");
     w.put("a.ts", "const a  = 1\n");
     git(&w, &["add", "a.ts"]);
     let out = hygiene(&w);
