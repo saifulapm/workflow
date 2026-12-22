@@ -662,9 +662,46 @@ fn a_thread_that_wrote_its_last_handoff_and_still_lands_keeps_the_turn() {
     );
 }
 
+/// A thread woken the next day may take the turn before its run is recorded
+/// again: palmshop's lost it so to the nuc in the middle of its verify.
+#[test]
+fn a_thread_with_an_old_record_keeps_a_turn_it_took_since() {
+    let w = thread_holds("turn-thread-woken", 30);
+
+    assert_eq!(
+        turned(&w, "nuc", "m55-b", "take", 3),
+        "turn: held by cloud session_01A\n"
+    );
+}
+
+/// The turn origin holds, as if taken `hours` ago.
+fn age_turn(w: &World, hours: i64) {
+    let origin = w.work.at("origin.git");
+    let old = w.git(&origin, &["log", "-1", "--format=%B", "turn/gamma"]);
+    let then = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(hours);
+    let message: Vec<String> = old
+        .lines()
+        .map(|line| match line.starts_with("taken:") {
+            true => format!("taken: {then}"),
+            false => line.to_string(),
+        })
+        .collect();
+    let aged = w.git(
+        &origin,
+        &[
+            "commit-tree",
+            "turn/gamma^{tree}",
+            "-m",
+            &message.join("\n"),
+        ],
+    );
+    w.git(&origin, &["update-ref", "refs/heads/turn/gamma", &aged]);
+}
+
 #[test]
 fn a_thread_silent_past_its_6_hours_loses_the_turn() {
     let w = thread_holds("turn-thread-silent", 8);
+    age_turn(&w, 8);
 
     assert_eq!(
         turned(&w, "nuc", "m55-b", "take", 0),

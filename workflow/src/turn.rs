@@ -244,7 +244,9 @@ enum Run {
 
 /// The thread that holds `turn`, from its record in the store: no hub answers
 /// for a cloud machine. One whose milestone another thread took up is dead,
-/// and so is one past the hours a thread runs. A handoff says nothing here,
+/// and so is one past the hours a thread runs, from its record or from this
+/// turn, whichever came later: a thread woken the next day may take the turn
+/// before its run is recorded again. A handoff says nothing here,
 /// since a thread writes its last one right before it lands; a park frees the
 /// turn in [`parked`].
 fn thread_of(turn: &Turn, project: &str) -> Run {
@@ -254,12 +256,14 @@ fn thread_of(turn: &Turn, project: &str) -> Run {
     let Some(run) = run else {
         return Run::Unknown;
     };
-    let since = run.since.as_deref().and_then(|at| at.parse().ok());
-    match since {
-        _ if run.id != turn.run => Run::Dead,
-        Some(since) if !cloud::within(since, jiff::Timestamp::now()) => Run::Dead,
-        Some(_) => Run::Live,
-        None => Run::Unknown,
+    if run.id != turn.run {
+        return Run::Dead;
+    }
+    let recorded = run.since.as_deref().and_then(|at| at.parse().ok());
+    let seen = recorded.map_or(turn.taken, |at: jiff::Timestamp| at.max(turn.taken));
+    match cloud::within(seen, jiff::Timestamp::now()) {
+        true => Run::Live,
+        false => Run::Dead,
     }
 }
 
