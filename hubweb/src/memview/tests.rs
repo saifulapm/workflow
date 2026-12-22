@@ -413,10 +413,16 @@ fn the_projects_listing_names_each_milestones_runner() {
     assert_eq!(p["runners"], json!([]), "{p}");
 
     let record = format!("projects/{ALPHA}/project.toml");
-    let on = store.0[&record].clone() + "parallel = \"on\"\n";
+    let on = store.0[&record].clone()
+        + "runner = \"cloud session_4\"\nrunner_earlier = \"session_2 session_3\"\nparallel = \"on\"\n";
     store.0.insert(record, on);
     let p = listed(&store);
     assert_eq!(p["parallel"], true, "{p}");
+    assert_eq!(
+        p["runner"]["earlier"],
+        json!(["session_2", "session_3"]),
+        "{p}"
+    );
     let runners = p["runners"].as_array().unwrap();
     let named: Vec<String> = runners
         .iter()

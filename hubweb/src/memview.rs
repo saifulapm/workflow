@@ -582,6 +582,11 @@ impl<F: Files> View<'_, F> {
                 "milestone": p.declared("runner_milestone"),
                 "account": p.declared("runner_account"),
                 "first": p.declared("runner_first"),
+                "earlier": p
+                    .declared("runner_earlier")
+                    .unwrap_or_default()
+                    .split_whitespace()
+                    .collect::<Vec<_>>(),
             }),
             None => Value::Null,
         };

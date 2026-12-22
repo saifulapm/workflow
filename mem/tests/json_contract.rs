@@ -712,3 +712,66 @@ fn every_project_key_mem_lists_is_one_memview_lists_too() {
         .collect();
     assert!(missing.is_empty(), "memview never names {missing:?}");
 }
+
+/// The keys of each object memview.rs writes with a `machine`, a project's
+/// `runner` and a row of its `runners`, the first of them the shorter.
+fn memview_runner_keys() -> Vec<BTreeSet<String>> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../hubweb/src/memview.rs");
+    let source = std::fs::read_to_string(path).unwrap();
+    let mut found: Vec<BTreeSet<String>> = source
+        .split("json!({")
+        .skip(1)
+        .map(|rest| {
+            let mut open = 1;
+            let end = rest.find(|c: char| {
+                open += i32::from(c == '{') - i32::from(c == '}');
+                open == 0
+            });
+            &rest[..end.unwrap()]
+        })
+        .filter(|object| object.contains("\"machine\":"))
+        .map(|object| {
+            object
+                .lines()
+                .filter_map(|line| line.trim().strip_prefix('"')?.split_once("\":"))
+                .map(|(key, _)| key.to_string())
+                .collect()
+        })
+        .collect();
+    found.sort_by_key(BTreeSet::len);
+    found
+}
+
+/// The same gap one level down: `runners` rows gained three keys that
+/// memview did not, and only t144 said so, at the end of a 33 minute suite.
+/// The rows are mem's own, held to the schema on the way.
+#[test]
+fn every_key_of_a_runner_is_one_memview_gives_too() {
+    let (w, repo) = populated("json-contract-runner");
+    let set = |args: &[&str]| {
+        let out = mem_env(&w, &repo, args, &[("MEM_SYNC_CMD", "true")]);
+        assert_eq!(code(&out), 0, "{args:?}: {out:?}");
+    };
+    let row = || {
+        let out = validate("projects.json", &mem(&w, &repo, &["projects", "--json"]));
+        out["projects"][0].clone()
+    };
+    let keys = |object: &Value| -> BTreeSet<String> {
+        let object = object.as_object().unwrap_or_else(|| panic!("{object}"));
+        object.keys().cloned().collect()
+    };
+    set(&["project", "set", "runner", "mini", "thing-1"]);
+    let runner = keys(&row()["runner"]);
+    set(&["project", "set", "parallel", "on"]);
+    set(&[
+        "project",
+        "set",
+        "runner",
+        "mini",
+        "thing-2",
+        "--milestone",
+        "m1-auth",
+    ]);
+    let runners = keys(&row()["runners"][0]);
+    assert_eq!(memview_runner_keys(), [runner, runners]);
+}

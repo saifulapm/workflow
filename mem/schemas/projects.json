@@ -233,7 +233,15 @@
                 "machine",
                 "id",
                 "since",
-                "milestone"
+                "first",
+                "earlier",
+                "account",
+                "milestone",
+                "landed",
+                "plan_ticked",
+                "plan_total",
+                "handoff",
+                "handoff_at"
               ],
               "additionalProperties": false,
               "properties": {
@@ -246,8 +254,53 @@
                 "since": {
                   "type": "string"
                 },
+                "first": {
+                  "description": "The run's first start, as in `runner`.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "earlier": {
+                  "description": "The threads that ran this milestone before the one recorded, oldest first.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "account": {
+                  "description": "The claude.ai account a cloud run's Project runs on; null when none was recorded, and for a device's run.",
+                  "enum": [
+                    "work",
+                    "main",
+                    null
+                  ]
+                },
                 "milestone": {
                   "type": "string"
+                },
+                "landed": {
+                  "description": "Whether the roadmap has the milestone ticked.",
+                  "type": "boolean"
+                },
+                "plan_ticked": {
+                  "type": "integer"
+                },
+                "plan_total": {
+                  "type": "integer"
+                },
+                "handoff": {
+                  "description": "The first line of the milestone's own latest handoff.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "handoff_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               }
             }
