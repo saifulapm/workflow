@@ -174,7 +174,7 @@ printf 'fn  main( ){}\n' >src/lib.rs
 git add Cargo.toml src/lib.rs
 run env WORKFLOW_AGENT=1 git -c core.hooksPath="$HOOKS" commit -m 'Add the crate'
 isnt "$RC" 0 'rustfmt: an unformatted staged .rs file blocks the commit'
-like "$OUT" 'hook: src/lib\.rs is not rustfmt-clean; run cargo fmt --manifest-path .*/Cargo\.toml' 'rustfmt: the refusal names the file and the fix'
+like "$OUT" 'hygiene: src/lib\.rs is not rustfmt-clean; run cargo fmt --manifest-path .*/Cargo\.toml' 'rustfmt: the refusal names the file and the fix'
 
 printf 'fn main() {}\n' >src/lib.rs
 git add src/lib.rs

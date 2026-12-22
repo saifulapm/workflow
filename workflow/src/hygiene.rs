@@ -672,7 +672,7 @@ pub struct Scope<'a> {
 
 pub fn cmd_hygiene(scope: Scope, path: Option<&Path>, json: bool, fix_it: bool) -> i32 {
     let mut report = Report::default();
-    let mut lint_failed = false;
+    let mut staged_failed = false;
     if let Some(file) = scope.message {
         let Ok(raw) = std::fs::read_to_string(file) else {
             warn(format!("hygiene: cannot read {}", file.display()));
@@ -699,7 +699,9 @@ pub fn cmd_hygiene(scope: Scope, path: Option<&Path>, json: bool, fix_it: bool) 
         if scope.staged {
             scan_staged(&git, &spec, &globs, &mut report);
             scan_pnpm_store(&top, &mut report);
-            lint_failed = crate::lint_staged::check_staged(&git, &top, &spec) == exit::FAILED;
+            let lint = crate::lint_staged::check_staged(&git, &top, &spec);
+            let fmt = crate::fmt_staged::check_staged(&git, &top, &spec);
+            staged_failed = lint == exit::FAILED || fmt == exit::FAILED;
         }
         if scope.tree || sweep {
             scan_tree(&git, &top, &spec, &globs, &mut report);
@@ -709,7 +711,7 @@ pub fn cmd_hygiene(scope: Scope, path: Option<&Path>, json: bool, fix_it: bool) 
         }
     }
     report.print(json);
-    if lint_failed || report.hard() {
+    if staged_failed || report.hard() {
         exit::FAILED
     } else {
         exit::OK

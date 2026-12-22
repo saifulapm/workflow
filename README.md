@@ -94,7 +94,9 @@ line. A message also fails on a subject over 72 characters and on a bare
 task id. The soft tier only warns, on messages.
 
 The pre-commit hook runs the hygiene check on the staged diff, and
-commit-msg checks the message. Neither runs the test suite.
+commit-msg checks the message. The check also runs the project's own linter,
+rustfmt, and oxfmt where a script checks with it, over the staged files.
+Neither hook runs the test suite.
 `WORKFLOW_HYGIENE=skip git commit` lets a person's commit through with a
 warning. Nothing clears the hard tier for an agent. A project exempts test
 fixtures with `mem project set hygiene-exempt "tests/**"`.

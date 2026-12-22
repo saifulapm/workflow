@@ -1,52 +1,83 @@
-//! The pre-commit rustfmt check. A commit that lands unformatted Rust turns a
-//! crate's `cargo fmt --check` red for whoever builds next, so the hook runs
-//! rustfmt over what is staged.
+//! The staged format check. A commit that lands an unformatted file turns the
+//! project's own format check red for whoever builds next, or a whole verify
+//! after its last test. A new file is in no `git diff --name-only`, so a list
+//! made by hand misses it: this reads what is staged.
 //!
-//! It reads the staged blob (`git show :<path>`), not the work tree, because
-//! the commit is made of the index. It runs from the crate's folder so a
-//! `rustfmt.toml` there applies, and it fails open: no rustfmt on PATH means
-//! no check.
+//! Rust is read from the staged blob (`git show :<path>`), not the work tree,
+//! because the commit is made of the index, and rustfmt runs from the crate's
+//! folder so a `rustfmt.toml` there applies. Everything else goes to oxfmt as
+//! work-tree files, which its config's ignore patterns name, and only in a
+//! package whose scripts check with it: one merely installed is no rule of
+//! the project's. Both fail open: no formatter means no check.
 
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::gitcmd::Git;
+use crate::lint_staged::{complains, inside, staged};
 use crate::{exit, warn};
 
-/// Check every staged `.rs` file. Prints a line for each one that rustfmt
-/// would change and returns `exit::FAILED`, or `exit::OK`.
-pub fn check_staged() -> i32 {
-    let git = Git::here();
-    let Some(top) = git.toplevel() else {
-        return exit::OK;
-    };
-    let names = git.bytes(&[
-        "diff",
-        "--cached",
-        "--name-only",
-        "--diff-filter=ACMR",
-        "-z",
-    ]);
+/// Check every staged file under `spec` (a pathspec, or none). Names each one
+/// a formatter would change and returns `exit::FAILED`, or `exit::OK`.
+pub fn check_staged(git: &Git, top: &Path, spec: &[String]) -> i32 {
     let mut failed = false;
-    for name in names.split(|b| *b == 0).filter(|n| !n.is_empty()) {
-        let Ok(rel) = std::str::from_utf8(name) else {
-            continue;
-        };
+    let mut packages: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
+    for rel in &staged(git, spec) {
         if !rel.ends_with(".rs") {
+            if let Some(dir) = checked_package(top, rel) {
+                let file = inside(top, &dir, rel);
+                packages.entry(dir).or_default().push(file);
+            }
             continue;
         }
         let blob = git.bytes(&["show", &format!(":{rel}")]);
-        let (dir, edition) = crate_of(&top, rel);
+        let (dir, edition) = crate_of(top, rel);
         if unformatted(&blob, &dir, &edition) == Some(true) {
             warn(format!(
-                "hook: {rel} is not rustfmt-clean; run cargo fmt --manifest-path {}/Cargo.toml",
+                "hygiene: {rel} is not rustfmt-clean; run cargo fmt --manifest-path {}/Cargo.toml",
                 dir.display()
             ));
             failed = true;
         }
     }
+    for (dir, files) in &packages {
+        let Some(bin) = dir
+            .ancestors()
+            .take_while(|d| d.starts_with(top))
+            .map(|d| d.join("node_modules/.bin/oxfmt"))
+            .find(|bin| bin.is_file())
+        else {
+            continue;
+        };
+        // Files the project's config ignores are no error.
+        let lead = ["--check", "--no-error-on-unmatched-pattern"];
+        failed |= complains(dir, &bin, &lead, files, "would change staged files");
+    }
     if failed { exit::FAILED } else { exit::OK }
+}
+
+/// The folder of the nearest package.json above `rel` with a script that
+/// checks with oxfmt: a package with a check of its own keeps its own config.
+fn checked_package(top: &Path, rel: &str) -> Option<PathBuf> {
+    top.join(rel)
+        .ancestors()
+        .skip(1)
+        .take_while(|dir| dir.starts_with(top))
+        .find(|dir| {
+            std::fs::read(dir.join("package.json"))
+                .ok()
+                .and_then(|text| serde_json::from_slice::<serde_json::Value>(&text).ok())
+                .and_then(|package| package["scripts"].as_object().cloned())
+                .is_some_and(|scripts| {
+                    scripts
+                        .values()
+                        .filter_map(|script| script.as_str())
+                        .any(|script| script.contains("oxfmt --check"))
+                })
+        })
+        .map(Path::to_path_buf)
 }
 
 /// The folder of the nearest Cargo.toml above `rel` (the repo top when there is

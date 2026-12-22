@@ -47,7 +47,8 @@ project key hygiene-exempt names are not read for content.
 With no mode the whole tracked tree and the last 200 commits are read."
     )]
     Hygiene {
-        /// The staged paths and the lines they add.
+        /// The staged paths and the lines they add, with the project's own
+        /// linter and format check over them.
         #[arg(long)]
         staged: bool,
         /// Every tracked file.
