@@ -20,6 +20,7 @@ mod mem_text;
 mod pkill;
 mod playwright;
 mod pnpm;
+mod quota;
 mod rm;
 mod sha;
 mod snapshot;
@@ -118,8 +119,25 @@ pub fn cmd_guard_bash() -> i32 {
             record("bash", command, call.cwd);
             code
         }
-        None => exit::OK,
+        None => {
+            if let Some(warning) = quota::warning(&call) {
+                tell(&warning);
+            }
+            exit::OK
+        }
     }
+}
+
+/// Put `text` in the agent's context beside the call's result. It carries no
+/// decision, which would settle a permission the call still needs.
+fn tell(text: &str) {
+    let said = serde_json::json!({
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "additionalContext": text,
+        }
+    });
+    println!("{said}");
 }
 
 /// `workflow guard edit`, the PreToolUse hook on Edit, Write and

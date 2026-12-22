@@ -47,6 +47,7 @@ fn hook(check: &str, cwd: &Path, input: serde_json::Value) -> Output {
         .env("HOME", cwd)
         .env("WORKFLOW_PROC", "/nonexistent")
         .env("WORKFLOW_DF", "true")
+        .env("WORKFLOW_QUOTA", "true")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

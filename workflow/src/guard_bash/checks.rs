@@ -92,6 +92,33 @@ pub fn is_check(argv: &[String]) -> bool {
     }
 }
 
+/// Whether `argv` runs tests, all or some: a runner by name, `cargo test`,
+/// this repo's scripts, or a package manager's, turbo's or composer's `test`
+/// or `test:<some>` script.
+pub fn runs_tests(argv: &[String]) -> bool {
+    let Some((program, args)) = program(argv) else {
+        return false;
+    };
+    if args.iter().any(|a| WATCHING.contains(&a.as_str())) {
+        return false;
+    }
+    let tests = |word: &&str| *word == "test" || word.starts_with("test:");
+    let words = positional(args);
+    match tool(program) {
+        "vitest" | "jest" | "pest" | "phpunit" | "pytest" => true,
+        _ if program.ends_with("tests/run.sh") || program.ends_with("tests/suite.sh") => true,
+        "workflow" => words == ["turn", "verify"],
+        "cargo" | "composer" => words.first().is_some_and(tests),
+        "turbo" => words.iter().any(tests),
+        name if MANAGERS.contains(&name) => match words.as_slice() {
+            ["turbo", rest @ ..] => rest.iter().any(tests),
+            ["run", script, ..] | [script, ..] => tests(script),
+            [] => false,
+        },
+        _ => false,
+    }
+}
+
 /// The flags that narrow a run to some of its tests.
 const NARROWING: &[&str] = &[
     "--test",

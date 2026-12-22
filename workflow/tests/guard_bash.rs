@@ -22,15 +22,15 @@ fn guard_home(cwd: &Path, home: &Path, command: &str) -> Output {
         cwd,
         home,
         Path::new("/nonexistent"),
-        Path::new("true"),
+        Path::new("/nonexistent/df"),
         command,
     )
 }
 
-/// The guard on a machine whose /proc is `proc` and whose df is `df`. A
-/// proc folder that is not there and a df that prints nothing are a machine
-/// the whole-suite rule knows nothing of, so it refuses nothing: the other
-/// tests never read the machine they run on.
+/// The guard on a machine whose /proc is `proc` and whose df is `df`, with
+/// its quota and du beside it. Where they are not there it is a machine the
+/// guard knows nothing of, so it holds nothing back: the other tests never
+/// read the machine they run on.
 fn guard_machine(cwd: &Path, home: &Path, proc: &Path, df: &Path, command: &str) -> Output {
     let input = json!({
         "hook_event_name": "PreToolUse",
@@ -44,6 +44,9 @@ fn guard_machine(cwd: &Path, home: &Path, proc: &Path, df: &Path, command: &str)
         .env("HOME", home)
         .env("WORKFLOW_PROC", proc)
         .env("WORKFLOW_DF", df)
+        .env("WORKFLOW_QUOTA", df.with_file_name("quota"))
+        .env("WORKFLOW_DU", df.with_file_name("du"))
+        .env_remove("TMPDIR")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -618,6 +621,7 @@ fn guard_as(cwd: &Path, agent: &str, command: &str) -> Output {
         .env("HOME", cwd)
         .env("WORKFLOW_PROC", "/nonexistent")
         .env("WORKFLOW_DF", "true")
+        .env("WORKFLOW_QUOTA", "true")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1343,6 +1347,7 @@ fn guard_with_mem(check: &str, input: serde_json::Value, mem: &Path) -> Output {
         .env("HOME", "/nonexistent")
         .env("WORKFLOW_PROC", "/nonexistent")
         .env("WORKFLOW_DF", "true")
+        .env("WORKFLOW_QUOTA", "true")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1703,6 +1708,93 @@ fn a_whole_suite_runs_on_a_quiet_machine_and_beside_an_old_walk() {
         let out = on(&w, &repo, command);
         assert!(passes(&out), "{command:?}: {out:?}");
     }
+}
+
+/// `bin/quota` and `bin/du` as they print for a user with `left_kb` of a 6 GB
+/// quota on /tmp left, 3.3 GB of it held by one project's sessions.
+fn quota(w: &Scratch, left_kb: u64) {
+    let limit = 6 * GB;
+    let used = limit - left_kb;
+    // Over its quota, a user's blocks carry a star and quota exits 1.
+    w.script(
+        "bin/quota",
+        &format!(
+            "echo 'Disk quotas for user me (uid 1000): '\n\
+             echo '     Filesystem  blocks   quota   limit   grace   files   quota   limit   grace'\n\
+             echo '          tmpfs {used}* {limit} {limit}       0    3507       0       0       0'\nexit 1\n"
+        ),
+    );
+    w.script(
+        "bin/du",
+        "printf '%s\\t%s\\n' 40 /tmp/claude-1000/-shop/a 3460300 /tmp/claude-1000/-shop \\\n\
+         1048576 /tmp/claude-1000/-docs 4508876 /tmp/claude-1000 900000 /tmp/checkout-x \\\n\
+         12 /tmp/checkout-x/src 100 /tmp/small 5408988 /tmp",
+    );
+}
+
+/// What the guard tells the agent beside the result of a call it lets run.
+fn told(out: &Output) -> String {
+    assert!(out.status.success(), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    if out.stdout.is_empty() {
+        return String::new();
+    }
+    let said: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let said = &said["hookSpecificOutput"];
+    assert_eq!(said["hookEventName"], "PreToolUse", "{out:?}");
+    // A decision would settle the permission the call still needs.
+    assert!(said.get("permissionDecision").is_none(), "{out:?}");
+    said["additionalContext"].as_str().unwrap().to_string()
+}
+
+/// A suite that had passed went red in six files with SQLITE_IOERR_WRITE,
+/// and df showed room: the user's quota was full of other sessions' scratch.
+#[test]
+fn a_test_run_with_little_of_the_tmp_quota_left_is_told_so() {
+    let w = Scratch::new("guard-bash-quota");
+    let repo = repo(&w);
+    machine(&w, 8 * GB, 8 * GB);
+    quota(&w, GB + GB / 2);
+    for command in [
+        "pnpm test:slow",
+        "pnpm --filter @ebdfy/api test:slow",
+        "node_modules/.bin/vitest run a.test.ts",
+        "cargo test --target-dir /r/target --test guard_bash > ~/.cache/t.log 2>&1",
+        "bash tests/suite.sh",
+        "bash tests/run.sh t143",
+        "TMPDIR=/tmp/mine composer test -- --filter=cart",
+        "workflow turn verify",
+    ] {
+        let said = told(&on(&w, &repo, command));
+        for part in ["1.5 GB", "6.0 GB", "TMPDIR"] {
+            assert!(said.contains(part), "{command:?} lacks {part}: {said}");
+        }
+        let largest = "3.3 GB /tmp/claude-1000/-shop, 1.0 GB /tmp/claude-1000/-docs, \
+                       0.9 GB /tmp/checkout-x";
+        assert!(said.contains(largest), "{command:?}: {said}");
+        assert!(!said.contains("/tmp/small"), "{command:?}: {said}");
+    }
+    for command in [
+        "ls",
+        "pnpm run typecheck",
+        "node_modules/.bin/vitest --watch",
+        "grep -rn 'pnpm test' .",
+        "TMPDIR=~/.cache/w1 pnpm test:slow",
+        "export TMPDIR=/dev/shm/mine; pnpm test:slow",
+    ] {
+        assert_eq!(told(&on(&w, &repo, command)), "", "{command:?}");
+    }
+
+    quota(&w, 2 * GB);
+    assert_eq!(told(&on(&w, &repo, "pnpm test:slow")), "");
+    // No quota on this machine, or no tool that reads one.
+    w.script(
+        "bin/quota",
+        "echo 'Disk quotas for user me (uid 1000): none'\n",
+    );
+    assert_eq!(told(&on(&w, &repo, "pnpm test:slow")), "");
+    std::fs::remove_file(w.at("bin/quota")).unwrap();
+    assert_eq!(told(&on(&w, &repo, "pnpm test:slow")), "");
 }
 
 #[test]

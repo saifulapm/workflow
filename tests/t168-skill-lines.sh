@@ -36,7 +36,7 @@ echo '/dev/sda1 485673984 337363468 143408308 71% /home'
 EOF
 mkdir -p "$T_TMP/proc"
 echo 'MemAvailable: 33554432 kB' >"$T_TMP/proc/meminfo"
-export WORKFLOW_DF=$T_TMP/bin/df WORKFLOW_PROC=$T_TMP/proc
+export WORKFLOW_DF=$T_TMP/bin/df WORKFLOW_PROC=$T_TMP/proc WORKFLOW_QUOTA=true
 
 # --- what stands before an orchestrator starts ------------------------------
 slug=checks-next
