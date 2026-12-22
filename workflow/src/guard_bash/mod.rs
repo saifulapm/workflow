@@ -21,6 +21,7 @@ mod pkill;
 mod playwright;
 mod pnpm;
 mod quota;
+mod related;
 mod rm;
 mod sha;
 mod snapshot;
@@ -111,6 +112,7 @@ pub fn cmd_guard_bash() -> i32 {
         .map(String::from)
         .or_else(|| subject::refusal(&call))
         .or_else(|| sha::refusal(&call))
+        .or_else(|| related::refusal(&call))
         .or_else(|| whole_suite::refusal(&call))
         .or_else(|| pnpm::refusal(&call));
     match refusal {
@@ -120,6 +122,7 @@ pub fn cmd_guard_bash() -> i32 {
             code
         }
         None => {
+            related::record(&call);
             if let Some(warning) = quota::warning(&call) {
                 tell(&warning);
             }

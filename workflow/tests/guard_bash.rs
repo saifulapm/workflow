@@ -1710,6 +1710,102 @@ fn a_whole_suite_runs_on_a_quiet_machine_and_beside_an_old_walk() {
     }
 }
 
+/// Sets a file's times `minutes` back, so an edit after it is newer.
+fn age(path: &Path, minutes: u32) {
+    let done = std::process::Command::new("touch")
+        .args(["-d", &format!("{minutes} minutes ago")])
+        .arg(path)
+        .status()
+        .unwrap();
+    assert!(done.success());
+}
+
+const RELATED: &str = "scripts/related-tests.ts";
+
+/// A solo commit changed the 404 page and ran seven chosen test files; the
+/// one that pinned the old page went red in the wave run.
+#[test]
+fn a_commit_waits_for_the_projects_related_tests_command_to_run_on_the_change() {
+    let w = Scratch::new("guard-bash-related");
+    let repo = repo(&w);
+    w.put("repo/scripts/related-tests.ts", "// prints test files\n");
+    w.put("repo/404.html", "gone\n");
+    w.put("repo/old.html", "old\n");
+    git(&repo, &["add", "."]);
+    git(
+        &repo,
+        &[
+            "-c",
+            "user.name=a",
+            "-c",
+            "user.email=a@b.c",
+            "commit",
+            "-qm",
+            "Start",
+        ],
+    );
+    let run = "node scripts/related-tests.ts HEAD";
+    let held = |command: &str| {
+        let out = guard(&repo, command);
+        assert!(refused(&out, RELATED), "{command:?}: {out:?}");
+    };
+    let free = |command: &str| {
+        let out = guard(&repo, command);
+        assert!(passes(&out), "{command:?}: {out:?}");
+    };
+
+    // Nothing to commit is nothing to run it on.
+    free("git commit --amend -m 'Say it better'");
+    w.put("repo/404.html", "not here\n");
+    held("git commit -am 'Reword the 404 page'");
+    held("git add 404.html && git commit -m 'Reword the 404 page'");
+    held("git commit -m 'Reword the 404 page' -- 404.html");
+    git(&repo, &["add", "404.html"]);
+    held("git commit -m 'Reword the 404 page'");
+    // Reading the script, or running it elsewhere, is no run on this change.
+    free("cat scripts/related-tests.ts");
+    held("git commit -m 'Reword the 404 page'");
+    // In one call nobody read what it printed.
+    held(&format!("{run}; git commit -m 'Reword the 404 page'"));
+    held("git commit -m 'Reword the 404 page'");
+
+    age(&repo.join("404.html"), 5);
+    free(run);
+    free("git commit -m 'Reword the 404 page'");
+    free("git commit -am 'Reword the 404 page'");
+
+    // An edit after the run, and a file removed after it, want another.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    w.put("repo/404.html", "nowhere\n");
+    git(&repo, &["add", "404.html"]);
+    held("git commit -m 'Reword the 404 page'");
+    free(run);
+    free("git commit -m 'Reword the 404 page'");
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    git(&repo, &["rm", "-q", "old.html"]);
+    held("git commit -m 'Drop the old page'");
+
+    // From another folder, the script's own checkout counts.
+    let out = guard(w.path(), "(cd repo && node scripts/related-tests.ts)");
+    assert!(passes(&out), "{out:?}");
+    let out = guard(w.path(), "git -C repo commit -m 'Drop the old page'");
+    assert!(passes(&out), "{out:?}");
+}
+
+#[test]
+fn a_subagents_commit_and_one_in_a_project_without_the_command_run() {
+    let w = Scratch::new("guard-bash-related-none");
+    let repo = repo(&w);
+    w.put("repo/a.ts", "1\n");
+    git(&repo, &["add", "a.ts"]);
+    let out = guard(&repo, "git commit -m 'Add a'");
+    assert!(passes(&out), "{out:?}");
+    // The orchestrator lists them for a subagent's branch before it lands.
+    w.put("repo/scripts/related-tests.ts", "// prints test files\n");
+    let out = guard_as(&repo, "implementer", "git commit -m 'Add a'");
+    assert!(passes(&out), "{out:?}");
+}
+
 /// `bin/quota` and `bin/du` as they print for a user with `left_kb` of a 6 GB
 /// quota on /tmp left, 3.3 GB of it held by one project's sessions.
 fn quota(w: &Scratch, left_kb: u64) {
