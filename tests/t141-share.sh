@@ -131,7 +131,8 @@ for (let n = 0; n < 9; n++) {
 }
 a.send({ t: "write", id: "01AFTER", path: "projects/P1/items/01AFTER.md", base: null, body: "after" });
 await a.next();
-while (await b.next(500)) {}
+// Up to the last of them, not to a pause: a busy machine makes pauses.
+for (let m = await b.next(10000); m && m.id !== "01AFTER"; m = await b.next(10000)) {}
 const f = open("vm", 0);
 await f.ready;
 f.send({ t: "write", id: "01LATE", path: "projects/P1/items/01LATE.md", base: null, body: "late" });

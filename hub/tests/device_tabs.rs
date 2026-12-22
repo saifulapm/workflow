@@ -272,6 +272,15 @@ fn tab(group: &str, url: &str) -> (String, String) {
     (group.to_string(), url.to_string())
 }
 
+/// Waits until the hub's sweep has done what `done` looks for: a loaded
+/// machine takes longer over it than any fixed sleep.
+fn swept(rig: &Rig, done: impl Fn(&Rig) -> bool) {
+    let until = std::time::Instant::now() + Duration::from_secs(30);
+    while !done(rig) && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 #[test]
 fn a_session_s_first_goto_loads_in_a_tab_of_its_own() {
     let rig = rig();
@@ -395,7 +404,7 @@ fn an_idle_session_list_no_longer_names_loses_its_tabs() {
     let rig = rig_env(&[("HUB_DEVICE_IDLE_MS", "1000")]);
     rig.browser("s1", &["goto", "https://a.test"]);
     rig.daemon_gone("s1");
-    std::thread::sleep(Duration::from_secs(3));
+    swept(&rig, |rig| rig.strip().len() == 1);
     assert_eq!(rig.strip(), vec![tab("saiful", "https://his.test/")]);
 }
 
@@ -430,7 +439,9 @@ fn a_session_idle_past_the_limit_loses_its_tabs() {
     rig.browser("s1", &["tab-new", "https://b.test"]);
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(rig.strip().len(), 3, "{:?}", rig.strip());
-    std::thread::sleep(Duration::from_secs(3));
+    swept(&rig, |rig| {
+        rig.calls().last().is_some_and(|c| c == "-s=s1 detach")
+    });
     assert_eq!(rig.strip(), vec![tab("saiful", "https://his.test/")]);
     assert_eq!(rig.calls().last().unwrap(), "-s=s1 detach");
 }
@@ -671,7 +682,7 @@ fn a_detach_names_the_tab_that_stayed_open_and_the_sweep_closes_it() {
     );
     assert!(!rig.calls().iter().any(|c| c == "-s=s1 detach"));
     rig.close_leaves("https://example.com/?k2", false);
-    std::thread::sleep(Duration::from_secs(2));
+    swept(&rig, |rig| rig.calls().iter().any(|c| c == "-s=s1 detach"));
     assert_eq!(rig.strip(), vec![tab("saiful", "https://his.test/")]);
     assert!(rig.calls().iter().any(|c| c == "-s=s1 detach"));
 }
@@ -865,7 +876,7 @@ fn a_cloud_run_s_close_leaves_a_local_walk_working() {
     rig.browser("cse_01Abc", &["goto", "https://a.test"]);
     rig.browser("local-mini", &["goto", "https://b.test"]);
     rig.cloud_run("m2", Some("parked: waiting on q1"));
-    std::thread::sleep(Duration::from_secs(2));
+    swept(&rig, |rig| rig.strip().len() == 2);
     assert_eq!(
         rig.strip(),
         vec![
@@ -1054,7 +1065,9 @@ fn a_session_whose_join_could_not_open_its_tab_is_still_swept() {
     let answer = rig.call("s1", &["goto", "https://a.test"]);
     assert_eq!(answer["exit"], 1, "{answer}");
     restore(&rig, real);
-    std::thread::sleep(Duration::from_secs(3));
+    swept(&rig, |rig| {
+        rig.calls().last().is_some_and(|c| c == "-s=s1 detach")
+    });
     assert_eq!(rig.calls().last().unwrap(), "-s=s1 detach");
 }
 
