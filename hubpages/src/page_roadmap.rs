@@ -42,12 +42,14 @@ pub fn roadmap_rows(text: &str) -> Vec<MilestoneRow> {
             }
             continue;
         };
-        // The order a milestone runs in is not the reader's business, so
-        // `[after: ...]` is dropped from the title.
+        // How a milestone is ordered and grouped is not the reader's business,
+        // so `[after: ...]` and `[solo]` are dropped from the title's end.
         let rest = match rest.rfind("[after:") {
             Some(at) if rest.trim_end().ends_with(']') => &rest[..at],
             _ => rest,
-        };
+        }
+        .trim_end();
+        let rest = rest.strip_suffix("[solo]").unwrap_or(rest);
         let (slug, title) = rest
             .trim()
             .split_once(char::is_whitespace)

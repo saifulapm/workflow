@@ -239,3 +239,23 @@ fn an_indented_checkbox_is_part_of_its_milestone_not_one_of_its_own() {
     assert_eq!(slugs, [("a", true), ("b", false)]);
     assert_eq!(rows[0].show.as_deref(), Some("see it"));
 }
+
+#[test]
+fn a_solo_mark_is_no_part_of_the_title_on_either_side_of_the_order() {
+    let rows = roadmap_rows(
+        "- [ ] m3-pay Pay by card  [solo]  [after: m2-a]\n\
+         - [ ] m3-tax Add the tax  [after: m2-a]  [solo]\n\
+         - [ ] m3-ship Ship it  [solo]\n\
+         - [ ] m3-list Show the [solo] mark in a list\n",
+    );
+    let titles: Vec<&str> = rows.iter().map(|r| r.title.as_str()).collect();
+    assert_eq!(
+        titles,
+        [
+            "Pay by card",
+            "Add the tax",
+            "Ship it",
+            "Show the [solo] mark in a list"
+        ]
+    );
+}
