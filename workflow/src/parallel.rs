@@ -594,6 +594,8 @@ pub struct Run {
     first: String,
     /// Every milestone it claims, in the roadmap's order.
     pub slugs: Vec<String>,
+    /// Every milestone its goal names, the ones it landed or gave back too.
+    pub given: Vec<String>,
 }
 
 /// The run that stands on the branch of `slug`: this one by its amx id, or the
@@ -604,13 +606,14 @@ pub fn run_of(git: &Git, project: &str, slug: &str) -> Result<Run, String> {
     let rows = go::amx_agents()?;
     let me = std::env::var("AMX_ID").unwrap_or_default();
     let names = |row: &&AmxRow| go::goal_names(row, project, slug);
-    let first = rows
+    let given = rows
         .iter()
         .filter(names)
         .find(|row| row.id == me)
         .or_else(|| rows.iter().filter(names).find(|row| go::live(row)))
-        .and_then(|row| go::goal_slugs(row.task.as_deref()?).first().copied())
-        .unwrap_or(slug);
+        .and_then(|row| Some(go::goal_slugs(row.task.as_deref()?)))
+        .unwrap_or_else(|| vec![slug]);
+    let first = given.first().copied().unwrap_or(slug);
     let machine = machine::name().ok_or("cannot tell this machine's tailnet name")?;
     let name = go::amx_name(&format!("{project}-{first}"));
     let claims = claim::list(git, project)?;
@@ -629,6 +632,7 @@ pub fn run_of(git: &Git, project: &str, slug: &str) -> Result<Run, String> {
             .filter(|line| mine(line.slug))
             .map(|line| line.slug.to_string())
             .collect(),
+        given: given.into_iter().map(str::to_string).collect(),
     })
 }
 
@@ -702,6 +706,7 @@ fn rest(git: &Git, row: &ProjectRow, slugs: &[String], on: &str) -> Result<Rest,
     let Run {
         first,
         slugs: mut left,
+        ..
     } = run_of(git, project, on)?;
     let roadmap = memcli::roadmap(project).ok_or("mem cannot read the roadmap")?;
     left.retain(|slug| !slugs.contains(slug) && go::open(&roadmap, slug));

@@ -81,26 +81,33 @@ fn parked(row: &ProjectRow, slug: &str, merge: Option<&Merge>) -> bool {
 pub fn read(git: &Git, row: &ProjectRow, on: &str, trunk: &str) -> Result<Group, String> {
     let project = row.name.as_str();
     let lines = memcli::log_lines(project).ok_or("mem cannot list this project's log")?;
-    if !lines.iter().any(|line| line.title.starts_with("merged ")) {
+    let run = parallel::run_of(git, project, on);
+    // Most runs have one milestone, which lands also when amx is silent.
+    if !lines.iter().any(|line| line.title.starts_with("merged "))
+        && !run.as_ref().is_ok_and(|run| run.slugs.len() > 1)
+    {
         return Ok(Group::Alone);
     }
+    let run = run?;
     let roadmap = memcli::roadmap(project).ok_or("mem cannot read the roadmap")?;
-    let run = parallel::run_of(git, project, on)?;
     let on_trunk = |sha: &str| git.quiet(&["merge-base", "--is-ancestor", sha, trunk]);
     let pushed: Vec<(String, &str)> = parallel::slugs(&roadmap)
         .into_iter()
-        // One that is open under another run's claim is that run's to finish.
-        .filter(|slug| run.slugs.contains(slug) || !go::open(&roadmap, slug))
         .filter_map(|slug| {
             let (_, sha) = since_landed(&lines, "landing", &slug)?;
             on_trunk(sha).then_some((slug, sha))
         })
         .collect();
-    if let Some((_, sha)) = pushed.first() {
-        let sha = sha.to_string();
+    // A landing that died is finished by the run that still claims one of its
+    // milestones. One that built on is not finishing it.
+    let own = pushed.iter().find(|(slug, _)| run.slugs.contains(slug));
+    if let Some((_, sha)) = own
+        && on_trunk("HEAD")
+    {
+        let of_it = pushed.iter().filter(|(_, at)| at == sha);
         return Ok(Group::Pushed(
-            pushed.into_iter().map(|(slug, _)| slug).collect(),
-            sha,
+            of_it.map(|(slug, _)| slug.clone()).collect(),
+            sha.to_string(),
         ));
     }
     let (open, others): (Vec<String>, Vec<String>) = parallel::slugs(&roadmap)
@@ -108,7 +115,15 @@ pub fn read(git: &Git, row: &ProjectRow, on: &str, trunk: &str) -> Result<Group,
         .filter(|slug| go::open(&roadmap, slug))
         .partition(|slug| run.slugs.contains(slug));
     if !open.iter().any(|slug| merge(&lines, slug).is_some()) {
-        return Ok(Group::Alone);
+        if run.given.len() > 1 && !open.is_empty() && open.iter().all(|s| parked(row, s, None)) {
+            // It landed what it could, and was cut off before the next start.
+            let landed = run.given.iter().filter(|slug| !go::open(&roadmap, slug));
+            let sha = git.out(&["rev-parse", trunk]).unwrap_or_default();
+            return Ok(Group::Pushed(landed.cloned().collect(), sha));
+        }
+        if open.len() < 2 {
+            return Ok(Group::Alone);
+        }
     }
     let here = walked::patches(git, "HEAD", trunk);
     let on_branch = |merge: &Merge| {
@@ -139,7 +154,7 @@ pub fn read(git: &Git, row: &ProjectRow, on: &str, trunk: &str) -> Result<Group,
         }
         let Some(merge) = merge else {
             refused.push(format!(
-                "{slug} is not merged onto this branch; build it, park it, or run workflow claim give {slug}"
+                "{slug} is not merged onto this branch; build it and log 'merged {slug} at <sha> from <sha>', park it, or run workflow claim give {slug}"
             ));
             continue;
         };

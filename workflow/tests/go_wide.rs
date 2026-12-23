@@ -434,6 +434,26 @@ fn make_tree(w: &World, device: &str, slug: &str) {
     );
 }
 
+/// `slug` built on the branch of the group's first milestone, m1-a, with the
+/// log line of its merge.
+fn merge(w: &World, slug: &str) {
+    let at = tree(w, "nuc", "m1-a");
+    let head = || w.git(&at, &["rev-parse", "HEAD"]);
+    let from = head();
+    std::fs::write(at.join(format!("{slug}.txt")), "built\n").unwrap();
+    w.git(&at, &["add", "."]);
+    w.git(&at, &["commit", "-q", "-m", &format!("Build {slug}")]);
+    let to = head();
+    w.log("nuc", &format!("merged {slug} at {to} from {from}"));
+}
+
+fn walk(w: &World, slug: &str) {
+    let head = w.git(&tree(w, "nuc", "m1-a"), &["rev-parse", "HEAD"]);
+    w.log("nuc", &format!("walked {slug} at {head}"));
+}
+
+/// A milestone was parked when the others were pushed, and its answer came
+/// before the landing, cut off there, was run again.
 #[test]
 fn a_landing_goes_on_with_its_group_and_the_last_one_starts_the_next() {
     let w = World::new("wide-land", "- [ ] m1-a One\n- [ ] m1-b Two\n");
@@ -441,8 +461,14 @@ fn a_landing_goes_on_with_its_group_and_the_last_one_starts_the_next() {
     assert_eq!(given(&w, "nuc"), ["m1-a", "m1-b"]);
     let added = w.work.read("roadmap.md") + "- [ ] m2-a Three\n- [ ] m2-b Four\n";
     w.work.put("roadmap.md", &added);
+    merge(&w, "m1-a");
+    walk(&w, "m1-a");
+    w.work.put("nuc/handoff-m1-b.md", "parked: waits on #Q1\n");
+    w.work.put("nuc/tick-fails", "m1-a\n");
+    assert_eq!(w.land("nuc", "m1-a").status.code(), Some(1));
+    std::fs::remove_file(w.work.at("nuc/tick-fails")).unwrap();
+    std::fs::remove_file(w.work.at("nuc/handoff-m1-b.md")).unwrap();
 
-    w.build("nuc", "m1-a");
     let out = w.land("nuc", "m1-a");
 
     assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
@@ -453,9 +479,9 @@ fn a_landing_goes_on_with_its_group_and_the_last_one_starts_the_next() {
     // The orchestrator stands there.
     assert!(tree(&w, "nuc", "m1-a").exists());
 
-    make_tree(&w, "nuc", "m1-b");
-    w.build("nuc", "m1-b");
-    let out = w.land("nuc", "m1-b");
+    merge(&w, "m1-b");
+    walk(&w, "m1-b");
+    let out = w.land("nuc", "m1-a");
 
     assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
     assert_eq!(w.started("nuc"), ["gamma-m1-a", "gamma-m2-a"]);
@@ -541,17 +567,18 @@ fn a_restart_that_fails_leaves_a_dead_group_its_claims() {
 
 #[test]
 fn a_landing_that_cannot_ask_amx_leaves_the_folder_and_starts_nothing() {
-    let w = World::new("wide-land-blind", "- [ ] m1-a One\n- [ ] m1-b Two\n");
-    assert_eq!(said(&w.go("nuc", &["--wide"])), "gamma-m1-a\n");
+    let w = World::new("wide-land-blind", "- [ ] m1-a One\n");
+    assert_eq!(said(&w.go("nuc", &[])), "gamma-m1-a\n");
     let added = w.work.read("roadmap.md") + "- [ ] m2-a Three\n";
     w.work.put("roadmap.md", &added);
     w.build("nuc", "m1-a");
-    // amx answers again by the time a start would ask it.
+    // It lands by its branch alone, and amx answers again by the time a start
+    // would ask it.
     let real = w.work.read("nuc/amx");
-    let once =
-        "[ -f \"$(dirname \"$0\")/asked\" ] || { touch \"$(dirname \"$0\")/asked\"; exit 1; }\n";
+    let silent = "asked=$(dirname \"$0\")/asked\n\
+        [ \"$(cat \"$asked\" 2>/dev/null)\" = 11 ] || { printf 1 >>\"$asked\"; exit 1; }\n";
     w.work
-        .script("nuc/amx", &real.replacen("#!/bin/sh\n", once, 1));
+        .script("nuc/amx", &real.replacen("#!/bin/sh\n", silent, 1));
 
     let out = w.land("nuc", "m1-a");
 
@@ -570,14 +597,12 @@ fn a_running_group_finishes_after_the_setting_is_unset() {
     w.work.put("roadmap.md", &added);
     set_row(&w, "nuc", r#","wide":true"#, "");
 
-    w.build("nuc", "m1-a");
+    merge(&w, "m1-a");
+    merge(&w, "m1-b");
+    walk(&w, "m1-a");
+    walk(&w, "m1-b");
     let out = w.land("nuc", "m1-a");
-    assert!(said(&out).contains("goes on with m1-b"), "{}", said(&out));
-    assert_eq!(w.started("nuc"), ["gamma-m1-a"]);
-
-    make_tree(&w, "nuc", "m1-b");
-    w.build("nuc", "m1-b");
-    assert_eq!(w.land("nuc", "m1-b").status.code(), Some(0));
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
     assert_eq!(given(&w, "nuc"), ["m2-a"]);
 }
 

@@ -192,6 +192,33 @@ fn a_milestone_that_is_not_merged_stops_the_landing() {
     refused(&w, &["m1-b is not merged"]);
 }
 
+/// Its orchestrator logged no merge, or one that names no range.
+#[test]
+fn a_group_with_no_merge_logged_does_not_land_as_one_milestone() {
+    let w = started("group-unlogged");
+    for slug in GROUP {
+        commit(&w, &format!("{slug}.txt"), "built\n");
+    }
+    walk(&w, "m1-a");
+    refused(
+        &w,
+        &[
+            "m1-a is not merged",
+            "m1-b is not merged",
+            "m2-a is not merged",
+        ],
+    );
+    w.log("nuc", &format!("merged m1-b at {}", head(&w)));
+    refused(
+        &w,
+        &[
+            "m1-a is not merged",
+            "log 'merged m1-b at <sha> from <sha>'",
+            "m2-a is not merged",
+        ],
+    );
+}
+
 /// The trunk was made again without it, and its line still says merged.
 #[test]
 fn a_milestone_whose_commits_are_gone_stops_the_landing() {
@@ -265,6 +292,66 @@ fn a_fresh_orchestrator_finishes_a_landing_that_died() {
     assert_eq!(pushes(&w), 2);
     assert_eq!(ticked(&w), GROUP);
     assert_eq!(w.claims(), Vec::<String>::new());
+}
+
+/// The session died once all it landed was ticked, with one milestone parked.
+/// That is its own to finish: another run lands its own milestone.
+#[test]
+fn another_run_does_not_finish_a_landing_that_died() {
+    let w = started("group-died-other");
+    let added = w.work.read("roadmap.md") + "- [ ] m3-a Four\n";
+    w.work.put("roadmap.md", &added);
+    for slug in ["m1-a", "m2-a"] {
+        merge(&w, slug);
+    }
+    for slug in ["m1-a", "m2-a"] {
+        walk(&w, slug);
+    }
+    park(&w, "m1-b");
+    dies_before_ticking(&w, "m2-a");
+    let last = w
+        .work
+        .read("roadmap.md")
+        .replace("- [ ] m2-a", "- [x] m2-a");
+    w.work.put("roadmap.md", &last);
+    std::fs::write(w.work.at("nuc/agents"), "").unwrap();
+    let next = w.go("nuc", &["--milestone", "m3-a"]);
+    assert_eq!(said(&next), "gamma-m3-a\n", "{}", complained(&next));
+    let out = said(&w.land("nuc", "m3-a"));
+    assert!(out.contains("no walk line for m3-a"), "{out}");
+    let at = tree(&w, "nuc", "m3-a");
+    w.git(&at, &["commit", "-q", "--allow-empty", "-m", "Build m3-a"]);
+    w.log("nuc", "no walk: nothing to open");
+
+    let out = w.land("nuc", "m3-a");
+
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    assert!(
+        said(&out).contains("landed: m3-a of gamma"),
+        "{}",
+        said(&out)
+    );
+    assert_eq!(ticked(&w), ["m1-a", "m2-a", "m3-a"]);
+    // The answer resumes the first run there.
+    assert!(tree(&w, "nuc", "m1-a").exists());
+}
+
+/// Cut off before the next milestone was started, it is run again.
+#[test]
+fn a_landing_run_again_beside_the_parked_first_one_starts_the_next() {
+    let w = started("group-again");
+    for slug in ["m1-b", "m2-a"] {
+        merge(&w, slug);
+    }
+    walk(&w, "m2-a");
+    w.log("nuc", "no walk: m1-b has nothing to open");
+    park(&w, "m1-a");
+    let out = w.land("nuc", "m1-a");
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    let added = w.work.read("roadmap.md") + "- [ ] m3-a Four\n";
+    w.work.put("roadmap.md", &added);
+
+    landed_without(&w, &w.land("nuc", "m1-a"), "m1-a");
 }
 
 #[test]
@@ -455,21 +542,33 @@ fn the_commits_of_a_milestone_given_back_stop_the_landing() {
 fn a_milestone_opened_again_is_not_ticked_by_its_old_landing() {
     let w = built("group-reopened");
     finished(&w, &w.land("nuc", "m1-a"));
+    opened_again(&w, "m1-b.txt changed after");
+}
+
+/// mem would not take the line that closes the landing, so its merge is still
+/// the last one logged.
+#[test]
+fn a_landing_that_was_not_closed_does_not_tick_a_milestone_opened_again() {
+    let w = built("group-unclosed");
+    finished(&w, &w.land("nuc", "m1-a"));
+    let open = w.work.read("nuc/log.json").replace("landed ", "lost ");
+    w.work.put("nuc/log.json", &open);
+    opened_again(&w, "none of the commits of m1-b");
+}
+
+#[track_caller]
+fn opened_again(w: &World, refusal: &str) {
     let open = w.work.read("roadmap.md").replace("[x] m1-b", "[ ] m1-b");
     w.work.put("roadmap.md", &open);
     std::fs::write(w.work.at("nuc/agents"), "").unwrap();
     let again = w.go("nuc", &["--milestone", "m1-b"]);
     assert_eq!(said(&again), "gamma-m1-b\n", "{}", complained(&again));
-    let at = tree(&w, "nuc", "m1-b");
+    let at = tree(w, "nuc", "m1-b");
     std::fs::write(at.join("m1-b.txt"), "half of the second try\n").unwrap();
     w.git(&at, &["commit", "-q", "-a", "-m", "Try again"]);
 
     let out = w.land("nuc", "m1-b");
 
-    assert!(
-        said(&out).contains("m1-b.txt changed after"),
-        "{}",
-        said(&out)
-    );
-    assert_eq!(ticked(&w), ["m1-a", "m2-a"]);
+    assert!(said(&out).contains(refusal), "{}", said(&out));
+    assert_eq!(ticked(w), ["m1-a", "m2-a"]);
 }
