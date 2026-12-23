@@ -102,18 +102,10 @@ five=$(skill plan | sed -n '/^5\. /,/^6\. /p' | tr '\n' ' ' | tr -s ' ')
 like "$five" "each value a Decisions line names" "plan: rule 5 reads each Decisions value"
 like "$five" "the API's schema or source" "plan: in the API's schema or source"
 
-# Nothing showed whether a thread's hooks ran (retro-fixes, #R5JGX4HC): the
-# kit's SessionStart writes `hooks ran: <session> in <project>`, and a
-# thread's first step looks for its own line, filing a finding when it is
-# missing, never a question.
-first=$(awk '/^- /{n++} n==1' "$WF_ROOT/skills/orchestrate/cloud.md")
-like "$first" 'mem log --project workflow' "orchestrate cloud: the first step reads workflow's log"
-like "$first" '--limit 200 [|] grep -qF' "orchestrate cloud: it reads past the default 20 entries"
-like "$first" "timeout 60 sh -c 'until mem log" "orchestrate cloud: it waits a minute for the line the hook writes in the background"
-like "$first" 'hooks ran: [$][{]CLAUDE_CODE_REMOTE_SESSION_ID:-[$]CLAUDE_CODE_SESSION_ID[}] ' "orchestrate cloud: it looks for its own session's hooks line"
-like "$first" 'mem finding add --project workflow --milestone hooks-in-threads --step 0 "hooks did not run in thread [$][{]CLAUDE_CODE_REMOTE_SESSION_ID:-[$]CLAUDE_CODE_SESSION_ID[}]"' \
-	"orchestrate cloud: a missing line files a hooks-in-threads finding"
-unlike "$first" 'mem ask' "orchestrate cloud: a missing hooks line asks nothing"
+# claude.ai runs none of the kit's hooks in a Project's thread (#00WSF3X3), so
+# a thread that looked for them lost a minute and filed a finding each time.
+unlike "$(cat "$WF_ROOT/skills/orchestrate/cloud.md")" 'hooks ran|hooks-in-threads' \
+	"orchestrate cloud: a thread looks for no hooks"
 
 # ebdfy-ui m27's thread sat 82 minutes on a step the safety check blocked,
 # with no handoff: it asks naming the command, and parks before its turn ends.

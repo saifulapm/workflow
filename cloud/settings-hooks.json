@@ -7,14 +7,6 @@
           "command": "mem context || true"
         }
       ]
-    },
-    {
-      "hooks": [
-        {
-          "type": "command",
-          "command": "s=$CLAUDE_CODE_REMOTE_SESSION_ID; [ -n \"$s\" ] || [ \"$CLAUDE_CODE_REMOTE\" != true ] || s=$CLAUDE_CODE_SESSION_ID; [ -z \"$s\" ] || { s=\"$s\" setsid sh -c 'p=$(env -u MEM_PROJECT mem project current 2>/dev/null | sed -n \"s/^name  *//p\"); mem log --project workflow \"hooks ran: $s in ${p:-none}\"' </dev/null >/dev/null 2>&1 & }; true"
-        }
-      ]
     }
   ],
   "PreToolUse": [
