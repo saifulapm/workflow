@@ -184,3 +184,103 @@ fn a_milestone_whose_commits_are_gone_stops_the_landing() {
     }
     refused(&w, &["none of the commits of m1-b"]);
 }
+
+/// Stops a landing where a kill would: main is pushed, and the milestones
+/// before `slug` are ticked.
+fn dies_before_ticking(w: &World, slug: &str) {
+    w.work.put("nuc/tick-fails", &format!("{slug}\n"));
+    let out = w.land("nuc", "m1-a");
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert_eq!(pushes(w), 1);
+    std::fs::remove_file(w.work.at("nuc/tick-fails")).unwrap();
+}
+
+fn finished(w: &World, out: &std::process::Output) {
+    assert_eq!(out.status.code(), Some(0), "{}", complained(out));
+    assert_eq!(pushes(w), 1);
+    assert_eq!(ticked(w), GROUP);
+    assert_eq!(w.claims(), Vec::<String>::new());
+    for slug in GROUP {
+        assert!(!tree(w, "nuc", slug).exists(), "{slug}");
+    }
+}
+
+#[test]
+fn a_landing_that_died_after_its_push_is_finished_by_the_next() {
+    for (tag, dies_at, before) in [("group-died-1", "m1-b", 1), ("group-died-2", "m2-a", 2)] {
+        let w = built(tag);
+        dies_before_ticking(&w, dies_at);
+        assert_eq!(ticked(&w), GROUP[..before]);
+
+        let out = w.in_run("nuc", "m1-a", &["land"]).output().unwrap();
+
+        finished(&w, &out);
+        for slug in GROUP {
+            let line = format!("landed: {slug} of gamma\n");
+            assert!(said(&out).contains(&line), "{}", said(&out));
+        }
+    }
+}
+
+/// A fresh orchestrator is given what is still open, in a folder of its own,
+/// and main has moved on meanwhile.
+#[test]
+fn a_fresh_orchestrator_finishes_a_landing_that_died() {
+    let w = built("group-died-fresh");
+    dies_before_ticking(&w, "m1-b");
+    std::fs::write(w.work.at("nuc/agents"), "").unwrap();
+    let clone = w.checkout("mini");
+    w.git(&clone, &["pull", "-q"]);
+    w.git(&clone, &["commit", "-q", "--allow-empty", "-m", "Later"]);
+    w.git(&clone, &["push", "-q", "origin", "HEAD:main"]);
+    let again = w.go("nuc", &[]);
+    assert_eq!(said(&again), "gamma-m1-b\n", "{}", complained(&again));
+
+    let out = w.in_run("nuc", "m1-b", &["land"]).output().unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    // The other clone's is the second.
+    assert_eq!(pushes(&w), 2);
+    assert_eq!(ticked(&w), GROUP);
+    assert_eq!(w.claims(), Vec::<String>::new());
+}
+
+#[test]
+fn a_landing_whose_push_origin_refused_pushes_again() {
+    let w = built("group-unpushed");
+    w.work.script(
+        "origin.git/hooks/pre-receive",
+        "grep -q refs/heads/main && exit 1\nexit 0\n",
+    );
+    let out = w.land("nuc", "m1-a");
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(ticked(&w).is_empty());
+    std::fs::remove_file(w.work.at("origin.git/hooks/pre-receive")).unwrap();
+
+    finished(&w, &w.land("nuc", "m1-a"));
+}
+
+/// The lines of a landing close with it: a milestone opened again on purpose
+/// is built again.
+#[test]
+fn a_milestone_opened_again_is_not_ticked_by_its_old_landing() {
+    let w = built("group-reopened");
+    finished(&w, &w.land("nuc", "m1-a"));
+    let open = w.work.read("roadmap.md").replace("[x] m1-b", "[ ] m1-b");
+    w.work.put("roadmap.md", &open);
+    std::fs::write(w.work.at("nuc/agents"), "").unwrap();
+    let again = w.go("nuc", &["--milestone", "m1-b"]);
+    assert_eq!(said(&again), "gamma-m1-b\n", "{}", complained(&again));
+    let at = tree(&w, "nuc", "m1-b");
+    std::fs::write(at.join("m1-b.txt"), "half of the second try\n").unwrap();
+    w.git(&at, &["commit", "-q", "-a", "-m", "Try again"]);
+
+    let out = w.land("nuc", "m1-b");
+
+    assert!(
+        said(&out).contains("m1-b.txt changed after"),
+        "{}",
+        said(&out)
+    );
+    assert_eq!(ticked(&w), ["m1-a", "m2-a"]);
+}

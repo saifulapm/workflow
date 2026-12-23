@@ -1,9 +1,10 @@
 //! The milestones one orchestrator built side by side and merged onto one
 //! branch, the first one's, as `workflow land` reads them from the project's
 //! log. The orchestrator logs `merged <milestone> at <sha> from <sha>`, the
-//! commits it brought onto the branch, and a landing logs `landed <milestone>
-//! at <sha>`, which closes every line before it: a milestone opened again
-//! starts afresh.
+//! commits it brought onto the branch. A landing logs `landing <milestone> at
+//! <sha>` right before its push, so one that died on the way is told from one
+//! that never pushed, and `landed <milestone> at <sha>` once nothing of it
+//! is left to do, which closes every line before it: a milestone opened again starts afresh.
 
 use crate::gitcmd::Git;
 use crate::memcli::{self, LogLine};
@@ -15,6 +16,9 @@ pub enum Group {
     Alone,
     /// These land together, in the roadmap's order.
     Land(Vec<String>),
+    /// A landing that died put these on the trunk at this sha, and what is
+    /// left is to tick them and to give up their claims.
+    Pushed(Vec<String>, String),
     /// Why nothing lands, a line for each milestone in the way.
     Refused(Vec<String>),
 }
@@ -36,6 +40,18 @@ fn since_landed<'a>(lines: &'a [LogLine], word: &str, slug: &str) -> Option<&'a 
         .find_map(|line| line.title.strip_prefix(&wanted))
 }
 
+/// Log that `slugs` are about to reach the trunk at `sha`.
+pub fn landing(project: &str, slugs: &[String], sha: &str) -> bool {
+    slugs
+        .iter()
+        .all(|slug| memcli::log(project, &format!("landing {slug} at {sha}")))
+}
+
+/// Log that `slug`, ticked and claimed no more, is on the trunk at `sha`.
+pub fn landed(project: &str, slug: &str, sha: &str) -> bool {
+    memcli::log(project, &format!("landed {slug} at {sha}"))
+}
+
 fn merge<'a>(lines: &'a [LogLine], slug: &str) -> Option<Merge<'a>> {
     let (at, from) = since_landed(lines, "merged", slug)?.split_once(" from ")?;
     let from = from.split_whitespace().next()?;
@@ -52,6 +68,23 @@ pub fn read(git: &Git, project: &str, on: &str, trunk: &str) -> Result<Group, St
     }
     let roadmap = memcli::roadmap(project).ok_or("mem cannot read the roadmap")?;
     let run = parallel::run_of(git, project, on)?;
+    let on_trunk = |sha: &str| git.quiet(&["merge-base", "--is-ancestor", sha, trunk]);
+    let pushed: Vec<(String, &str)> = parallel::slugs(&roadmap)
+        .into_iter()
+        // One that is open under another run's claim is that run's to finish.
+        .filter(|slug| run.slugs.contains(slug) || !go::open(&roadmap, slug))
+        .filter_map(|slug| {
+            let sha = since_landed(&lines, "landing", &slug)?;
+            on_trunk(sha).then_some((slug, sha))
+        })
+        .collect();
+    if let Some((_, sha)) = pushed.first() {
+        let sha = sha.to_string();
+        return Ok(Group::Pushed(
+            pushed.into_iter().map(|(slug, _)| slug).collect(),
+            sha,
+        ));
+    }
     let mut open = run.slugs;
     open.retain(|slug| go::open(&roadmap, slug));
     if !open.iter().any(|slug| merge(&lines, slug).is_some()) {

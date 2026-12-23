@@ -74,6 +74,7 @@ echo "$*" >>"$dir/mem.log"
 case "$1" in
 projects) cat "$dir/projects.json" ;;
 roadmap)
+	[ "$2" = --tick ] && [ -f "$dir/tick-fails" ] && grep -qx "$3" "$dir/tick-fails" && exit 1
 	[ "$2" = --tick ] && { sed -i "s/^- \[ \] $3 /- [x] $3 /" "$dir/../roadmap.md"; exit; }
 	# A replica that is behind reads a roadmap of its own.
 	[ -f "$dir/roadmap.md" ] && cat "$dir/roadmap.md" || cat "$dir/../roadmap.md" ;;

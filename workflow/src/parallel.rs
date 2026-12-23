@@ -10,7 +10,7 @@ use crate::gitcmd::Git;
 use crate::go::{self, AmxRow, Options, Start};
 use crate::memcli::{self, ProjectRow};
 use crate::room::{self, GB};
-use crate::{check, claim, cloud, exit, land, landed, machine, paths, warn, worktree};
+use crate::{check, claim, cloud, exit, group, land, landed, machine, paths, warn, worktree};
 
 /// The free home disk any milestone needs, in GB: its worktree, its build
 /// folders and its walk's copies.
@@ -61,6 +61,12 @@ fn lines(roadmap: &str) -> Vec<Line<'_>> {
             })
         })
         .collect()
+}
+
+/// Every milestone of a roadmap, in its order.
+pub fn slugs(roadmap: &str) -> Vec<String> {
+    let all = lines(roadmap);
+    all.iter().map(|line| line.slug.to_string()).collect()
 }
 
 /// The slug up to its first dash: `m55` of `m55-navigationb`.
@@ -647,14 +653,14 @@ fn rest(git: &Git, project: &str, slugs: &[String], on: &str) -> Result<Rest, St
 }
 
 /// What is left once `slugs` are on the trunk and ticked, landed from the
-/// branch of `on`: their claims and runners go, then their worktrees on this
+/// branch of `on` at `sha`: their claims and runners go, then their worktrees on this
 /// device, and the next ready milestone starts in their place. An orchestrator
 /// with more of its group to build goes on with that instead, in the folder of
 /// its first milestone, which stays until its last one landed. None of it
 /// undoes the landing, so a step that fails is said and the rest go on. `dir`
 /// is the worktree that landed, where the caller may stand, so each step runs
 /// from the main checkout.
-pub fn after_landing(row: &ProjectRow, slugs: &[String], on: &str, dir: &Path) -> i32 {
+pub fn after_landing(row: &ProjectRow, slugs: &[String], on: &str, dir: &Path, sha: &str) -> i32 {
     let project = row.name.as_str();
     let Some(repo) = worktree::main_checkout(&Git::at(dir)) else {
         warn(format!("land: {} has no main checkout", dir.display()));
@@ -670,6 +676,9 @@ pub fn after_landing(row: &ProjectRow, slugs: &[String], on: &str, dir: &Path) -
     for slug in slugs {
         if !memcli::unset_milestone_runner(project, slug) {
             warn(format!("land: mem would not clear the runner of {slug}"));
+        }
+        if !group::landed(project, slug, sha) {
+            warn(format!("land: mem would not log that {slug} landed"));
         }
         println!("landed: {slug} of {project}");
     }

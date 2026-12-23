@@ -125,6 +125,7 @@ pub fn cmd_land() -> i32 {
         let main = format!("origin/{MAIN}");
         git.quiet(&["merge-base", "--is-ancestor", "HEAD", &main])
     };
+    let head = || git.out(&["rev-parse", "HEAD"]).unwrap_or_default();
     // The milestones this landing ticks: the branch's own, or each one that
     // its orchestrator merged onto it.
     let mut landing = vec![slug.clone()];
@@ -142,6 +143,12 @@ pub fn cmd_land() -> i32 {
                 }
                 return exit::FAILED;
             }
+            Ok(Group::Pushed(slugs, sha)) => {
+                if let Err(code) = tick(&project, &slugs, trunk_name) {
+                    return code;
+                }
+                return finish(&row, &slugs, &slug, &dir, &sha);
+            }
             Ok(Group::Land(slugs)) => {
                 landing = slugs;
                 group = true;
@@ -152,7 +159,7 @@ pub fn cmd_land() -> i32 {
     }
     // A landing that stopped after its push left its claim and its worktree.
     if ticked && trunk_name == MAIN && row.parallel && on_main() {
-        return finish(&row, &landing, &slug, &dir);
+        return finish(&row, &landing, &slug, &dir, &head());
     }
     if ticked && trunk_name == MAIN {
         let next = row.milestone.clone().unwrap_or_default();
@@ -169,7 +176,7 @@ pub fn cmd_land() -> i32 {
             return code;
         }
         carry_outbox(&git, &dir, &[trunk_name, MAIN]);
-        return finish(&row, &landing, &slug, &dir);
+        return finish(&row, &landing, &slug, &dir, &head());
     }
     // The milestones of a parallel project share one staging and one trunk,
     // so this one lands in the turn it walked in.
@@ -281,6 +288,10 @@ Fix it on {branch} and land again"
         {
             return code;
         }
+        if group && !group::landing(&project, &landing, &head) {
+            warn("land: mem would not log what is about to land; nothing was pushed");
+            return exit::FAILED;
+        }
         let pushed = match &turn {
             Some(turn) => turn::push_trunk(&git, &dir, &project, &slug, turn, trunk_name),
             None => push(&dir, &format!("HEAD:{trunk_name}"), None),
@@ -316,13 +327,9 @@ nothing was pushed to {trunk_name}"
         }
     }
 
-    for slug in landing.iter().filter(|_| !ticked) {
-        if !memcli::tick(&project, slug) {
-            warn(format!(
-                "land: {slug} is on origin's {trunk_name}, but mem would not tick it; run `mem roadmap --tick {slug}`"
-            ));
-            return exit::FAILED;
-        }
+    let head = head();
+    if !ticked && let Err(code) = tick(&project, &landing, trunk_name) {
+        return code;
     }
     let mut landed = vec![trunk_name];
     if trunk_name != MAIN {
@@ -333,7 +340,20 @@ nothing was pushed to {trunk_name}"
         landed.push(MAIN);
     }
     carry_outbox(&git, &dir, &landed);
-    finish(&row, &landing, &slug, &dir)
+    finish(&row, &landing, &slug, &dir, &head)
+}
+
+/// Tick each of `slugs`, which origin's `trunk` holds.
+fn tick(project: &str, slugs: &[String], trunk: &str) -> Result<(), i32> {
+    for slug in slugs {
+        if !memcli::tick(project, slug) {
+            warn(format!(
+                "land: {slug} is on origin's {trunk}, but mem would not tick it; run `mem roadmap --tick {slug}`"
+            ));
+            return Err(exit::FAILED);
+        }
+    }
+    Ok(())
 }
 
 /// How long a logout may run before land kills it and goes on.
@@ -346,10 +366,16 @@ const LOGOUT_SECONDS: u64 = 30;
 /// of its own, so the line stays the last one. A logout that fails or hangs
 /// never fails the landing. A device's milestone of a parallel project is
 /// cleared away instead, and the next one started.
-fn finish(row: &memcli::ProjectRow, slugs: &[String], on: &str, dir: &std::path::Path) -> i32 {
+fn finish(
+    row: &memcli::ProjectRow,
+    slugs: &[String],
+    on: &str,
+    dir: &std::path::Path,
+    sha: &str,
+) -> i32 {
     let project = row.name.as_str();
     if row.parallel && cloud::this_session().is_none() {
-        return parallel::after_landing(row, slugs, on, dir);
+        return parallel::after_landing(row, slugs, on, dir, sha);
     }
     // The thread's record stays, as a serial project's does: woken later, it
     // reads there that its milestone landed.
