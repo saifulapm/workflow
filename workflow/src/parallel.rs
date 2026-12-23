@@ -379,7 +379,7 @@ pub fn claim_for_thread(
 }
 
 /// Whether the run of `slug` ended its session to wait for an answer, which
-/// then wakes it. A run stopped at its 6 hours waits for nothing, and one
+/// then wakes it. A run stopped at its last hour waits for nothing, and one
 /// recorded again since, as the hub does when it resumes it, had its answer.
 pub fn parked(row: &ProjectRow, slug: &str) -> bool {
     let run = row
@@ -394,9 +394,16 @@ pub fn parked(row: &ProjectRow, slug: &str) -> bool {
         return false;
     }
     memcli::milestone_handoff(&row.name, slug).is_some_and(|text| {
-        let text = text.trim_start();
-        text.starts_with("parked:") && !text.starts_with("parked: 6-hour stop")
+        let why = text.trim_start().strip_prefix("parked:");
+        why.is_some_and(|why| !out_of_hours(why))
     })
+}
+
+/// ` <n>-hour stop`, as the handoff of a run at the end of its hours says.
+fn out_of_hours(why: &str) -> bool {
+    why.trim_start()
+        .trim_start_matches(|c: char| c.is_ascii_digit())
+        .starts_with("-hour stop")
 }
 
 /// The folder of one milestone's run on this device: its worktree in `tree`,

@@ -191,15 +191,13 @@ pub fn task(project: &str, slug: &str) -> String {
 /// The goal, with the commit practice added when the repo's pre-commit hook
 /// runs the whole suite, so a commit there skips it and the wave runs it once.
 pub fn task_in(project: &str, slug: &str, suite_hook: bool) -> String {
-    goal(
+    one(
         &format!("Milestone {slug} of {project} is landed. Follow the orchestrate skill."),
-        "shows",
-        "the",
-        suite_hook,
         &format!(
             "`mem roadmap --tick {slug}` run; a `mem handoff` written; \
 and `workflow go {project}` run for the next milestone, or its output saying the roadmap is done, not approved, or paused."
         ),
+        suite_hook,
     )
 }
 
@@ -208,48 +206,56 @@ and `workflow go {project}` run for the next milestone, or its output saying the
 /// next one and removes the folder the session stands in, so its output is
 /// the last thing the session can show.
 pub fn task_in_parallel(project: &str, slugs: &[String], suite_hook: bool) -> String {
-    let skill = "Follow the orchestrate skill and the parallel.md in its folder";
-    let end = |slug: &str| {
-        format!(
-            "a `mem handoff` written; \
-and then `workflow land` run, its output saying `landed: {slug} of {project}`."
-        )
-    };
-    match slugs {
-        [slug] => goal(
-            &format!("Milestone {slug} of {project} is landed. {skill}."),
-            "shows",
-            "the",
-            suite_hook,
-            &end(slug),
-        ),
-        _ => goal(
+    if let [slug] = slugs {
+        return one(
             &format!(
-                "Milestones {} of {project} are landed. {skill}, for the milestones in this order.",
-                slugs.join(", ")
+                "Milestone {slug} of {project} is landed. \
+Follow the orchestrate skill and the parallel.md in its folder."
             ),
-            "shows for each milestone",
-            "a",
+            &format!(
+                "a `mem handoff` written; \
+and then `workflow land` run, its output saying `landed: {slug} of {project}`."
+            ),
             suite_hook,
-            &end("<milestone>"),
-        ),
+        );
     }
+    let goal = format!(
+        "Milestones {} of {project} are landed. \
+Follow the orchestrate skill and the parallel.md and wide.md in its folder, for the milestones in this order. \
+Done means this conversation shows for each milestone: every task in its `mem plan` ticked; \
+its review and its walk finished with their findings fixed or filed; a `mem handoff` written; \
+and once for them all: a review of the whole range; \
+the project's test command passing on the trunk (the branch this checkout is on) after the last merge and the last fix; \
+and then `workflow land` run, its output saying `landed: <milestone> of {project}` for each. \
+If a milestone cannot continue without Saiful, done instead means for that one a `mem ask` question filed, \
+the handoff naming it, and the work parked, with the others landed.",
+        slugs.join(", ")
+    );
+    held_to(&goal, 6 + 2 * (slugs.len() - 1), suite_hook)
 }
 
-/// A goal: `landed` says what is landed, which [`goal_slugs`] and
-/// [`orchestrates`] read back, and the rest is the proof of it. `the`
-/// milestone may park, or `a` milestone of several.
-fn goal(landed: &str, shows: &str, the: &str, suite_hook: bool, end: &str) -> String {
+/// The goal of one milestone: `landed` says what is landed, and the rest is
+/// the proof of it, `end` its last part.
+fn one(landed: &str, end: &str, suite_hook: bool) -> String {
     let goal = format!(
-        "/goal {landed} \
-Done means this conversation {shows}: every task in `mem plan` ticked; \
+        "{landed} \
+Done means this conversation shows: every task in `mem plan` ticked; \
 the project's test command passing on the trunk (the branch this checkout is on) after the last merge; \
 the milestone review and the dogfood walk finished with their findings fixed or filed; \
 {end} \
-If {the} milestone cannot continue without Saiful, done instead means a `mem ask` question filed, \
-the handoff naming it, and the work parked. Stop after 6 hours of active time: \
+If the milestone cannot continue without Saiful, done instead means a `mem ask` question filed, \
+the handoff naming it, and the work parked."
+    );
+    held_to(&goal, 6, suite_hook)
+}
+
+/// `goal`, whose first sentence [`goal_slugs`] and [`orchestrates`] read back,
+/// with the hours it may take.
+fn held_to(goal: &str, hours: usize, suite_hook: bool) -> String {
+    let goal = format!(
+        "/goal {goal} Stop after {hours} hours of active time: \
 the time between a `parked:` line and the next resume does not count. At that stop, \
-write a handoff starting `parked: 6-hour stop, <where you stopped>` and end the session with `amx stop --force $AMX_ID`."
+write a handoff starting `parked: {hours}-hour stop, <where you stopped>` and end the session with `amx stop --force $AMX_ID`."
     );
     if suite_hook {
         format!(
@@ -1165,6 +1171,26 @@ write a handoff starting `parked: 6-hour stop, <where you stopped>` and end the 
         );
         assert!(!goal.contains("workflow go"), "{goal}");
         assert!(!goal.contains("mem roadmap --tick"), "{goal}");
+    }
+
+    #[test]
+    fn a_groups_goal_is_the_exact_text_it_is_held_to() {
+        let slugs = ["m1-a", "m1-b", "m2-a"].map(str::to_string);
+        let want = "/goal Milestones m1-a, m1-b, m2-a of alpha are landed. \
+Follow the orchestrate skill and the parallel.md and wide.md in its folder, for the milestones in this order. \
+Done means this conversation shows for each milestone: every task in its `mem plan` ticked; \
+its review and its walk finished with their findings fixed or filed; a `mem handoff` written; \
+and once for them all: a review of the whole range; \
+the project's test command passing on the trunk (the branch this checkout is on) after the last merge and the last fix; \
+and then `workflow land` run, its output saying `landed: <milestone> of alpha` for each. \
+If a milestone cannot continue without Saiful, done instead means for that one a `mem ask` question filed, \
+the handoff naming it, and the work parked, with the others landed. Stop after 10 hours of active time: \
+the time between a `parked:` line and the next resume does not count. At that stop, \
+write a handoff starting `parked: 10-hour stop, <where you stopped>` and end the session with `amx stop --force $AMX_ID`.";
+        let goal = task_in_parallel("alpha", &slugs, false);
+        assert_eq!(goal, want);
+        assert_eq!(goal_slugs(&goal), slugs);
+        assert_eq!(orchestrates(&goal), Some("alpha"));
     }
 
     #[test]

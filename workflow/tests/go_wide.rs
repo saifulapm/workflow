@@ -378,6 +378,19 @@ fn a_group_parked_on_one_question_is_left_whole_and_resumed_whole() {
     }
 }
 
+/// It ran out of its hours, which grow with the group, and waits for nobody.
+#[test]
+fn a_group_stopped_at_its_hours_is_started_again() {
+    let w = World::new("wide-hours", ROADMAP);
+    assert_eq!(said(&w.go("nuc", &["--wide"])), "gamma-m1-a\n");
+    all_die(&w, "nuc");
+    w.work
+        .put("nuc/handoff-m2-a.md", "parked: 14-hour stop, at t4\n");
+
+    assert_eq!(said(&w.go("nuc", &[])), "gamma-m1-a\n");
+    assert_eq!(given(&w, "nuc"), GROUP);
+}
+
 #[test]
 fn a_dead_group_split_by_a_later_start_stays_split() {
     let w = World::new("wide-split", ROADMAP);
