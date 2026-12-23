@@ -564,3 +564,55 @@ fn a_changed_runner_in_the_runs_directory_is_a_changed_store() {
         ran(&dir)
     );
 }
+
+/// One session holds five milestones: its answers wake it once, or start its
+/// group once when amx has lost it, and not once for each milestone.
+#[test]
+fn a_session_of_five_milestones_resumes_or_starts_once() {
+    for (case, ended, start) in [
+        (
+            "stopped",
+            Some(LONG_AFTER),
+            "--user --scope --quiet amx resume walk01-m55-b ",
+        ),
+        (
+            "gone",
+            None,
+            // Any of the five, by when in a round the answer lands.
+            "--user --scope --quiet workflow go walk01 --milestone m",
+        ),
+    ] {
+        let dir = TempDir::new(&format!("parked-group-{case}"));
+        let bin = bins(&dir);
+        let runners: Vec<Value> = ["m55-b", "m55-c", "m56-a", "m57-a", "m58-a"]
+            .iter()
+            .map(|slug| {
+                json!({"machine": "mini", "id": "walk01-m55-b", "milestone": slug,
+                       "since": "2026-12-20T00:00:00Z", "landed": false,
+                       "handoff": "parked: on a question"})
+            })
+            .collect();
+        std::fs::write(
+            dir.join("projects.json"),
+            json!({"projects": [{"name": "walk01", "checkouts": [], "parallel": true,
+                "runner": null, "runners": runners}]})
+            .to_string(),
+        )
+        .unwrap();
+        set_two_sessions(&dir, ended);
+        set_questions(&dir, &[asked_by("m55-b", "01QA", None)]);
+        let _hub = spawn(&dir, &bin);
+        std::thread::sleep(Duration::from_millis(500));
+        set_questions(
+            &dir,
+            &[asked_by("m55-b", "01QA", Some(("teal", ANSWER_ID)))],
+        );
+        wait_for("the resume", Duration::from_secs(5), || {
+            !ran(&dir).is_empty()
+        });
+        std::thread::sleep(Duration::from_millis(600));
+        let ran = ran(&dir);
+        assert_eq!(ran.len(), 1, "{case}: {ran:?}");
+        assert!(ran[0].starts_with(start), "{case}: {ran:?}");
+    }
+}

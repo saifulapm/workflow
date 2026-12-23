@@ -524,6 +524,77 @@ fn a_parked_landed_or_other_machines_milestone_rings_no_stall_beside_a_live_one(
     }
 }
 
+/// Five milestones one agent runs, named after the first; `parked` has a
+/// parked handoff.
+fn group_of(parked: Option<&str>) -> Vec<Value> {
+    ["m55-b", "m55-c", "m56-a", "m57-a", "m58-a"]
+        .iter()
+        .map(|slug| {
+            let handoff = match parked == Some(*slug) {
+                true => "parked: waiting on #Q1",
+                false => "",
+            };
+            let mut run = run_of(slug, "mini", handoff);
+            run["id"] = json!("walk01-m55-b");
+            run
+        })
+        .collect()
+}
+
+#[test]
+fn an_agent_of_five_milestones_rings_one_stall_and_only_once_it_died() {
+    for (case, live, parked, stalls) in [
+        ("live", true, None, 0),
+        ("parked", false, Some("m56-a"), 0),
+        ("dead", false, None, 1),
+    ] {
+        let dir = TempDir::new(&format!("stall-group-{case}"));
+        let bin = bins(&dir);
+        set_parallel(&dir, &group_of(parked), &[], &[("m55-b", live)]);
+        let (api, posts) = fake_slack();
+        let _hub = spawn(&dir, &bin, &api, "200");
+        std::thread::sleep(Duration::from_millis(1700));
+        let rung = posts_saying(&posts, "stalled");
+        assert_eq!(rung.len(), stalls, "{case}: {rung:?}");
+    }
+}
+
+/// Resume tapped on any of the five: it starts that one when their agent
+/// died, and nothing while the agent lives or is parked.
+#[test]
+fn a_resume_of_a_milestone_stands_as_the_agent_it_shares() {
+    for (case, live, parked, status) in [
+        ("live", true, None, 409),
+        ("parked", false, Some("m56-a"), 409),
+        ("dead", false, None, 200),
+    ] {
+        let dir = TempDir::new(&format!("resume-group-{case}"));
+        let bin = bins(&dir);
+        fixture_bin(
+            &bin,
+            "systemd-run",
+            &format!("echo \"$*\" >>'{}'", dir.join("started.log").display()),
+        );
+        set_parallel(&dir, &group_of(parked), &[], &[("m55-b", live)]);
+        let (api, _posts) = fake_slack();
+        let hub = spawn(&dir, &bin, &api, "60000");
+        let (said, _) = hub::local::request(
+            &hub.origin()[7..],
+            "POST",
+            "/resume",
+            PEER_TOKEN,
+            br#"{"project":"walk01","milestone":"m57-a"}"#,
+        )
+        .unwrap();
+        assert_eq!(said, status, "{case}");
+        let expected: &[&str] = match status {
+            200 => &["--user --scope --quiet workflow go walk01 --milestone m57-a --beside"],
+            _ => &[],
+        };
+        assert_eq!(started(&dir), expected, "{case}");
+    }
+}
+
 /// A machine that was away holds a store from before the landing: it rings
 /// nothing for a run its replica still shows open until it has caught up.
 #[test]

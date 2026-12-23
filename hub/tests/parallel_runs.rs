@@ -344,3 +344,52 @@ fn a_run_that_died_under_a_pause_does_not_hold_it_open() {
         }
     }
 }
+
+const FIVE: [&str; 5] = ["m1-a", "m1-b", "m1-c", "m2-a", "m2-b"];
+
+/// Five milestones one agent runs, named after the first, the `parked` one
+/// with a parked handoff, and a sixth that an agent of its own runs.
+fn five_and_one(parked: Option<&str>) -> Value {
+    let mut rows: Vec<Value> = FIVE
+        .iter()
+        .map(|slug| {
+            let handoff = (parked == Some(*slug)).then_some("parked: waiting on #Q1");
+            let mut row = runner(slug, "nuc", (1, 4), handoff);
+            row["id"] = json!("shop-m1-a");
+            row
+        })
+        .collect();
+    rows.push(runner("m3-a", "mini", (2, 6), None));
+    json!(rows)
+}
+
+#[test]
+fn the_milestones_one_agent_runs_each_read_as_it_does() {
+    for (case, state, parked, word) in [
+        ("live", "working", None, ">running<"),
+        ("dead", "stopped", None, ">stalled<"),
+        ("parked", "stopped", Some("m1-c"), ">parked<"),
+    ] {
+        let world = World::new(&format!("par-group-{case}"), five_and_one(parked));
+        let hub = world.hub();
+        poll(&hub, "nuc", &[("shop-m1-a", state)]);
+        poll(&hub, "mini", &[("shop-m3-a", "working")]);
+        for path in ["/p/shop", "/"] {
+            let body = page(&hub, path);
+            for slug in FIVE {
+                // Its name alone: each line also holds the agent's.
+                holds(
+                    line(&body, &format!("<b>{slug}</b>")),
+                    &[word, "nuc · shop-m1-a · 1 of 4 tasks"],
+                );
+            }
+            holds(
+                line(&body, "<b>m3-a</b>"),
+                &[
+                    ">running<",
+                    "<span class=\"meta\">mini · 2 of 6 tasks</span>",
+                ],
+            );
+        }
+    }
+}

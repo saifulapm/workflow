@@ -216,9 +216,11 @@ pub enum Run {
 }
 
 /// The run of `project`'s `milestone` with `runner`, from that machine's
-/// last report. A runner named for an earlier milestone is that one's
-/// orchestrator, which sits idle at its prompt once it hands over, so it
-/// never runs this milestone, live or not.
+/// last report. A runner that names this milestone runs it, whatever its id:
+/// one agent can run several, and is named after the first. Any other is told
+/// by its id: named for an earlier milestone it is that one's orchestrator,
+/// which sits idle at its prompt once it hands over, so it never runs this
+/// milestone, live or not.
 pub fn run(
     runner: Option<&Runner>,
     project: &str,
@@ -234,7 +236,9 @@ pub fn run(
     let listed = agents
         .report(&runner.machine)
         .and_then(|report| report.agents.into_iter().find(|a| a.id == runner.id));
-    let current = milestone.is_none_or(|milestone| named_for(&runner.id, project, milestone));
+    let current = milestone.is_none_or(|milestone| {
+        runner.milestone.as_deref() == Some(milestone) || named_for(&runner.id, project, milestone)
+    });
     match listed {
         Some(agent) if agent.live() && current => Run::Live(agent),
         listed => Run::Dead(listed),
@@ -600,6 +604,57 @@ mod tests {
         fn pending(&self, _machine: &str) -> Vec<crate::host::Command> {
             Vec::new()
         }
+    }
+
+    /// The mini, listing one live agent by this id.
+    struct Mini(&'static str);
+
+    impl Fleet for Mini {
+        fn online(&self, machine: &str) -> bool {
+            machine == "mini"
+        }
+        fn report(&self, _machine: &str) -> Option<crate::host::Polled> {
+            Some(crate::host::Polled {
+                agents: vec![working(self.0)],
+                ..Default::default()
+            })
+        }
+        fn machines(&self) -> Vec<String> {
+            vec!["mini".to_string()]
+        }
+        fn pending(&self, _machine: &str) -> Vec<crate::host::Command> {
+            Vec::new()
+        }
+    }
+
+    fn working(id: &str) -> Agent {
+        Agent {
+            id: id.to_string(),
+            state: Some("working".to_string()),
+            ended: Some(0),
+            created: None,
+        }
+    }
+
+    /// An agent of several milestones is named after the first. A runner that
+    /// names no milestone, or another one, has only the agent's name to go by.
+    #[test]
+    fn a_runner_that_names_the_milestone_runs_it_whatever_its_agent_is_called() {
+        let fleet = Mini("shop-m1-a");
+        let on = |milestone: Option<&str>| {
+            let runner = Runner {
+                machine: "mini".to_string(),
+                id: "shop-m1-a".to_string(),
+                since: None,
+                milestone: milestone.map(str::to_string),
+                first: None,
+            };
+            run(Some(&runner), "shop", Some("m2-b"), &fleet)
+        };
+        let agent = working("shop-m1-a");
+        assert_eq!(on(Some("m2-b")), Run::Live(agent.clone()));
+        assert_eq!(on(None), Run::Dead(Some(agent.clone())));
+        assert_eq!(on(Some("m1-a")), Run::Dead(Some(agent)));
     }
 
     fn run_in(state: CloudState) -> CloudRun {

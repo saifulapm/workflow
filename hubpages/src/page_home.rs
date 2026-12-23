@@ -83,8 +83,10 @@ pub struct ProjectSummary {
     /// RFC 3339, when a cloud machine last wrote to the project.
     pub cloud_write_at: Option<String>,
     /// The first line of the running milestone's own latest handoff in a
-    /// parallel project, empty when it has none. None in any other project,
-    /// whose one handoff mem is asked for.
+    /// parallel project, empty when it has none. When one agent runs several
+    /// and any of them is parked, each has that parked handoff: the agent
+    /// waits, so they all do. None in any other project, whose one handoff mem
+    /// is asked for.
     pub own_handoff: Option<String>,
     /// The milestones a parallel project runs while it runs several, each as
     /// the summary of a project that runs it alone. Empty otherwise: a
@@ -93,6 +95,14 @@ pub struct ProjectSummary {
 }
 
 impl ProjectSummary {
+    /// Whether one agent runs both: the same id on the same machine.
+    fn same_agent(&self, other: &ProjectSummary) -> bool {
+        match (&self.runner, &other.runner) {
+            (Some(a), Some(b)) => (&a.machine, &a.id) == (&b.machine, &b.id),
+            _ => false,
+        }
+    }
+
     /// Each run of the project: the several it has, or its one.
     pub fn each_run(&self) -> &[ProjectSummary] {
         match self.runs.is_empty() {
@@ -167,6 +177,18 @@ pub fn summary_of(row: &Value) -> ProjectSummary {
         .flatten()
         .filter_map(|run| one_run(&project, run))
         .collect();
+    let parked: Vec<ProjectSummary> = runs
+        .iter()
+        .filter(
+            |run| matches!(&run.own_handoff, Some(own) if own.trim_start().starts_with("parked")),
+        )
+        .cloned()
+        .collect();
+    for run in &mut runs {
+        if let Some(park) = parked.iter().find(|park| park.same_agent(run)) {
+            run.own_handoff = park.own_handoff.clone();
+        }
+    }
     match runs.len() {
         0 => project,
         1 => runs.remove(0),
@@ -502,7 +524,8 @@ fn ticks(run: &ProjectSummary) -> Option<String> {
 }
 
 /// The runs of a project that has several, a line each: its state, its
-/// milestone, its machine and its ticks. Empty for any other project.
+/// milestone, its machine, its agent when that runs others of them too, and
+/// its ticks. Empty for any other project.
 pub fn run_list(project: &ProjectSummary, agents: &dyn Fleet, now: jiff::Timestamp) -> String {
     if project.runs.is_empty() {
         return String::new();
@@ -514,7 +537,9 @@ pub fn run_list(project: &ProjectSummary, agents: &dyn Fleet, now: jiff::Timesta
             Stand::Away(why) => Some(why.clone()),
             _ => run.runner.as_ref().map(|r| r.machine.clone()),
         };
-        let meta: Vec<String> = machine.into_iter().chain(ticks(run)).collect();
+        let shared = project.runs.iter().filter(|r| r.same_agent(run)).count() > 1;
+        let agent = run.runner.as_ref().filter(|_| shared).map(|r| r.id.clone());
+        let meta: Vec<String> = machine.into_iter().chain(agent).chain(ticks(run)).collect();
         let (class, word) = stand.pill();
         out.push_str(&format!(
             "<li class=\"row\"><span class=\"{class}\">{word}</span> <b>{}</b> \
