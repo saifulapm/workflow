@@ -1410,10 +1410,12 @@ if keys and os.path.exists(keys):
     except ValueError:
         extra = {}
 if isinstance(extra, dict):
-    # The kit's variables join the image's rather than replace them.
-    if isinstance(extra.get("env"), dict):
-        settings["env"] = {**(settings.get("env") or {}), **extra["env"]}
-    settings.update({k: v for k, v in extra.items() if k not in ("hooks", "env")})
+    # The kit's variables and worktree keys join the image's rather than
+    # replace them.
+    for key in ("env", "worktree"):
+        if isinstance(extra.get(key), dict):
+            settings[key] = {**(settings.get(key) or {}), **extra[key]}
+    settings.update({k: v for k, v in extra.items() if k not in ("hooks", "env", "worktree")})
 # The deny rules join the image's: a permissions key among the settings
 # above would replace its whole block.
 rules = []

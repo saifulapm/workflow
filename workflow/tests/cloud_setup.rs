@@ -1272,7 +1272,7 @@ fn the_setup_carries_the_advisor_and_runs_twice_without_doubling_a_hook() {
     let home = Scratch::new("cloud-setup-advisor");
     home.put(
         ".claude/settings.json",
-        r#"{"permissions":{"allow":["Bash(ls)"]},"model":"image-model","env":{"IMAGE_VAR":"1"},"hooks":{"Notification":[{"hooks":[{"type":"command","command":"image-note"}]}]}}"#,
+        r#"{"permissions":{"allow":["Bash(ls)"]},"model":"image-model","env":{"IMAGE_VAR":"1"},"worktree":{"symlinkDirectories":["node_modules"]},"hooks":{"Notification":[{"hooks":[{"type":"command","command":"image-note"}]}]}}"#,
     );
     home.put("setup.sh", &script(&home));
     for round in 0..2 {
@@ -1298,6 +1298,13 @@ fn the_setup_carries_the_advisor_and_runs_twice_without_doubling_a_hook() {
         "{settings}"
     );
     assert_eq!(settings["env"]["IMAGE_VAR"], "1", "{settings}");
+    // No WorktreeCreate hook runs in a thread: without the base a subagent
+    // starts from main and misses what landed on the milestone branch.
+    assert_eq!(
+        settings["worktree"],
+        serde_json::json!({"symlinkDirectories": ["node_modules"], "baseRef": "head"}),
+        "{settings}"
+    );
     assert_eq!(
         settings["permissions"]["allow"][0], "Bash(ls)",
         "{settings}"

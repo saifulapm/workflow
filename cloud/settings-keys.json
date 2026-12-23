@@ -27,6 +27,9 @@
   "includeGitInstructions": false,
   "promptCacheTtl": "1h",
   "skillListingBudgetFraction": 0.02,
+  "worktree": {
+    "baseRef": "head"
+  },
   "env": {
     "LANG": "C.UTF-8",
     "LC_ALL": "C.UTF-8",
