@@ -34,7 +34,7 @@ pub fn refusal(tool: &Value, cwd: &Path) -> Option<&'static str> {
 
 /// A dogfooder, or a general-purpose agent whose brief loads the dogfood
 /// skill; another kind that only names the skill walks nothing.
-fn is_walker(kind: Option<&str>, prompt: &str) -> bool {
+pub(super) fn is_walker(kind: Option<&str>, prompt: &str) -> bool {
     match kind {
         Some("dogfooder") => true,
         None | Some("general-purpose") => prompt.to_lowercase().contains("dogfood skill"),

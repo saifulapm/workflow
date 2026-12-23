@@ -175,7 +175,8 @@ pub fn cmd_guard_edit() -> i32 {
 }
 
 /// `workflow guard agent`, the PreToolUse hook on the Agent tool: a
-/// walker's brief says where it walks, and an implementer's brief must end
+/// walker's brief says where it walks and waits for a whole suite that
+/// runs, and an implementer's brief must end
 /// its VERIFY with a lint, and run no pnpm there, which its worktree's
 /// linked node_modules refuses.
 pub fn cmd_guard_agent() -> i32 {
@@ -190,6 +191,7 @@ pub fn cmd_guard_agent() -> i32 {
     let cwd = Path::new(hook["cwd"].as_str().unwrap_or_default());
     let refusal = walks::refusal(tool, cwd)
         .map(String::from)
+        .or_else(|| whole_suite::walker_refusal(tool))
         .or_else(|| implementer_refusal(tool, cwd));
     if let Some(reason) = refusal {
         let code = deny(&reason);

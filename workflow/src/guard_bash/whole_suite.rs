@@ -1,7 +1,8 @@
 //! One whole suite at a time on a machine, and only with room for it: two
 //! at once, a suite beside a walk, or one with too little memory or /tmp
 //! starved each other's timed tests and turned waves red (lessons of
-//! 2026-11-21, 12-06, 12-08 and 12-11). A targeted run is never held.
+//! 2026-11-21, 12-06, 12-08 and 12-11). A targeted run is never held, and a
+//! walker is held only by a suite.
 //!
 //! The machine is read through seams a test can point elsewhere: those of
 //! [`crate::room`], and HOME for ~/.cache. What cannot be read holds nothing
@@ -10,9 +11,12 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use serde_json::Value;
+
 use super::Call;
 use super::checks::{Process, is_whole_suite, parent, processes};
 use super::env::past_redirections;
+use super::walks::is_walker;
 use crate::room::{self, GB};
 use crate::shell::{self, argv, handed_line, program_name};
 
@@ -32,6 +36,19 @@ pub fn refusal(call: &Call) -> Option<String> {
     Some(format!(
         "workflow guard refused this on purpose: a whole suite needs a quiet machine, and {why}.\n\
          Run the test files you touched by path meanwhile; start the whole suite once that is over."
+    ))
+}
+
+/// A walker's launch while a whole suite runs: a suite waits for a walk, and
+/// a walk for a suite, since each slows the other's timings.
+pub fn walker_refusal(tool: &Value) -> Option<String> {
+    if !is_walker(tool["subagent_type"].as_str(), tool["prompt"].as_str()?) {
+        return None;
+    }
+    let why = other_suite(&room::proc())?;
+    Some(format!(
+        "workflow guard refused this on purpose: a walk needs a machine with no whole suite on it, and {why}.\n\
+         Start the walker once that has ended."
     ))
 }
 

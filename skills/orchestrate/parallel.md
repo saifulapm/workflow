@@ -85,9 +85,10 @@ Inside the turn, in this order:
 
 4. Deploy staging, when the project has one. It now serves main plus this
    milestone alone.
-5. Walk (SKILL.md §6). The walk line names a sha of the rebased branch. Fix
-   what it finds on the branch, push, deploy staging again and walk again as
-   §6 says. After the last fix, run `workflow turn verify` once more.
+5. Walk (SKILL.md §6). Start the walker after `turn verify` returns: the guard
+   refuses one beside a whole suite. The walk line names a sha of the rebased
+   branch. Fix what it finds on the branch, push, deploy staging again and walk
+   again as §6 says. After the last fix, run `workflow turn verify` once more.
 6. Land, as below. That ends the turn.
 
 Before you park, end a rebase that stands stopped on a conflict with `git rebase

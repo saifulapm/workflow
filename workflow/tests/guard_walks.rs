@@ -27,7 +27,13 @@ fn git(cwd: &Path, args: &[&str]) {
     assert!(status.success(), "git {args:?}");
 }
 
+/// A launch on a machine that runs nothing the guard could read.
 fn launch(cwd: &Path, subagent: Option<&str>, prompt: &str) -> Output {
+    launch_beside(Path::new("/nonexistent"), cwd, subagent, prompt)
+}
+
+/// A launch on the machine whose /proc is `proc`.
+fn launch_beside(proc: &Path, cwd: &Path, subagent: Option<&str>, prompt: &str) -> Output {
     let mut tool = json!({ "description": "walk", "prompt": prompt });
     if let Some(kind) = subagent {
         tool["subagent_type"] = json!(kind);
@@ -42,6 +48,7 @@ fn launch(cwd: &Path, subagent: Option<&str>, prompt: &str) -> Output {
         .args(["guard", "agent"])
         .env("WORKFLOW_MEM", "/nonexistent/mem")
         .env("HOME", "/nonexistent")
+        .env("WORKFLOW_PROC", proc)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -152,5 +159,49 @@ fn a_launch_that_is_no_walker_needs_no_walks_line() {
     ] {
         let out = launch(&repo, Some(kind), prompt);
         assert!(passes(&out), "{kind}: {out:?}");
+    }
+}
+
+/// A walk beside a whole suite turned both red on time alone, and the guard
+/// held only the suite back.
+#[test]
+fn a_walker_waits_for_a_whole_suite_that_runs_and_other_agents_do_not() {
+    let w = Scratch::new("guard-walks-suite");
+    let (repo, walk) = checkout(&w);
+    let other = w.mkdir("other");
+    let brief = format!(
+        "Load the dogfood skill.\nWALKS: {} at aecbf0d7",
+        walk.display()
+    );
+    let walkers = [Some("dogfooder"), Some("general-purpose"), None];
+    let proc = w.mkdir("proc");
+    let says = format!("pid 4242 in {}", other.display());
+    std::os::unix::fs::symlink(&other, w.mkdir("proc/4242").join("cwd")).unwrap();
+    for suite in [
+        "workflow\0turn\0verify\0",
+        "node\0/usr/lib/node_modules/pnpm/bin/pnpm.cjs\0run\0test\0",
+        "bash\0-c\0pnpm run build && pnpm run test\0",
+    ] {
+        w.put("proc/4242/cmdline", suite);
+        for kind in walkers {
+            let out = launch_beside(&proc, &repo, kind, &brief);
+            assert!(refused(&out, &says), "{suite:?} {kind:?}: {out:?}");
+        }
+        let implementer = "Skip the dogfood skill.\nVERIFY\ncargo clippy -q\nSTOP  never\n";
+        for (kind, prompt) in [("implementer", implementer), ("scout", "Find the walks.")] {
+            let out = launch_beside(&proc, &repo, Some(kind), prompt);
+            assert!(passes(&out), "{suite:?} {kind}: {out:?}");
+        }
+    }
+    // A run of one file, and then nothing at all.
+    w.put("proc/4242/cmdline", "node\0/r/vitest.mjs\0run\0a.test.ts\0");
+    for kind in walkers {
+        let out = launch_beside(&proc, &repo, kind, &brief);
+        assert!(passes(&out), "{kind:?}: {out:?}");
+    }
+    std::fs::remove_dir_all(w.at("proc/4242")).unwrap();
+    for kind in walkers {
+        let out = launch_beside(&proc, &repo, kind, &brief);
+        assert!(passes(&out), "{kind:?}: {out:?}");
     }
 }

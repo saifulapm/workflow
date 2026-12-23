@@ -75,6 +75,7 @@ like "$(skill orchestrate | sed -n '/half done/,/^$/p')" 'review and walk done a
 like "$(skill orchestrate | tr '\n' ' ')" '`MEM_MILESTONE` set \(a parallel project\), `parallel\.md`' \
 	"orchestrate: a milestone's session reads parallel.md"
 parallel=$(tr -s ' \n' ' ' <"$WF_ROOT/skills/orchestrate/parallel.md")
+like "$parallel" 'Start the walker after `turn verify` returns' "parallel: a walk waits for the verify"
 like "$parallel" 'on `cloud/<project>-<milestone>`\. That branch is the trunk' \
 	"orchestrate parallel: the trunk is the milestone's branch"
 like "$parallel" 'After each task lands on the trunk, and after each fix: git push origin cloud/<project>-<milestone>' \
