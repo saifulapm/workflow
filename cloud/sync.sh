@@ -12,7 +12,15 @@ here=$(cd "$(dirname "$0")" && pwd)
 skills_src=${SKILLS_SRC:-$HOME/.local/src/skills/skills}
 kit_skills="frontend-design pnpm vite vitest"
 
-cp "$(readlink -f "$HOME/.claude/CLAUDE.md")" "$here/rules.md"
+# A thread runs no guard, so its rules leave out the section on what the guard
+# refuses, up to the next heading of that level.
+rules=$(readlink -f "$HOME/.claude/CLAUDE.md")
+guard='## Shell calls `workflow guard` refuses'
+if grep -qF "$guard" "$rules"; then
+	awk -v guard="$guard" '/^##? / { out = index($0, guard) == 1 } !out' "$rules" >"$here/rules.md"
+else
+	cp "$rules" "$here/rules.md"
+fi
 # The global ignore list (core.excludesFile), so agent files stay untracked
 # in a thread's checkout too.
 cp "$(readlink -f "$HOME/.config/git/ignore")" "$here/gitignore"
