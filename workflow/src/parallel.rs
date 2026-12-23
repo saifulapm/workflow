@@ -211,6 +211,17 @@ fn dead_run(
         .map(|by| by.run)
 }
 
+/// Keep the claim of `slug`, left by a dead run whose name another run has
+/// now, under a run name of its own, and record no agent for it.
+fn set_apart(git: &Git, project: &str, slug: &str, machine: &str, claims: &[Claim]) {
+    let over = claims.iter().find(|claim| claim.milestone == slug);
+    let own = go::amx_name(&format!("{project}-{slug}"));
+    if let Err(why) = claim::take(git, project, slug, machine, &own, over) {
+        warn(format!("go: the claim on {slug} keeps its old run: {why}"));
+    }
+    memcli::unset_milestone_runner(project, slug);
+}
+
 /// What a thread of the project's Claude Project does next.
 pub enum CloudPick {
     /// Run this milestone.
@@ -767,12 +778,15 @@ pub fn cmd_go(opts: &Options, dry_run: bool, row: &ProjectRow) -> i32 {
             None => {
                 // A run parked on one milestone's question resumes with every
                 // one it claims.
+                let waiting: Vec<&str> = held
+                    .iter()
+                    .filter_map(|(c, run)| Some((c, run.as_deref()?)))
+                    .filter(|(c, _)| parked(project, &c.milestone))
+                    .map(|(_, run)| run)
+                    .collect();
                 let claimed: Vec<String> = held
                     .iter()
-                    .filter(|(_, run)| match run {
-                        Some(run) => of_run(run).iter().any(|slug| parked(project, slug)),
-                        None => true,
-                    })
+                    .filter(|(_, run)| run.as_deref().is_none_or(|run| waiting.contains(&run)))
                     .map(|(c, _)| c.milestone.clone())
                     .collect();
                 let picked = pick(&roadmap, &claimed);
@@ -868,6 +882,13 @@ pub fn cmd_go(opts: &Options, dry_run: bool, row: &ProjectRow) -> i32 {
                         warn(format!(
                             "go: started {name}, but mem would not record {machine} as the runner of {slug}"
                         ));
+                    }
+                }
+                // A dead run of this name that had more than was taken: the
+                // rest is no part of the run that has the name now.
+                for slug in of_run(&start.name) {
+                    if !slugs.iter().any(|taken| taken == slug) {
+                        set_apart(&git, project, slug, &machine, &claims);
                     }
                 }
                 println!("{name}");

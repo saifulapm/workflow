@@ -3,7 +3,7 @@
 
 mod devices;
 
-use devices::{World, complained, said};
+use devices::{World, complained, said, tree};
 
 /// Two groups of milestones, their lines mixed, and a sixth that finds the
 /// group full.
@@ -265,4 +265,190 @@ fn a_group_amx_would_not_start_leaves_no_claim() {
     assert_eq!(out.status.code(), Some(1));
     assert!(w.claims().is_empty(), "{:?}", w.claims());
     assert!(recorded(&w, "nuc").is_empty());
+}
+
+/// A device's `go`, with a `git` before the real one on its PATH that runs
+/// `script` first. `$claim` is the milestone whose claim it pushes, else
+/// empty, and `$PPID` is the go.
+fn go_through_git(w: &World, device: &str, args: &[&str], script: &str) -> std::process::Output {
+    let path = std::env::var("PATH").unwrap();
+    let real = std::env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|git| git.exists())
+        .unwrap();
+    let bin = w.work.script(
+        "bin/git",
+        &format!(
+            "claim=$(printf '%s\\n' \"$*\" | sed -n 's|^push .*:refs/heads/claim/gamma-\\([a-z0-9-]*\\).*|\\1|p')\n\
+             real={}\nwork={}\n{script}\nexec \"$real\" \"$@\"",
+            real.display(),
+            w.work.path().display()
+        ),
+    );
+    let path = format!("{}:{path}", bin.parent().unwrap().display());
+    w.command(device, args).env("PATH", path).output().unwrap()
+}
+
+/// The agents of a device are gone, as after a reboot.
+fn all_die(w: &World, device: &str) {
+    std::fs::remove_file(w.work.at(&format!("{device}/agents"))).unwrap();
+}
+
+#[test]
+fn a_go_killed_between_two_claims_is_taken_up_whole_by_the_next() {
+    let w = World::new("wide-killed", ROADMAP);
+    let killed = go_through_git(
+        &w,
+        "nuc",
+        &["--wide"],
+        "[ \"$claim\" = m1-c ] && kill -9 \"$PPID\" && exit 1",
+    );
+    assert_eq!(killed.status.code(), None, "{}", said(&killed));
+    assert_eq!(w.claims(), claims_of(&["m1-a", "m1-b"]));
+    assert!(w.started("nuc").is_empty());
+
+    assert_eq!(said(&w.go("nuc", &[])), "gamma-m1-a\n");
+
+    assert_eq!(given(&w, "nuc"), GROUP);
+    assert_eq!(w.claims(), claims_of(&GROUP));
+}
+
+/// A claim of mini's on `slug`, which origin holds no longer: its commit,
+/// for a rival that is first.
+fn rival(w: &World, slug: &str) -> String {
+    assert_eq!(w.go("mini", &["--milestone", slug]).status.code(), Some(0));
+    let origin = w.work.at("origin.git");
+    let claim = format!("refs/heads/claim/gamma-{slug}");
+    let sha = w.git(&origin, &["rev-parse", &claim]);
+    w.git(&origin, &["update-ref", "-d", &claim]);
+    sha
+}
+
+fn first_to(slug: &str, sha: &str) -> String {
+    format!(
+        "[ \"$claim\" = {slug} ] && \"$real\" --git-dir=\"$work/origin.git\" \
+         update-ref refs/heads/claim/gamma-{slug} {sha}"
+    )
+}
+
+#[test]
+fn a_member_another_device_claims_first_is_left_out_with_what_waits_on_it() {
+    let w = World::new("wide-lost", ROADMAP);
+    let sha = rival(&w, "m1-b");
+
+    let out = go_through_git(&w, "nuc", &["--wide"], &first_to("m1-b", &sha));
+
+    assert_eq!(said(&out), "gamma-m1-a\n", "{}", complained(&out));
+    assert_eq!(given(&w, "nuc"), ["m1-a", "m2-a", "m2-b"]);
+    assert_eq!(w.claims(), claims_of(&["m1-a", "m1-b", "m2-a", "m2-b"]));
+    let origin = w.work.at("origin.git");
+    let now = w.git(&origin, &["rev-parse", "refs/heads/claim/gamma-m1-b"]);
+    assert_eq!(now, sha, "the rival keeps its claim");
+}
+
+#[test]
+fn a_group_whose_first_claim_is_lost_is_picked_again() {
+    let w = World::new("wide-lost-first", ROADMAP);
+    let sha = rival(&w, "m1-a");
+
+    let out = go_through_git(&w, "nuc", &["--wide"], &first_to("m1-a", &sha));
+
+    assert_eq!(said(&out), "gamma-m2-a\n", "{}", complained(&out));
+    assert_eq!(given(&w, "nuc"), ["m2-a", "m2-b", "m2-c", "m1-b", "m1-c"]);
+}
+
+#[test]
+fn a_group_parked_on_one_question_is_left_whole_and_resumed_whole() {
+    for parked in ["m1-a", "m2-a"] {
+        let w = World::new(&format!("wide-parked-{parked}"), ROADMAP);
+        assert_eq!(said(&w.go("nuc", &["--wide"])), "gamma-m1-a\n");
+        all_die(&w, "nuc");
+        let handoff = format!("nuc/handoff-{parked}.md");
+        w.work.put(&handoff, "parked: waits on #Q1\n");
+
+        assert_eq!(said(&w.go("nuc", &[])), "gamma-m2-c\n", "{parked}");
+        assert_eq!(given(&w, "nuc"), ["m2-c"], "{parked}");
+
+        // Its answer starts it by the name of the milestone that asked, and
+        // a setting taken back since does not split it.
+        set_row(&w, "nuc", r#","wide":true"#, "");
+        let resumed = w.go("nuc", &["--milestone", parked, "--beside"]);
+        assert_eq!(said(&resumed), "gamma-m1-a\n", "{}", complained(&resumed));
+        assert_eq!(given(&w, "nuc"), GROUP, "{parked}");
+    }
+}
+
+#[test]
+fn a_dead_group_split_by_a_later_start_stays_split() {
+    let w = World::new("wide-split", ROADMAP);
+    assert_eq!(said(&w.go("nuc", &["--wide"])), "gamma-m1-a\n");
+    all_die(&w, "nuc");
+    set_row(&w, "nuc", r#","wide":true"#, "");
+
+    assert_eq!(said(&w.go("nuc", &[])), "gamma-m1-a\n");
+    assert_eq!(given(&w, "nuc"), ["m1-a"]);
+    // The hub would show the others under the one agent that has their name
+    // on record and does not build them.
+    let calls = w.work.read("nuc/mem.log");
+    for slug in &GROUP[1..] {
+        let unset = format!("project unset runner --milestone {slug} --project gamma");
+        assert!(calls.contains(&unset), "{calls}");
+    }
+
+    all_die(&w, "nuc");
+    let again = w.go("nuc", &["--milestone", "m1-a"]);
+    assert_eq!(said(&again), "gamma-m1-a\n", "{}", complained(&again));
+    assert_eq!(given(&w, "nuc"), ["m1-a"]);
+}
+
+/// The worktree of a later member of a group, which its orchestrator makes.
+fn make_tree(w: &World, device: &str, slug: &str) {
+    let at = tree(w, device, slug);
+    let branch = format!("cloud/gamma-{slug}");
+    let clone = w.checkout(device);
+    w.git(&clone, &["fetch", "-q", "origin"]);
+    w.git(
+        &clone,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            &branch,
+            at.to_str().unwrap(),
+            "origin/main",
+        ],
+    );
+}
+
+#[test]
+fn a_landing_goes_on_with_its_group_and_the_last_one_starts_the_next() {
+    let w = World::new("wide-land", "- [ ] m1-a One\n- [ ] m1-b Two\n");
+    assert_eq!(said(&w.go("nuc", &["--wide"])), "gamma-m1-a\n");
+    assert_eq!(given(&w, "nuc"), ["m1-a", "m1-b"]);
+    let added = w.work.read("roadmap.md") + "- [ ] m2-a Three\n- [ ] m2-b Four\n";
+    w.work.put("roadmap.md", &added);
+
+    w.build("nuc", "m1-a");
+    let out = w.land("nuc", "m1-a");
+
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    assert!(said(&out).contains("landed: m1-a of gamma"));
+    assert!(said(&out).contains("goes on with m1-b"), "{}", said(&out));
+    assert_eq!(w.started("nuc"), ["gamma-m1-a"]);
+    assert_eq!(w.claims(), claims_of(&["m1-b"]));
+    // The orchestrator stands there.
+    assert!(tree(&w, "nuc", "m1-a").exists());
+
+    make_tree(&w, "nuc", "m1-b");
+    w.build("nuc", "m1-b");
+    let out = w.land("nuc", "m1-b");
+
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    assert_eq!(w.started("nuc"), ["gamma-m1-a", "gamma-m2-a"]);
+    assert_eq!(given(&w, "nuc"), ["m2-a", "m2-b"]);
+    assert_eq!(w.claims(), claims_of(&["m2-a", "m2-b"]));
+    for slug in ["m1-a", "m1-b"] {
+        assert!(!tree(&w, "nuc", slug).exists(), "{slug}");
+    }
 }

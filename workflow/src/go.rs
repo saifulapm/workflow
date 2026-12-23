@@ -267,7 +267,7 @@ and the wave is green when the verify exits 0 or every failed file passes alone.
 
 /// A name amx accepts: lowercase letters, digits and `-`, starting and ending
 /// with a letter or digit. A project called `shopify_apps` is `shopify-apps`.
-fn amx_name(text: &str) -> String {
+pub fn amx_name(text: &str) -> String {
     let mapped: String = text
         .chars()
         .map(|c| match c.to_ascii_lowercase() {
