@@ -25,11 +25,13 @@ the skill holds, with these changes:
      the file; never pipe it through `head` or `tail`, which hide a failure.
   3. Never run `pgrep -f` or `pkill -f`, which match their own shell; use the
      pid you started.
-- Prove a subagent's worktree before the first dispatch: the hook that
-  prepares one on a device does not run here, so it holds no installs, and
-  only the kit's `worktree.baseRef` setting starts it at your commit. Send
-  one subagent into a worktree to print `git rev-parse HEAD` and to run one
-  targeted test that passes in your checkout. When the commit is not that of
+- Prove a subagent's worktree before the first dispatch, once a task of
+  yours has landed on the branch: until then the branch and main are the same
+  commit, and a wrong base looks right. The hook that prepares a worktree on
+  a device does not run here, so it holds no installs, and only the kit's
+  `worktree.baseRef` setting starts it at your commit. Send one subagent into
+  a worktree to print `git rev-parse HEAD` and to run one targeted test that
+  passes in your checkout. When the commit is not that of
   `cloud/<project>-<milestone>` in your checkout, the test fails there, or
   worktree isolation is refused, build every task solo (§2) and say so in a
   `mem log` line.
