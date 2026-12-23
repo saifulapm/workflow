@@ -103,22 +103,32 @@ pub fn read(git: &Git, row: &ProjectRow, on: &str, trunk: &str) -> Result<Group,
             sha,
         ));
     }
-    let mut open = run.slugs;
-    open.retain(|slug| go::open(&roadmap, slug));
+    let (open, others): (Vec<String>, Vec<String>) = parallel::slugs(&roadmap)
+        .into_iter()
+        .filter(|slug| go::open(&roadmap, slug))
+        .partition(|slug| run.slugs.contains(slug));
     if !open.iter().any(|slug| merge(&lines, slug).is_some()) {
         return Ok(Group::Alone);
     }
     let here = walked::patches(git, "HEAD", trunk);
+    let on_branch = |merge: &Merge| {
+        walked::patches(git, merge.at, merge.from)
+            .iter()
+            .any(|(patch, _)| here.iter().any(|(p, _)| p == patch))
+    };
     let mut lands = Vec::new();
-    let mut refused = Vec::new();
+    let mut refused: Vec<String> = others
+        .iter()
+        .filter(|slug| merge(&lines, slug).is_some_and(|merge| on_branch(&merge)))
+        .map(|slug| {
+            format!(
+                "{slug} is not this run's, but its commits are on this branch; make it again without them"
+            )
+        })
+        .collect();
     for slug in open {
         let merge = merge(&lines, &slug);
-        let own = merge
-            .as_ref()
-            .map_or(Vec::new(), |m| walked::patches(git, m.at, m.from));
-        let is_here = own
-            .iter()
-            .any(|(patch, _)| here.iter().any(|(p, _)| p == patch));
+        let is_here = merge.as_ref().is_some_and(on_branch);
         if parked(row, &slug, merge.as_ref()) {
             if is_here {
                 refused.push(format!(
@@ -128,7 +138,9 @@ pub fn read(git: &Git, row: &ProjectRow, on: &str, trunk: &str) -> Result<Group,
             continue;
         }
         let Some(merge) = merge else {
-            refused.push(format!("{slug} is not merged onto this branch"));
+            refused.push(format!(
+                "{slug} is not merged onto this branch; build it, park it, or run workflow claim give {slug}"
+            ));
             continue;
         };
         if !is_here {

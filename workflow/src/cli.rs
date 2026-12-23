@@ -195,7 +195,14 @@ started), `ask: origin refused ci/...: <why>` or `ask: GitHub refused the
 Actions API for <owner/repo>: <why>`. One call waits at most 9 minutes, under a thread's
 10-minute Bash call, then prints `again: waiting on <file> for <sha>; run
 workflow land again`, exit 3. Run again on that sha, it neither pushes nor tests
-again and reads the same run."
+again and reads the same run.
+
+An orchestrator with several milestones merges each onto the branch of its first
+one and logs `merged <milestone> at <sha> from <sha>`, the commits it brought.
+One landing then pushes them all and ticks each. A line `land: refused: ...`,
+exit 1, names one that is not merged, walked, parked or given back; a parked one
+stays open and off the branch. Run again after it was killed, it finishes what
+the push began."
     )]
     Land,
     /// Take, give or test in the walk turn of a project set parallel.
@@ -221,6 +228,11 @@ answer is exit 1."
     Turn {
         #[arg(value_parser = ["take", "give", "verify"])]
         action: String,
+    },
+    /// Give back a milestone this orchestrator was given with others.
+    Claim {
+        #[command(subcommand)]
+        action: ClaimAction,
     },
     /// Wait on questions to Saiful from a thread of a Claude Project: 30 minutes from the ask, then park.
     #[command(
@@ -531,6 +543,15 @@ pub enum CheckAction {
     Refill,
 }
 
+#[derive(Subcommand, Debug)]
+pub enum ClaimAction {
+    /// Give up the claim on a milestone, so that another run may start it.
+    Give {
+        /// The milestone's slug.
+        milestone: String,
+    },
+}
+
 pub const USAGE: &str = "\
 usage: workflow <command> [options]
 
@@ -567,6 +588,11 @@ usage: workflow <command> [options]
       land then does not run again
       0 yours, given up or verified · 1 tests red, or origin did not answer ·
       2 refused · 3 held by another run, which the line names
+  claim give <milestone>
+      in a session with several milestones, give one of them up before it is
+      built, so that another run may start it
+      0 given back · 1 origin did not answer · 2 refused: this run does not
+      claim it, or stands in its folder
   plan [<project>] --cloud [--print]
       start planning the project in a claude.ai cloud session on the branch
       cloud/<project>-plan and print its link; --print prints its prompt

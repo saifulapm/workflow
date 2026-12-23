@@ -597,6 +597,57 @@ fn a_member_handed_back_is_neither_waited_for_nor_cleared() {
     assert!(log.contains("Only here"), "{log}");
 }
 
+/// `workflow claim give <slug>` as the group's orchestrator, which stands in
+/// the folder of its first milestone.
+fn give(w: &World, slug: &str) -> std::process::Output {
+    w.in_run("nuc", "m1-a", &["claim", "give", slug])
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn a_member_given_back_is_free_for_another_run() {
+    let w = World::new("wide-give", "- [ ] m1-a One\n- [ ] m1-b Two\n");
+    assert_eq!(said(&w.go("nuc", &["--wide"])), "gamma-m1-a\n");
+    let none = "nothing ready: each open milestone of gamma runs\n";
+    assert_eq!(said(&w.go("mini", &[])), none);
+
+    let out = give(&w, "m1-b");
+
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    assert_eq!(said(&out), "claim: m1-b of gamma is given back\n");
+    assert_eq!(w.claims(), claims_of(&["m1-a"]));
+    let calls = w.work.read("nuc/mem.log");
+    assert!(
+        calls.contains("project unset runner --milestone m1-b "),
+        "{calls}"
+    );
+    assert_eq!(said(&w.go("mini", &[])), "gamma-m1-b\n");
+}
+
+#[test]
+fn only_a_later_member_of_this_run_is_given_back() {
+    let w = World::new(
+        "wide-give-not",
+        "- [ ] m1-a One\n- [ ] m1-b Two\n- [ ] m2-a Three  [solo]\n",
+    );
+    assert_eq!(said(&w.go("nuc", &["--wide"])), "gamma-m1-a\n");
+    assert_eq!(said(&w.go("mini", &[])), "gamma-m2-a\n");
+    let before = w.claims();
+
+    // Another start would put a second session in the folder of this one.
+    let out = give(&w, "m1-a");
+    assert_eq!(out.status.code(), Some(2));
+    let why = complained(&out);
+    assert!(why.contains("give the others back"), "{why}");
+    let out = give(&w, "m2-a");
+    assert_eq!(out.status.code(), Some(2));
+    let why = complained(&out);
+    assert!(why.contains("m2-a is not claimed by this run"), "{why}");
+
+    assert_eq!(w.claims(), before);
+}
+
 #[test]
 fn a_member_another_run_here_took_up_is_not_waited_for() {
     let w = World::new("wide-taken-up", "- [ ] m1-a One\n- [ ] m1-b Two\n");

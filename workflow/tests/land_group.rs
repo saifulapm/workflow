@@ -382,6 +382,51 @@ fn a_milestone_merged_after_its_park_lands() {
     finished(&w, &w.land("nuc", "m1-a"));
 }
 
+/// What waits on a parked milestone was not begun, and another run may have it
+/// once the parked one is through.
+#[test]
+fn a_milestone_that_waits_on_a_parked_one_is_given_back() {
+    let w = World::new(
+        "group-waits",
+        &ROADMAP.replace("m2-a Three", "m2-a Three  [after: m1-b]"),
+    );
+    assert_eq!(said(&w.go("nuc", &["--wide"])), "gamma-m1-a\n");
+    merge(&w, "m1-a");
+    walk(&w, "m1-a");
+    park(&w, "m1-b");
+    let out = w.land("nuc", "m1-a");
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    let hint = "or run workflow claim give m2-a";
+    assert!(said(&out).contains(hint), "{}", said(&out));
+
+    let give = ["claim", "give", "m2-a"];
+    let out = w.in_run("nuc", "m1-a", &give).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    let out = w.land("nuc", "m1-a");
+
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    assert_eq!(ticked(&w), ["m1-a"]);
+    assert_eq!(w.claims(), ["claim/gamma-m1-b"]);
+    assert_eq!(w.started("nuc"), ["gamma-m1-a"]);
+}
+
+/// Given back after its merge, it is nobody's to tick, and its code would be
+/// on main all the same.
+#[test]
+fn the_commits_of_a_milestone_given_back_stop_the_landing() {
+    let w = built("group-given-back");
+    let give = ["claim", "give", "m1-b"];
+    let out = w.in_run("nuc", "m1-a", &give).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+
+    let out = w.land("nuc", "m1-a");
+
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    let why = "m1-b is not this run's, but its commits";
+    assert!(said(&out).contains(why), "{}", said(&out));
+    assert_eq!(pushes(&w), 0);
+}
+
 /// The lines of a landing close with it: a milestone opened again on purpose
 /// is built again.
 #[test]

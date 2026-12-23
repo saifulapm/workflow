@@ -625,6 +625,57 @@ pub fn run_of(git: &Git, project: &str, slug: &str) -> Result<Run, String> {
     })
 }
 
+/// `workflow claim give <slug>`: this run gives up a milestone it was given
+/// with others and has not built, so that any other run may start it.
+pub fn cmd_claim_give(slug: &str) -> i32 {
+    let refuse = |why: String| {
+        warn(format!("claim: {why}"));
+        exit::USAGE
+    };
+    let Some(project) = memcli::project_current().map(|here| here.name) else {
+        return refuse("this directory is in no project mem knows".to_string());
+    };
+    let git = Git::here();
+    let on = git.out(&["branch", "--show-current"]).unwrap_or_default();
+    let Some(on) = on.strip_prefix(&cloud::branch(&project, "")) else {
+        return refuse(format!(
+            "no milestone runs here; stand in its worktree, on {}",
+            cloud::branch(&project, "<milestone>")
+        ));
+    };
+    let run = match run_of(&git, &project, on) {
+        Ok(run) => run,
+        Err(why) => {
+            warn(format!("claim: cannot tell what this run claims: {why}"));
+            return exit::FAILED;
+        }
+    };
+    if !run.slugs.iter().any(|mine| mine == slug) {
+        return refuse(format!("{slug} is not claimed by this run"));
+    }
+    if slug == run.first {
+        return refuse(format!(
+            "this session stands in the folder of {slug}, where another run of it would start; \
+give the others back instead"
+        ));
+    }
+    let given = claim::list(&git, &project).and_then(|claims| {
+        match claims.iter().find(|claim| claim.milestone == slug) {
+            Some(held) => claim::drop(&git, &project, slug, &held.sha),
+            None => Ok(()),
+        }
+    });
+    if let Err(why) = given {
+        warn(format!("claim: the claim on {slug} stays on origin: {why}"));
+        return exit::FAILED;
+    }
+    if !memcli::unset_milestone_runner(&project, slug) {
+        warn(format!("claim: mem would not clear the runner of {slug}"));
+    }
+    println!("claim: {slug} of {project} is given back");
+    exit::OK
+}
+
 /// What a landing leaves its orchestrator with.
 struct Rest {
     /// The other milestones it still has to land.

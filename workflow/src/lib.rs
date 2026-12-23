@@ -58,7 +58,7 @@ pub mod worktree;
 
 use clap::Parser;
 
-use cli::{CheckAction, Cli, Command};
+use cli::{CheckAction, ClaimAction, Cli, Command};
 
 /// Everything the commands say to a human goes to stderr, prefixed, so stdout
 /// stays the answer.
@@ -149,6 +149,9 @@ pub fn run(cli: Cli) -> i32 {
         Command::Install => install::cmd_install(),
         Command::Land => land::cmd_land(),
         Command::Turn { action } => turn::cmd_turn(&action),
+        Command::Claim {
+            action: ClaimAction::Give { milestone },
+        } => parallel::cmd_claim_give(&milestone),
         Command::WaitAnswer { ids } => wait::cmd_wait(&ids),
         Command::Watch { quiet, paths } => watch::cmd_watch(&quiet, &paths),
         Command::TouchedTests { since } => touched_tests::cmd_touched_tests(&since),
