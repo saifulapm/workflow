@@ -107,6 +107,18 @@ like "$five" "the API's schema or source" "plan: in the API's schema or source"
 unlike "$(cat "$WF_ROOT/skills/orchestrate/cloud.md")" 'hooks ran|hooks-in-threads' \
 	"orchestrate cloud: a thread looks for no hooks"
 
+# With no hooks no guard refuses a shell line there, so a thread and its
+# subagents get three of the guard's rules in words, and only three: more
+# would thin out the attention each gets (#BN0BYMD1).
+rules=$(sed -n '/^- No guard refuses/,/^- /p' "$WF_ROOT/skills/orchestrate/cloud.md" | sed '$d')
+said=$(tr '\n' ' ' <<<"$rules" | tr -s ' ')
+is "$(grep -cE '^  [0-9]+\. ' <<<"$rules")" 3 "orchestrate cloud: three shell rules, no more"
+like "$said" 'none of the kit.s hooks' "orchestrate cloud: it says why no guard refuses"
+like "$said" '1\. A commit is a Bash call of its own' "orchestrate cloud: a commit is its own call"
+like "$said" '2\. .*to a file.*never .*`head` or `tail`' "orchestrate cloud: test output goes to a file"
+like "$said" '3\. .*`pgrep -f` or `pkill -f`' "orchestrate cloud: no pgrep -f, no pkill -f"
+like "$said" "every subagent's brief" "orchestrate cloud: the rules go in each subagent's brief"
+
 # ebdfy-ui m27's thread sat 82 minutes on a step the safety check blocked,
 # with no handoff: it asks naming the command, and parks before its turn ends.
 blocked=$(sed -n '/safety check blocks a step/,/^- /p' "$WF_ROOT/skills/orchestrate/cloud.md")

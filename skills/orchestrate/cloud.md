@@ -16,6 +16,15 @@ the skill holds, with these changes:
 - After a pause between turns the machine may have rebooted: the disk is
   kept, but each shell starts in /home/user. `cd` into the checkout the
   prompt names before any git or mem command.
+- No guard refuses a shell command here: claude.ai runs none of the kit's
+  hooks in a thread, `workflow guard` among them. Keep these three rules
+  yourself, and copy them into every subagent's brief:
+  1. A commit is a Bash call of its own, made after you read the test's
+     result.
+  2. The output of a test, a typecheck or a lint goes to a file, and you read
+     the file; never pipe it through `head` or `tail`, which hide a failure.
+  3. Never run `pgrep -f` or `pkill -f`, which match their own shell; use the
+     pid you started.
 - The trunk for every task is the milestone branch. Land each task on it
   as §2 says, then `git push origin cloud/<project>-<milestone>` right
   after its tick, so the branch gains one commit, or one fast-forward, per
