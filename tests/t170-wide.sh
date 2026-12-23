@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # One orchestrator is started on a group of milestones with `workflow go
-# --wide` and lands two of them, through the real workflow, mem and git: the
-# real mem keeps the setting, lists one runner for each milestone, reads
-# `[solo]` on a roadmap line, and tells the group's milestones apart by the
-# folder a call stands in. Only amx is a fake: it lists the agents it was
+# --wide`, builds each on a branch of its own and lands all three with one
+# landing, through the real workflow, mem and git: the real mem keeps the
+# setting, lists one runner for each milestone, reads `[solo]` on a roadmap
+# line, tells the group's milestones apart by MEM_MILESTONE and keeps the
+# lines the landing reads. Only amx is a fake: it lists the agents it was
 # asked to start, each with the goal it was given.
 source "$(dirname -- "$0")/lib.sh"
 t_init
@@ -35,12 +36,11 @@ export WORKFLOW_DF=$T_TMP/bin/df WORKFLOW_PROC=$T_TMP/proc
 
 export WORKFLOW_MACHINE=nuc HOME=$T_TMP/nuc WORKFLOW_AGENT=1
 export XDG_CACHE_HOME=$HOME/.cache XDG_STATE_HOME=$HOME/.local/state XDG_CONFIG_HOME=$HOME/.config
-# in_run <milestone> <command...> -- as the group's one orchestrator, which
-# has no MEM_MILESTONE, standing in that milestone's folder.
+# in_run <command...> -- as the group's one orchestrator, which has no
+# MEM_MILESTONE, standing in the first milestone's folder.
 in_run() {
 	(
-		cd "$HOME/.cache/shop-$1/tree" || exit 1
-		shift
+		cd "$HOME/.cache/shop-m1-a/tree" || exit 1
 		export MEM_PROJECT=shop AMX_ID=shop-m1-a
 		"$@"
 	)
@@ -83,31 +83,61 @@ run workflow go shop
 is "$RC" 2 "a second start beside it is refused"
 like "$OUT" 'shop-m1-a runs m1-a, m1-b, m2-a' "and names what runs"
 
-# --- the group lands one by one ----------------------------------------------
-build() { # build <milestone>
-	printf '# plan: %s\n\n- [ ] t1 Build %s\n' "$1" "$1" | in_run "$1" mem plan --stdin
-	is "$(in_run "$1" mem plan | head -1)" "# plan: $1" "mem reads $1 off its folder"
-	# shellcheck disable=SC2016
-	in_run "$1" env slug="$1" bash -c 'echo built >"$slug.txt" && git add . &&
-		git -c core.hooksPath=/dev/null commit -qm "Build $slug" &&
-		mem log "walked $slug at $(git rev-parse HEAD)"' >/dev/null
-	in_run "$1" git -c core.hooksPath="$HOOKS" push -q origin "cloud/shop-$1"
-	in_run "$1" workflow turn take >/dev/null
-	run in_run "$1" workflow land
-	is "$RC" 0 "$1 lands" || echo "$OUT"
+# --- each is built on a branch of its own --------------------------------------
+trunk=$HOME/.cache/shop-m1-a/tree
+builder() { echo "$HOME/shop/.claude/worktrees/agent-$1"; }
+build() { # build <milestone> -- in its builder's folder, cut from the trunk as it is now
+	git -C "$trunk" worktree add -q -b "worktree-agent-$1" "$(builder "$1")" HEAD
+	printf '# plan: %s\n\n- [ ] t1 Build %s\n' "$1" "$1" | in_run env MEM_MILESTONE="$1" mem plan --stdin >/dev/null
+	is "$(in_run env MEM_MILESTONE="$1" mem plan | head -1)" "# plan: $1" "mem keeps a checklist for $1"
+	echo built >"$(builder "$1")/$1.txt"
+	git -C "$(builder "$1")" add .
+	git -C "$(builder "$1")" -c core.hooksPath=/dev/null commit -qm "Build $1"
+	in_run env MEM_MILESTONE="$1" mem plan --tick t1 >/dev/null
+}
+merge() { # merge <milestone> -- onto the trunk, with the line the landing reads
+	local from
+	from=$(git -C "$trunk" rev-parse HEAD)
+	git -C "$(builder "$1")" -c core.hooksPath=/dev/null rebase -q cloud/shop-m1-a
+	in_run git merge -q --ff-only "worktree-agent-$1"
+	in_run mem log "merged $1 at $(git -C "$trunk" rev-parse HEAD) from $from" >/dev/null
 }
 build m1-a
-like "$OUT" 'goes on with m1-b, m2-a' "its orchestrator goes on with the rest"
-is "$(claims)" "claim/shop-m1-b claim/shop-m2-a" "only its own claim is gone"
-is "$(row '[.runners[].milestone]')" '["m1-b","m2-a"]' "and its own runner"
-for slug in m1-b m2-a; do
-	git -C "$HOME/shop" fetch -q origin
-	git -C "$HOME/shop" worktree add -q -b "cloud/shop-$slug" "$HOME/.cache/shop-$slug/tree" origin/main
-	build "$slug"
-done
+build m2-a
+merge m1-a
+in_run workflow turn take >/dev/null
+run in_run workflow land
+is "$RC" 1 "a landing with two members not merged is refused"
+like "$OUT" 'm1-b' "and names one"
+is "$(claims)" "claim/shop-m1-a claim/shop-m1-b claim/shop-m2-a" "with every claim kept"
+build m1-b
+is "$(cat "$(builder m1-b)/m1-a.txt")" built "the one that waits starts from the other's commits"
+merge m2-a
+merge m1-b
+
+# --- one landing ---------------------------------------------------------------
+write_exec "$T_TMP/origin.git/hooks/post-receive" <<EOF
+#!/bin/sh
+grep refs/heads/main >>"$T_TMP/pushes"
+exit 0
+EOF
+walked=$(git -C "$trunk" rev-parse HEAD)
+for slug in m1-a m2-a; do in_run mem log "walked $slug at $walked" >/dev/null; done
+run in_run workflow land
+is "$RC" 1 "a landing with one member not walked is refused"
+like "$OUT" 'no walk line for m1-b' "and names it"
+is "$(cat "$T_TMP/pushes" 2>/dev/null)" "" "nothing was pushed"
+in_run mem log "walked m1-b at $walked" >/dev/null
+in_run workflow turn take >/dev/null
+run in_run workflow land
+is "$RC" 0 "the group lands" || echo "$OUT"
+for slug in m1-a m2-a m1-b; do like "$OUT" "^landed: $slug of shop" "$slug landed"; done
+is "$(grep -c . "$T_TMP/pushes")" 1 "main was pushed once"
+is "$(git -C "$T_TMP/origin.git" ls-tree --name-only main | grep -E '^m' | paste -sd' ')" "m1-a.txt m1-b.txt m2-a.txt" \
+	"with the work of all three"
 
 # --- the next start, with no flag --------------------------------------------
-like "$OUT" 'shop-m2-b' "the last landing starts the next milestone"
+like "$OUT" 'shop-m2-b' "the landing starts the next milestone"
 is "$(claims)" "claim/shop-m2-b" "a solo milestone takes no other with it"
 is "$(mem roadmap --project shop | grep -c '^- \[x\]')" 3 "the roadmap shows the three ticked"
 mem project unset wide --project shop >/dev/null
