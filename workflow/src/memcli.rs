@@ -41,6 +41,9 @@ pub struct ProjectRow {
     /// Several milestones of it may run at once (`mem project set parallel`).
     #[serde(default)]
     pub parallel: bool,
+    /// Each start of it takes a group of milestones (`workflow go --wide`).
+    #[serde(default)]
+    pub wide: bool,
     /// "<when> by <who>" while the project is paused.
     #[serde(default)]
     pub paused: Option<String>,
@@ -456,6 +459,11 @@ pub fn open_findings(project: &str, slug: &str) -> Result<Vec<String>, String> {
 /// `mem project set paused <who>`: mem stamps the time.
 pub fn set_paused(project: &str, who: &str) -> bool {
     silent(&["project", "set", "paused", who, "--project", project])
+}
+
+/// `mem project set wide on`: each start takes a group until it is unset.
+pub fn set_wide(project: &str) -> bool {
+    silent(&["project", "set", "wide", "on", "--project", project])
 }
 
 /// `mem project set runner <machine> <id>`: mem stamps the time.

@@ -17,11 +17,16 @@ use crate::{check, claim, cloud, exit, land, landed, machine, paths, warn, workt
 const DISK_NEEDED: u64 = 30;
 /// The available memory a milestone needs beside another one, in GB.
 const MEMORY_NEEDED: u64 = 6;
+/// The most milestones one orchestrator is given.
+const GROUP_MOST: usize = 5;
 
-/// A milestone line of a roadmap: `- [ ] <slug> <title>  [after: <slugs>]`.
+/// A milestone line of a roadmap: `- [ ] <slug> <title>  [after: <slugs>]`,
+/// with `[solo]` at its end, on either side of the `[after:]`, for one that
+/// shares no orchestrator.
 struct Line<'a> {
     slug: &'a str,
     done: bool,
+    solo: bool,
     after: Vec<&'a str>,
 }
 
@@ -37,13 +42,17 @@ fn lines(roadmap: &str) -> Vec<Line<'_>> {
                     true,
                 ),
             };
-            let after = rest
-                .rfind("[after:")
+            let marks = rest.rfind("[after:");
+            let after = marks
                 .and_then(|at| rest[at + "[after:".len()..].split(']').next())
                 .unwrap_or_default();
+            let title = &rest[..marks.unwrap_or(rest.len())];
             Some(Line {
                 slug: rest.split_whitespace().next()?,
                 done,
+                solo: [title, rest]
+                    .iter()
+                    .any(|text| text.trim_end().ends_with("[solo]")),
                 after: after
                     .split(',')
                     .map(str::trim)
@@ -111,6 +120,43 @@ fn pick(roadmap: &str, claimed: &[String]) -> Pick {
     }
 }
 
+/// The milestones one orchestrator is given, in an order they can be built
+/// in: `first`, then each open one that `free` lets in and that waits on
+/// nothing but members before it, those of the first one's slug group ahead of
+/// the rest. A `[solo]` milestone shares with none.
+fn members(roadmap: &str, first: &str, free: impl Fn(&str) -> bool) -> Vec<String> {
+    let all = lines(roadmap);
+    let mut members = vec![first];
+    if all.iter().any(|line| line.slug == first && line.solo) {
+        return vec![first.to_string()];
+    }
+    while members.len() < GROUP_MOST {
+        let mut next = all.iter().filter(|line| {
+            !line.done
+                && !line.solo
+                && !members.contains(&line.slug)
+                && free(line.slug)
+                && waits_on(line, &all).iter().all(|on| members.contains(on))
+        });
+        let of_group = next.clone().find(|line| group(line.slug) == group(first));
+        let Some(line) = of_group.or_else(|| next.next()) else {
+            break;
+        };
+        members.push(line.slug);
+    }
+    members.into_iter().map(str::to_string).collect()
+}
+
+/// The milestones of `slugs`, which one dead run claims, as one orchestrator
+/// is given them again; none when each waits on another run's.
+fn again(roadmap: &str, slugs: &[&str]) -> Vec<String> {
+    let all = lines(roadmap);
+    all.iter()
+        .find(|line| slugs.contains(&line.slug) && waits_on(line, &all).is_empty())
+        .map(|first| members(roadmap, first.slug, |slug| slugs.contains(&slug)))
+        .unwrap_or_default()
+}
+
 /// Why `slug`, asked for by name, cannot start, if it cannot.
 fn named_refusal(roadmap: &str, slug: &str) -> Option<String> {
     let all = lines(roadmap);
@@ -133,24 +179,36 @@ fn roadmap(project: &str) -> Option<String> {
     Some(go::place_checks_next(&text, held >= check::FULL))
 }
 
-/// The live orchestrator of `project` on this device whose milestone is still
-/// open, and that milestone. One whose milestone is ticked idles after it
+/// The live orchestrator of `project` on this device that still has open
+/// milestones, and those. One whose milestones are all ticked idles after it
 /// started the next.
-fn beside<'a>(rows: &'a [AmxRow], project: &str, roadmap: &str) -> Option<(&'a str, &'a str)> {
+fn beside<'a>(rows: &'a [AmxRow], project: &str, roadmap: &str) -> Option<(&'a str, Vec<&'a str>)> {
     rows.iter().filter(|row| go::live(row)).find_map(|row| {
         let goal = row.task.as_deref()?;
-        let slug = go::goal_slug(goal)?;
-        (go::orchestrates(goal) == Some(project) && go::open(roadmap, slug))
-            .then_some((row.id.as_str(), slug))
+        let mut slugs = go::goal_slugs(goal);
+        slugs.retain(|slug| go::open(roadmap, slug));
+        (go::orchestrates(goal) == Some(project) && !slugs.is_empty())
+            .then_some((row.id.as_str(), slugs))
     })
 }
 
-/// Whether `claim` is one of this device's whose run is gone: a go killed
-/// before its agent started, or an orchestrator that died. The caller holds
-/// the start lock, so no other go here is between its claim and its agent.
-fn dead(git: &Git, project: &str, claim: &Claim, machine: &str, rows: &[AmxRow]) -> bool {
-    go::running(rows, project, &claim.milestone, None).is_none()
-        && claim::holder(git, project, claim).is_some_and(|by| by.machine == machine)
+/// The run that `claim` names, when it is one of this device's that is gone:
+/// a go killed before its agent started, or an orchestrator that died. The
+/// caller holds the start lock, so no other go here is between its claim and
+/// its agent.
+fn dead_run(
+    git: &Git,
+    project: &str,
+    claim: &Claim,
+    machine: &str,
+    rows: &[AmxRow],
+) -> Option<String> {
+    if go::running(rows, project, &claim.milestone, None).is_some() {
+        return None;
+    }
+    claim::holder(git, project, claim)
+        .filter(|by| by.machine == machine)
+        .map(|by| by.run)
 }
 
 /// What a thread of the project's Claude Project does next.
@@ -470,9 +528,41 @@ fn nothing(project: &str, waits: &[String]) -> String {
     }
 }
 
+/// The first milestone of the live orchestrator here that runs `slug`, and
+/// those beside `slug` that it still has to land.
+fn group_of(git: &Git, project: &str, slug: &str) -> Option<(String, Vec<String>)> {
+    let rows = go::amx_agents().ok()?;
+    let goal = rows
+        .iter()
+        .find(|row| go::live(row) && go::goal_names(row, project, slug))?
+        .task
+        .as_deref()?;
+    let slugs = go::goal_slugs(goal);
+    let roadmap = memcli::roadmap(project)?;
+    let mut left: Vec<String> = slugs
+        .iter()
+        .filter(|other| **other != slug && go::open(&roadmap, other))
+        .map(|other| other.to_string())
+        .collect();
+    if !left.is_empty() {
+        // One it handed back is another run's to build.
+        let machine = machine::name()?;
+        let claims = claim::list(git, project).ok()?;
+        left.retain(|slug| {
+            claims.iter().any(|claim| {
+                claim.milestone == *slug
+                    && claim::holder(git, project, claim).is_some_and(|by| by.machine == machine)
+            })
+        });
+    }
+    Some((slugs[0].to_string(), left))
+}
+
 /// What is left once `slug` is on the trunk and ticked: its claim and its
 /// runner go, then its worktrees on this device, and the next ready milestone
-/// starts in its place. None of it undoes the landing, so a step that fails
+/// starts in its place. An orchestrator with more of its group to build goes
+/// on with that instead, in the folder of its first milestone, which stays
+/// until its last one landed. None of it undoes the landing, so a step that fails
 /// is said and the rest go on. `dir` is the worktree that landed, where the
 /// caller may stand, so each step runs from the main checkout.
 pub fn after_landing(row: &ProjectRow, slug: &str, dir: &Path) -> i32 {
@@ -491,8 +581,23 @@ pub fn after_landing(row: &ProjectRow, slug: &str, dir: &Path) -> i32 {
         warn(format!("land: mem would not clear the runner of {slug}"));
     }
     println!("landed: {slug} of {project}");
-    for kept in clear_trees(&git, project, slug) {
+    let (first, left) = group_of(&git, project, slug).unwrap_or((slug.to_string(), Vec::new()));
+    let mut cleared = vec![slug];
+    if first != slug {
+        cleared.push(&first);
+    }
+    if !left.is_empty() {
+        cleared.retain(|slug| *slug != first);
+    }
+    for kept in cleared
+        .into_iter()
+        .flat_map(|slug| clear_trees(&git, project, slug))
+    {
         println!("land: kept {}", kept.display());
+    }
+    if !left.is_empty() {
+        println!("land: this orchestrator goes on with {}", left.join(", "));
+        return exit::OK;
     }
     // It takes the landed one's place, so another that still builds here does
     // not hold it back.
@@ -502,6 +607,7 @@ pub fn after_landing(row: &ProjectRow, slug: &str, dir: &Path) -> i32 {
         model: go::DEFAULT_MODEL,
         effort: go::DEFAULT_EFFORT,
         beside: true,
+        wide: false,
     };
     match memcli::projects().and_then(|rows| rows.into_iter().find(|r| r.name == project)) {
         Some(row) => {
@@ -608,10 +714,11 @@ pub fn cmd_go(opts: &Options, dry_run: bool, row: &ProjectRow) -> i32 {
         let Some(roadmap) = roadmap(project) else {
             return fail(format!("cannot read the roadmap of {project}"));
         };
-        if let Some((id, slug)) = beside(&rows, project, &roadmap) {
+        if let Some((id, slugs)) = beside(&rows, project, &roadmap) {
             if !opts.beside {
                 return refuse(format!(
-                    "{id} runs {slug} of {project} on this device; --beside starts a second one here"
+                    "{id} runs {} of {project} on this device; --beside starts a second one here",
+                    slugs.join(", ")
                 ));
             }
             if let Some(kb) = room::available_memory().filter(|kb| *kb < MEMORY_NEEDED * GB) {
@@ -621,35 +728,62 @@ pub fn cmd_go(opts: &Options, dry_run: bool, row: &ProjectRow) -> i32 {
                 ));
             }
         }
-        let slug = match opts.milestone {
-            Some(slug) => {
+        // The claims on open milestones, each with its run when that is a dead
+        // one of this device.
+        let held: Vec<(&Claim, Option<String>)> = claims
+            .iter()
+            .filter(|c| go::open(&roadmap, &c.milestone))
+            .map(|c| (c, dead_run(&git, project, c, &machine, &rows)))
+            .collect();
+        let of_run = |run: &str| -> Vec<&str> {
+            held.iter()
+                .filter(|(_, by)| by.as_deref() == Some(run))
+                .map(|(c, _)| c.milestone.as_str())
+                .collect()
+        };
+        let slugs = match opts.milestone {
+            Some(slug) => 'named: {
+                let claim = held.iter().find(|(c, _)| c.milestone == slug);
+                // A dead run had every milestone it claims, and what starts it
+                // again, a Resume or an answer, names only one of them.
+                if let Some((_, Some(run))) = claim {
+                    let slugs = again(&roadmap, &of_run(run));
+                    if slugs.iter().any(|member| member == slug) {
+                        break 'named slugs;
+                    }
+                }
                 if let Some(why) = named_refusal(&roadmap, slug) {
                     return refuse(why);
                 }
-                if let Some(held) = claims
-                    .iter()
-                    .find(|c| c.milestone == slug && !dead(&git, project, c, &machine, &rows))
-                {
+                if let Some((held, None)) = claim {
                     let by = claim::holder(&git, project, held).map_or_else(
                         || "a run its claim does not name".to_string(),
                         |by| format!("{} on {}", by.run, by.machine),
                     );
                     return refuse(format!("{slug} is claimed by {by}"));
                 }
-                slug.to_string()
+                vec![slug.to_string()]
             }
             None => {
-                let claimed: Vec<String> = claims
+                // A run parked on one milestone's question resumes with every
+                // one it claims.
+                let claimed: Vec<String> = held
                     .iter()
-                    .filter(|c| {
-                        go::open(&roadmap, &c.milestone)
-                            && (!dead(&git, project, c, &machine, &rows)
-                                || parked(project, &c.milestone))
+                    .filter(|(_, run)| match run {
+                        Some(run) => of_run(run).iter().any(|slug| parked(project, slug)),
+                        None => true,
                     })
-                    .map(|c| c.milestone.clone())
+                    .map(|(c, _)| c.milestone.clone())
                     .collect();
-                match pick(&roadmap, &claimed) {
-                    Pick::Start(slug) => slug,
+                let picked = pick(&roadmap, &claimed);
+                if opts.wide && !dry_run && picked != Pick::Done && !memcli::set_wide(project) {
+                    return fail(format!("mem would not record wide for {project}"));
+                }
+                match picked {
+                    Pick::Start(slug) if opts.wide || row.wide => {
+                        members(&roadmap, &slug, |slug| !claimed.iter().any(|c| c == slug))
+                    }
+                    Pick::Start(slug) => vec![slug],
                     Pick::Done => {
                         println!("{project}: the roadmap is done");
                         return exit::OK;
@@ -667,14 +801,15 @@ pub fn cmd_go(opts: &Options, dry_run: bool, row: &ProjectRow) -> i32 {
                 }
             }
         };
-        let Some(tree) = run_folder(project, &slug).map(|run| run.join("tree")) else {
+        let slug = slugs[0].as_str();
+        let Some(tree) = run_folder(project, slug).map(|run| run.join("tree")) else {
             return fail("HOME is not set".to_string());
         };
         let dir = match &row.subdir {
             Some(subdir) => tree.join(subdir),
             None => tree.clone(),
         };
-        let start = Start::parallel(opts, project, &slug, &repo, &dir);
+        let start = Start::parallel(opts, project, &slugs, &repo, &dir);
         if dry_run {
             println!(
                 "{}",
@@ -682,40 +817,65 @@ pub fn cmd_go(opts: &Options, dry_run: bool, row: &ProjectRow) -> i32 {
             );
             return exit::OK;
         }
-        // What still claims it is a dead run, or it would not be the one.
-        let over = claims.iter().find(|c| c.milestone == slug);
-        let sha = match claim::take(&git, project, &slug, &machine, &start.name, over) {
-            Ok(Some(sha)) => sha,
-            // Another run was first: the next ready one, or the refusal that
-            // names that run.
-            Ok(None) => continue,
-            Err(why) => return fail(format!("cannot claim {slug} on origin: {why}")),
-        };
-        let unclaim = || {
-            if let Err(kept) = claim::drop(&git, project, &slug, &sha) {
-                warn(format!("go: the claim on {slug} stays on origin: {kept}"));
+        let mut taken: Vec<(String, String)> = Vec::new();
+        let unclaim = |taken: &[(String, String)]| {
+            for (slug, sha) in taken {
+                if let Err(kept) = claim::drop(&git, project, slug, sha) {
+                    warn(format!("go: the claim on {slug} stays on origin: {kept}"));
+                }
             }
         };
-        let made = match make_tree(&repo, project, &slug, &tree) {
+        let all = lines(&roadmap);
+        for slug in &slugs {
+            let has = |on: &&str| taken.iter().any(|(slug, _)| slug == on);
+            if !all
+                .iter()
+                .any(|line| line.slug == slug && waits_on(line, &all).iter().all(has))
+            {
+                continue;
+            }
+            // What still claims it is a dead run, or it would not be picked.
+            let over = claims.iter().find(|c| c.milestone == *slug);
+            match claim::take(&git, project, slug, &machine, &start.name, over) {
+                Ok(Some(sha)) => taken.push((slug.clone(), sha)),
+                // Another run was first.
+                Ok(None) if taken.is_empty() => break,
+                Ok(None) => {}
+                Err(why) => {
+                    unclaim(&taken);
+                    return fail(format!("cannot claim {slug} on origin: {why}"));
+                }
+            }
+        }
+        // The first went to another run: the next ready one, or the refusal
+        // that names that run.
+        if taken.is_empty() {
+            continue;
+        }
+        let slugs: Vec<String> = taken.iter().map(|(slug, _)| slug.clone()).collect();
+        let start = Start::parallel(opts, project, &slugs, &repo, &dir);
+        let made = match make_tree(&repo, project, slug, &tree) {
             Ok(made) => made,
             Err(why) => {
-                unclaim();
+                unclaim(&taken);
                 return fail(format!("cannot make {slug}'s worktree: {why}"));
             }
         };
         return match go::launch(&start, go::amx_new) {
             Ok(name) => {
-                if !memcli::set_milestone_runner(project, &machine, &name, &slug) {
-                    warn(format!(
-                        "go: started {name}, but mem would not record {machine} as the runner of {slug}"
-                    ));
+                for slug in &slugs {
+                    if !memcli::set_milestone_runner(project, &machine, &name, slug) {
+                        warn(format!(
+                            "go: started {name}, but mem would not record {machine} as the runner of {slug}"
+                        ));
+                    }
                 }
                 println!("{name}");
                 exit::OK
             }
             Err(why) => {
-                unmake_tree(&repo, project, &slug, &tree, made);
-                unclaim();
+                unmake_tree(&repo, project, slug, &tree, made);
+                unclaim(&taken);
                 fail(why)
             }
         };

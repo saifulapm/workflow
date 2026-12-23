@@ -100,6 +100,11 @@ row["runners"] = [r for r in row["runners"] if r["milestone"] != slug] + [
 json.dump(doc, open(path, "w"))
 PY_EOF
 	fi
+	# A project key lands in the list every later call reads.
+	case "$2 $3" in
+	"set wide") sed -i 's/"parallel":true/"parallel":true,"wide":true/' "$dir/projects.json" ;;
+	"unset wide") sed -i 's/,"wide":true//' "$dir/projects.json" ;;
+	esac
 	[ "$2" = current ] || exit 0
 	printf '{"id":"01G","name":"gamma","root":"%s","verify":"%s"}' \
 		"$(git rev-parse --show-toplevel)" "$(cat "$dir/verify" 2>/dev/null || echo true)" ;;
@@ -137,11 +142,14 @@ echo "$*" >>"$dir/amx.log"
 case "$1" in
 ls) printf '['; paste -sd, "$dir/agents" 2>/dev/null; printf ']' ;;
 new)
+	name=$3
 	[ -f "$dir/new-fails" ] && { cat "$dir/new-fails" >&2; exit 1; }
 	[ -f "$dir/new-kills" ] && kill -9 "$PPID" && exit 1
-	printf '{"id":"%s","state":"working","task":"/goal Milestone %s of gamma is landed."}\n' \
-		"$3" "${3#gamma-}" >>"$dir/agents"
-	echo "started $3"
+	# The goal's first sentence, which is what names the milestones it runs.
+	shift 12
+	printf '{"id":"%s","state":"working","task":"%slanded."}\n' \
+		"$name" "${1%%landed.*}" >>"$dir/agents"
+	echo "started $name"
 	;;
 esac
 "#,

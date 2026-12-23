@@ -129,6 +129,11 @@ it cannot reach is exit 1."
         /// already runs on this device.
         #[arg(long, conflicts_with = "cloud")]
         beside: bool,
+        /// In a project set parallel: give one orchestrator up to five
+        /// milestones, now and at each later start there, until
+        /// `mem project unset wide`.
+        #[arg(long, conflicts_with_all = ["cloud", "milestone"])]
+        wide: bool,
         /// Print the amx command line instead of running it; with --cloud,
         /// print the prompt, and record and start nothing, in a thread too.
         #[arg(long)]

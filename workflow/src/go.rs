@@ -34,6 +34,8 @@ pub struct Options<'a> {
     pub effort: &'a str,
     /// Start beside a milestone of the project that already runs here.
     pub beside: bool,
+    /// Take a group of milestones, now and at each later start.
+    pub wide: bool,
 }
 
 /// One agent of `amx ls --json`, as far as `go` reads it.
@@ -76,7 +78,7 @@ pub struct Start {
     /// The agent's name, before any suffix a taken name needs.
     pub name: String,
     pub project: String,
-    /// The milestone it runs.
+    /// The milestone it runs, or the first of its group.
     pub slug: String,
     model: String,
     effort: String,
@@ -85,25 +87,34 @@ pub struct Start {
     /// The project's recorded worktree, the one folder that may work on a
     /// branch other than main.
     pub worktree: Option<String>,
-    /// Whether other milestones of the project may run beside it, so that
-    /// its session names its own in `MEM_MILESTONE`.
-    parallel: bool,
+    /// Whether other milestones of the project may run beside its one, so
+    /// that its session names it in `MEM_MILESTONE`. A session with a group
+    /// has no one milestone to name: mem reads it off the branch of the
+    /// folder each call stands in.
+    names_milestone: bool,
 }
 
 impl Start {
-    /// The orchestrator of `slug`, one of several of a parallel project,
-    /// working in `dir`, a worktree of the checkout `repo`.
-    pub fn parallel(opts: &Options, project: &str, slug: &str, repo: &Path, dir: &Path) -> Start {
+    /// The orchestrator of `slugs`, one milestone or a group of a parallel
+    /// project, working in `dir`, a worktree of the checkout `repo`.
+    pub fn parallel(
+        opts: &Options,
+        project: &str,
+        slugs: &[String],
+        repo: &Path,
+        dir: &Path,
+    ) -> Start {
+        let slug = &slugs[0];
         Start {
             name: amx_name(&format!("{project}-{slug}")),
             project: project.to_string(),
             slug: slug.to_string(),
             model: opts.model.to_string(),
             effort: opts.effort.to_string(),
-            task: task_in_parallel(project, slug, runs_suite(repo)),
+            task: task_in_parallel(project, slugs, runs_suite(repo)),
             dir: dir.display().to_string(),
             worktree: None,
-            parallel: true,
+            names_milestone: slugs.len() == 1,
         }
     }
 
@@ -114,7 +125,7 @@ impl Start {
     /// an orchestrator of ebdfy or shopify_themes works at that root.
     pub fn args(&self, name: &str) -> Vec<String> {
         let mut env = serde_json::json!({ "MEM_PROJECT": self.project });
-        if self.parallel {
+        if self.names_milestone {
             env["MEM_MILESTONE"] = self.slug.clone().into();
         }
         let settings = serde_json::json!({ "env": env }).to_string();
@@ -181,10 +192,10 @@ pub fn task(project: &str, slug: &str) -> String {
 /// runs the whole suite, so a commit there skips it and the wave runs it once.
 pub fn task_in(project: &str, slug: &str, suite_hook: bool) -> String {
     goal(
-        project,
-        slug,
+        &format!("Milestone {slug} of {project} is landed. Follow the orchestrate skill."),
+        "shows",
+        "the",
         suite_hook,
-        "the orchestrate skill",
         &format!(
             "`mem roadmap --tick {slug}` run; a `mem handoff` written; \
 and `workflow go {project}` run for the next milestone, or its output saying the roadmap is done, not approved, or paused."
@@ -192,30 +203,50 @@ and `workflow go {project}` run for the next milestone, or its output saying the
     )
 }
 
-/// The goal of one milestone of a parallel project. `workflow land` ticks it,
-/// starts the next one and removes the folder the session stands in, so its
-/// output is the last thing the session can show.
-pub fn task_in_parallel(project: &str, slug: &str, suite_hook: bool) -> String {
-    goal(
-        project,
-        slug,
-        suite_hook,
-        "the orchestrate skill and the parallel.md in its folder",
-        &format!(
+/// The goal of one milestone of a parallel project, or of a group in the
+/// order it can be built in. `workflow land` ticks a milestone, starts the
+/// next one and removes the folder the session stands in, so its output is
+/// the last thing the session can show.
+pub fn task_in_parallel(project: &str, slugs: &[String], suite_hook: bool) -> String {
+    let skill = "Follow the orchestrate skill and the parallel.md in its folder";
+    let end = |slug: &str| {
+        format!(
             "a `mem handoff` written; \
 and then `workflow land` run, its output saying `landed: {slug} of {project}`."
+        )
+    };
+    match slugs {
+        [slug] => goal(
+            &format!("Milestone {slug} of {project} is landed. {skill}."),
+            "shows",
+            "the",
+            suite_hook,
+            &end(slug),
         ),
-    )
+        _ => goal(
+            &format!(
+                "Milestones {} of {project} are landed. {skill}, for the milestones in this order.",
+                slugs.join(", ")
+            ),
+            "shows for each milestone",
+            "a",
+            suite_hook,
+            &end("<milestone>"),
+        ),
+    }
 }
 
-fn goal(project: &str, slug: &str, suite_hook: bool, skill: &str, end: &str) -> String {
+/// A goal: `landed` says what is landed, which [`goal_slugs`] and
+/// [`orchestrates`] read back, and the rest is the proof of it. `the`
+/// milestone may park, or `a` milestone of several.
+fn goal(landed: &str, shows: &str, the: &str, suite_hook: bool, end: &str) -> String {
     let goal = format!(
-        "/goal Milestone {slug} of {project} is landed. Follow {skill}. \
-Done means this conversation shows: every task in `mem plan` ticked; \
+        "/goal {landed} \
+Done means this conversation {shows}: every task in `mem plan` ticked; \
 the project's test command passing on the trunk (the branch this checkout is on) after the last merge; \
 the milestone review and the dogfood walk finished with their findings fixed or filed; \
 {end} \
-If the milestone cannot continue without Saiful, done instead means a `mem ask` question filed, \
+If {the} milestone cannot continue without Saiful, done instead means a `mem ask` question filed, \
 the handoff naming it, and the work parked. Stop after 6 hours of active time: \
 the time between a `parked:` line and the next resume does not count. At that stop, \
 write a handoff starting `parked: 6-hour stop, <where you stopped>` and end the session with `amx stop --force $AMX_ID`."
@@ -272,13 +303,14 @@ pub fn live(row: &AmxRow) -> bool {
     row.ended.unwrap_or(0) == 0 && !matches!(row.state.as_deref(), Some("stopped" | "failed"))
 }
 
-/// The id of another live agent running the orchestrator of `slug`. `me` is
-/// the caller's own `$AMX_ID`: an orchestrator starting its successor is not
-/// in its own way.
+/// The id of another live agent running the orchestrator of `slug`, by its
+/// name, or by its goal when that names a group. `me` is the caller's own
+/// `$AMX_ID`: an orchestrator starting its successor is not in its own way.
 pub fn running(rows: &[AmxRow], project: &str, slug: &str, me: Option<&str>) -> Option<String> {
     rows.iter()
         .filter(|row| me != Some(row.id.as_str()))
-        .filter(|row| live(row) && named_for(&row.id, project, slug))
+        .filter(|row| live(row))
+        .filter(|row| named_for(&row.id, project, slug) || goal_names(row, project, slug))
         .map(|row| row.id.clone())
         .next()
 }
@@ -294,11 +326,26 @@ fn folder(project: Project) -> Option<String> {
     })
 }
 
-/// The milestone an orchestrator's goal names: `task` starts it on
-/// "Milestone <slug> of <project> is landed."
-pub fn goal_slug(goal: &str) -> Option<&str> {
-    let rest = goal.strip_prefix("/goal Milestone ")?;
-    rest.split_once(" of ").map(|(slug, _)| slug)
+/// What an orchestrator's goal starts on, "Milestone <slug> of <project> is
+/// landed." or "Milestones <slug>, <slug> of <project> are landed.": the
+/// slugs as one text, and what follows " of ".
+fn goal_opening(goal: &str) -> Option<(&str, &str)> {
+    goal.strip_prefix("/goal Milestone ")
+        .or_else(|| goal.strip_prefix("/goal Milestones "))?
+        .split_once(" of ")
+}
+
+/// The milestones an orchestrator's goal names, in order; none when `goal`
+/// is no orchestrator's.
+pub fn goal_slugs(goal: &str) -> Vec<&str> {
+    goal_opening(goal).map_or(Vec::new(), |(slugs, _)| slugs.split(", ").collect())
+}
+
+/// Whether the goal of `row` has it run `slug` of `project`.
+pub fn goal_names(row: &AmxRow, project: &str, slug: &str) -> bool {
+    row.task
+        .as_deref()
+        .is_some_and(|goal| orchestrates(goal) == Some(project) && goal_slugs(goal).contains(&slug))
 }
 
 /// The roadmap with its open checks-next line, and the lines indented under
@@ -341,12 +388,12 @@ pub fn open(roadmap: &str, slug: &str) -> bool {
     })
 }
 
-/// The project an agent's goal orchestrates: `task` starts it on "Milestone
-/// <slug> of <project> is landed."
+/// The project an agent's goal orchestrates.
 pub fn orchestrates(goal: &str) -> Option<&str> {
-    let rest = goal.strip_prefix("/goal Milestone ")?;
-    let (_, rest) = rest.split_once(" of ")?;
-    rest.split_once(" is landed.").map(|(project, _)| project)
+    let (_, rest) = goal_opening(goal)?;
+    rest.split_once(" is landed.")
+        .or_else(|| rest.split_once(" are landed."))
+        .map(|(project, _)| project)
 }
 
 /// The git checkout a folder is in: the nearest folder holding a `.git`,
@@ -559,10 +606,9 @@ it with mem finding close <id> --by <commit>, then run workflow go again",
             let busy: Vec<(&AmxRow, &str)> = rows
                 .iter()
                 .filter(|row| me != Some(row.id.as_str()) && live(row))
-                .filter_map(|row| {
-                    let goal = row.task.as_deref()?;
-                    (orchestrates(goal)? == project).then_some((row, goal_slug(goal)?))
-                })
+                .filter_map(|row| Some((row, row.task.as_deref()?)))
+                .filter(|(_, goal)| orchestrates(goal) == Some(project.as_str()))
+                .flat_map(|(row, goal)| goal_slugs(goal).into_iter().map(move |s| (row, s)))
                 .filter(|(_, other)| *other != slug)
                 .collect();
             if !busy.is_empty() {
@@ -603,7 +649,7 @@ one orchestrator per folder, so give {project} a worktree of its own (mem projec
             .find(|row| row.name == project)
             .and_then(|row| row.worktree.clone()),
         dir,
-        parallel: false,
+        names_milestone: false,
     })
 }
 
@@ -782,6 +828,18 @@ pub fn cmd_go(opts: &Options, dry_run: bool) -> i32 {
         .find(|row| row.parallel && Some(row.name.as_str()) == named)
     {
         return parallel::cmd_go(opts, dry_run, row);
+    }
+    if let Some(row) = projects
+        .iter()
+        .find(|row| opts.wide && Some(row.name.as_str()) == named)
+    {
+        warn(format!(
+            "go: {} is not set parallel, and only a parallel project keeps a claim and a checklist \
+for each of several milestones. `mem project set parallel on` turns that on; its branches are then \
+pushed to origin",
+            row.name
+        ));
+        return exit::USAGE;
     }
 
     // An unticked checks-next waits for its fifth Check: until then the
@@ -1004,6 +1062,7 @@ The first stretch of a shop.
             subdir: None,
             worktree: None,
             parallel: false,
+            wide: false,
             paused: None,
             cloud: None,
             runner: None,
@@ -1045,6 +1104,7 @@ The first stretch of a shop.
             model: DEFAULT_MODEL,
             effort: DEFAULT_EFFORT,
             beside: false,
+            wide: false,
         }
     }
 
@@ -1095,9 +1155,9 @@ write a handoff starting `parked: 6-hour stop, <where you stopped>` and end the 
 
     #[test]
     fn a_parallel_milestones_goal_ends_on_its_landing() {
-        let goal = task_in_parallel("alpha", "m1-a", false);
+        let goal = task_in_parallel("alpha", &["m1-a".to_string()], false);
         // What `live` agents are read by.
-        assert_eq!(goal_slug(&goal), Some("m1-a"));
+        assert_eq!(goal_slugs(&goal), ["m1-a"]);
         assert_eq!(orchestrates(&goal), Some("alpha"));
         assert!(
             goal.contains("a `mem handoff` written; and then `workflow land` run, its output saying `landed: m1-a of alpha`. If the milestone"),
@@ -1241,6 +1301,7 @@ write a handoff starting `parked: 6-hour stop, <where you stopped>` and end the 
             model: "sonnet",
             effort: "max",
             beside: false,
+            wide: false,
         };
         let Decision::Start(start) = decide_quietly(&dials, &projects) else {
             panic!("not a start");
@@ -1953,7 +2014,7 @@ and never switch this folder's branch to get past this",
             dir: "/work".into(),
             task: "/goal x".into(),
             worktree: None,
-            parallel: false,
+            names_milestone: false,
         }
     }
 
