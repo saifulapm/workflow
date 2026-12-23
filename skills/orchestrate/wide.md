@@ -71,7 +71,9 @@ Its brief is SKILL.md §2's, with:
 - GOAL and ACCEPTANCE: the plan (`mem plan <slug>`) and its checklist, worked
   in order, one commit or a few for each line.
 - CONTEXT: its migration number, port and account, and what the trunk gives it.
-- VERIFY: targeted tests and the typecheck. The whole suite is yours.
+- `VERIFY` alone on its line, as the guard reads it, then one command a line:
+  targeted tests, the typecheck, the lint and the format. The whole suite is
+  yours.
 
 Log `mem log "dispatched <slug> on worktree-<name>"`. When it returns, check
 that each ticked line has its `proof` line in the log and that the test named

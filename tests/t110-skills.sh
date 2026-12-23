@@ -441,6 +441,9 @@ built=$(wide '^## 2\.' '^## 3\.')
 like "$built" 'every milestone it waits on is merged' "wide: a waiting milestone starts from the other's commits"
 like "$built" 'at most 3 at once for JS and 2 for Rust, in one message' "wide: the builders start together, within the caps"
 like "$built" 'The whole suite is yours' "wide: a builder runs no whole suite"
+# The guard refused a builder whose brief opened its commands any other way.
+like "$built" '`VERIFY` alone on its line, .* the typecheck, the lint and the format' \
+	"wide: a builder's brief passes the guard, with its lint"
 reviewed=$(wide '^## 3\.' '^## 4\.')
 like "$reviewed" 'Each milestone is reviewed alone, on its own branch' "wide: a milestone is reviewed before it is merged"
 like "$reviewed" 'Fix each real `\[blocks\]` test-first on the milestone.s branch\. mem log "reviewed' \
