@@ -26,7 +26,7 @@ fn shows_environment(commands: &[Simple]) -> bool {
 
 /// `words` without their redirections, which are no names, and whether one
 /// of them sends stdout to a file.
-fn past_redirections(words: &[String]) -> (Vec<String>, bool) {
+pub(super) fn past_redirections(words: &[String]) -> (Vec<String>, bool) {
     let mut kept = Vec::new();
     let mut to_file = false;
     let mut words = words.iter();

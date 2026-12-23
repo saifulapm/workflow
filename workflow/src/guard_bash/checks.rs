@@ -138,7 +138,8 @@ const PHP_NARROWING: &[&str] = &["--filter", "--group", "--testsuite"];
 
 /// Whether `argv` runs a whole suite:a package manager's, turbo's or
 /// composer's test with no path, `cargo test` with no filter or target,
-/// `tests/run.sh` with no argument, or a test runner with no file.
+/// `tests/run.sh` or `tests/suite.sh` with no argument, or a test runner with
+/// no file.
 pub fn is_whole_suite(argv: &[String]) -> bool {
     let Some((program, args)) = program(argv) else {
         return false;
@@ -163,7 +164,9 @@ pub fn is_whole_suite(argv: &[String]) -> bool {
     }
     let words = positional(args);
     match name {
-        _ if program.ends_with("tests/run.sh") => words.is_empty(),
+        _ if program.ends_with("tests/run.sh") || program.ends_with("tests/suite.sh") => {
+            words.is_empty()
+        }
         "cargo" | "composer" => words == ["test"],
         "turbo" => words.contains(&"test"),
         "vitest" | "jest" | "pest" | "phpunit" => words.iter().all(|w| *w == "run"),
@@ -214,11 +217,19 @@ fn positional(args: &[String]) -> Vec<&str> {
     out
 }
 
-/// A running process: its id, argv and folder.
+/// A running process: its id and its parent's, its argv and folder.
 pub struct Process {
     pub pid: String,
+    pub parent: Option<String>,
     pub argv: Vec<String>,
     pub cwd: PathBuf,
+}
+
+/// The process that started `pid`, as /proc shows it.
+pub fn parent(proc: &Path, pid: &str) -> Option<String> {
+    let status = fs::read_to_string(proc.join(pid).join("status")).ok()?;
+    let parent = status.lines().find_map(|l| l.strip_prefix("PPid:"))?;
+    Some(parent.trim().to_string())
 }
 
 /// Every process under `proc` but this one, as /proc shows it.
@@ -241,7 +252,13 @@ pub fn processes(proc: &Path) -> Vec<Process> {
                 .map(|w| String::from_utf8_lossy(w).into_owned())
                 .collect();
             let cwd = fs::read_link(entry.path().join("cwd")).ok()?;
-            Some(Process { pid, argv, cwd })
+            let parent = parent(proc, &pid);
+            Some(Process {
+                pid,
+                parent,
+                argv,
+                cwd,
+            })
         })
         .collect()
 }

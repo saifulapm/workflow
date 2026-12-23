@@ -325,7 +325,8 @@ pub fn argv(words: &[String]) -> &[String] {
     &words[at.min(words.len())..]
 }
 
-/// The command line `argv` hands to a shell: `bash -c '<line>'`, `sh -lc`.
+/// The command line `argv` hands to a shell: `bash -c '<line>'`, `sh -lc`,
+/// or `bash -c -l '<line>'`, where more options stand before it.
 pub fn handed_line(argv: &[String]) -> Option<&str> {
     if !matches!(program_name(argv.first()?), "bash" | "sh" | "zsh" | "dash") {
         return None;
@@ -333,7 +334,10 @@ pub fn handed_line(argv: &[String]) -> Option<&str> {
     let at = argv
         .iter()
         .position(|w| w.starts_with('-') && !w.starts_with("--") && w.contains('c'))?;
-    argv.get(at + 1).map(String::as_str)
+    argv[at + 1..]
+        .iter()
+        .map(String::as_str)
+        .find(|w| !w.starts_with('-'))
 }
 
 /// A program's name without its folder: `node_modules/.bin/vitest` is vitest.

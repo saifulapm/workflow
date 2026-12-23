@@ -1606,9 +1606,10 @@ fn on(w: &Scratch, cwd: &Path, command: &str) -> Output {
 /// A gigabyte in the kB that /proc/meminfo and df count in.
 const GB: u64 = 1024 * 1024;
 
-const WHOLE: [&str; 6] = [
+const WHOLE: [&str; 7] = [
     "pnpm run test",
     "bash tests/run.sh",
+    "bash tests/suite.sh",
     "pnpm turbo run test lint typecheck fmt:check",
     "node_modules/.bin/vitest run",
     "composer test",
@@ -1707,6 +1708,153 @@ fn a_whole_suite_runs_on_a_quiet_machine_and_beside_an_old_walk() {
     for command in WHOLE {
         let out = on(&w, &repo, command);
         assert!(passes(&out), "{command:?}: {out:?}");
+    }
+}
+
+/// `argv` as the process `pid` of the machine under `w`, a child of `ppid`,
+/// in `cwd`.
+fn process(w: &Scratch, pid: u32, ppid: u32, cwd: &Path, argv: &[&str]) {
+    w.put(&format!("proc/{pid}/cmdline"), &(argv.join("\0") + "\0"));
+    w.put(
+        &format!("proc/{pid}/status"),
+        &format!("Name:\tx\nPid:\t{pid}\nPPid:\t{ppid}\nTracerPid:\t0\n"),
+    );
+    std::os::unix::fs::symlink(cwd, w.at(&format!("proc/{pid}/cwd"))).unwrap();
+}
+
+/// The text Claude Code 2.1.357 hands to `bash -c` for a Bash call of
+/// `command`: the call stands quoted in an `eval`, after its own set-up.
+fn session_shell(command: &str) -> String {
+    include_str!("fixtures/session-shell.txt")
+        .trim_end()
+        .replace("COMMAND", &command.replace('\'', "'\"'\"'"))
+}
+
+/// Its log named beside it, a suite was one test file to the guard: the
+/// redirect's words read as a path.
+#[test]
+fn a_whole_suite_that_logs_to_a_file_is_still_whole() {
+    let w = Scratch::new("guard-bash-whole-log");
+    let repo = repo(&w);
+    machine(&w, 8 * GB, 8 * GB);
+    process(&w, 4242, 1, w.path(), &["bash", "tests/run.sh"]);
+    for whole in WHOLE {
+        for log in [
+            "> v.log 2>&1",
+            ">v.log 2>&1; rc=$?; exit $rc",
+            "&> v.log",
+            "2>&1 | tee v.log",
+            "< /dev/null >> v.log",
+            "2> err.log",
+        ] {
+            let command = format!("{whole} {log}");
+            let out = on(&w, &repo, &command);
+            assert!(refused(&out, "pid 4242"), "{command:?}: {out:?}");
+        }
+    }
+    for targeted in TARGETED {
+        let command = format!("{targeted} > v.log 2>&1");
+        let out = on(&w, &repo, &command);
+        assert!(passes(&out), "{command:?}: {out:?}");
+    }
+}
+
+/// palmshop m58 started its baseline 8 seconds after m56's `turn verify`,
+/// whose build ran and whose tests did not yet.
+#[test]
+fn a_suite_that_still_builds_holds_another_back() {
+    let w = Scratch::new("guard-bash-building");
+    let repo = repo(&w);
+    let other = w.mkdir("other");
+    let building = "pnpm run build && pnpm run test";
+    let own = session_shell("cd app && pnpm run build && pnpm run test > ~/v.log 2>&1");
+    let verify = session_shell("workflow turn verify > ~/v.log 2>&1; echo \"exit $?\"");
+    let shells: [&[&str]; 8] = [
+        &["workflow", "turn", "verify"],
+        &["/home/me/.local/bin/workflow", "turn", "verify"],
+        &["timeout", "5400", "workflow", "turn", "verify"],
+        &["bash", "-c", building],
+        &["/bin/sh", "-lc", building],
+        &["/bin/bash", "-c", "-l", building],
+        &["/bin/bash", "-c", &own],
+        &["/bin/bash", "-c", &verify],
+    ];
+    for argv in shells {
+        let _ = std::fs::remove_dir_all(w.at("proc"));
+        machine(&w, 8 * GB, 8 * GB);
+        process(&w, 4242, 1, &other, argv);
+        let says = format!("pid 4242 in {}", other.display());
+        for command in WHOLE {
+            let out = on(&w, &repo, command);
+            assert!(refused(&out, &says), "{argv:?} {command:?}: {out:?}");
+        }
+        let out = on(&w, &repo, "pnpm test src/a.test.ts");
+        assert!(passes(&out), "{argv:?}: {out:?}");
+    }
+}
+
+/// Claude Code's shell holds the whole text of its command, so one that
+/// waits for a suite, reads its log or writes about it names one too.
+#[test]
+fn a_shell_that_only_names_a_suite_holds_nothing() {
+    let w = Scratch::new("guard-bash-naming");
+    let repo = repo(&w);
+    for text in [
+        "until grep -q \"turn verify exit\" v.log; do sleep 15; done",
+        "while pgrep -x 'pnpm run test'; do sleep 15; done; tail -3 v.log",
+        "grep -rn 'pnpm run test' docs; echo pnpm run test",
+        "cat > notes.md <<'EOF'\npnpm run build && pnpm run test\nworkflow turn verify\nEOF",
+        "git commit -m 'Say that pnpm run test needs it'",
+        "pnpm run build && pnpm test src/a.test.ts > v.log 2>&1",
+        "workflow turn take",
+        "ssh mini 'pnpm run test'",
+    ] {
+        let real = session_shell(text);
+        let shells: [&[&str]; 2] = [&["/bin/bash", "-c", &real], &["bash", "-c", text]];
+        for argv in shells {
+            let _ = std::fs::remove_dir_all(w.at("proc"));
+            machine(&w, 8 * GB, 8 * GB);
+            process(&w, 4242, 1, &repo, argv);
+            for command in WHOLE {
+                let out = on(&w, &repo, command);
+                assert!(passes(&out), "{argv:?} {command:?}: {out:?}");
+            }
+        }
+    }
+}
+
+/// tests/suite.sh asks the guard from inside its own run, below the shell and
+/// the `turn verify` that started it. Those are not another suite, nor is the
+/// copy bash makes of that shell for a second job; an unrelated one is.
+#[test]
+fn a_run_that_asks_from_inside_itself_is_not_held_by_its_own_parents() {
+    let w = Scratch::new("guard-bash-own");
+    let repo = repo(&w);
+    machine(&w, 8 * GB, 8 * GB);
+    let own = session_shell("workflow turn verify > v.log 2>&1 & while sleep 60; do date; done");
+    let shell = ["/bin/bash", "-c", &own];
+    let me = std::process::id();
+    process(&w, me, 5003, &repo, &["bash", "tests/suite.sh"]);
+    process(
+        &w,
+        5003,
+        5002,
+        &repo,
+        &["bash", "-c", "bash tests/suite.sh"],
+    );
+    process(&w, 5002, 5001, &repo, &["workflow", "turn", "verify"]);
+    process(&w, 5001, 5000, &repo, &shell);
+    process(&w, 5004, 5001, &repo, &shell);
+    process(&w, 5000, 1, &repo, &["claude", "-n", "p-m1"]);
+    for command in WHOLE {
+        let out = on(&w, &repo, command);
+        assert!(passes(&out), "{command:?}: {out:?}");
+    }
+    // Another shell of the same session runs a suite of its own.
+    process(&w, 6001, 5000, &repo, &["bash", "-c", "pnpm run test"]);
+    for command in WHOLE {
+        let out = on(&w, &repo, command);
+        assert!(refused(&out, "pid 6001"), "{command:?}: {out:?}");
     }
 }
 

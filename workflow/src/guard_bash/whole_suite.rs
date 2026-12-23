@@ -11,9 +11,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use super::Call;
-use super::checks::{is_whole_suite, processes};
+use super::checks::{Process, is_whole_suite, parent, processes};
+use super::env::past_redirections;
 use crate::room::{self, GB};
-use crate::shell::{argv, program_name};
+use crate::shell::{self, argv, handed_line, program_name};
 
 const MEMORY_NEEDED: u64 = 3;
 const TMP_NEEDED: u64 = 2;
@@ -21,8 +22,7 @@ const TMP_NEEDED: u64 = 2;
 const WALK_QUIET: Duration = Duration::from_secs(10 * 60);
 
 pub fn refusal(call: &Call) -> Option<String> {
-    let whole = |words: &[String]| is_whole_suite(words) || verifies_a_turn(words);
-    if !call.commands.iter().any(|c| whole(argv(&c.words))) {
+    if !call.commands.iter().any(|c| runs_a_suite(&c.words)) {
         return None;
     }
     let why = other_suite(&room::proc())
@@ -35,22 +35,61 @@ pub fn refusal(call: &Call) -> Option<String> {
     ))
 }
 
-/// `workflow turn verify` runs the project's whole suite below it. Only the
-/// command line is held to that: the suite it starts is what /proc shows.
+/// Whether `words` run a whole suite now or further on: by themselves, or in
+/// the line they hand to a shell or to `eval`, as Claude Code's own shell
+/// does. A suite's build is a part of it, and no test process shows then.
+fn runs_a_suite(words: &[String]) -> bool {
+    let (words, _) = past_redirections(words);
+    let argv = argv(&words);
+    let line = match argv {
+        [eval, line, ..] if eval == "eval" => Some(line.as_str()),
+        _ => handed_line(argv),
+    };
+    is_whole_suite(argv)
+        || verifies_a_turn(argv)
+        || line
+            .and_then(shell::commands)
+            .is_some_and(|commands| commands.iter().any(|c| runs_a_suite(&c.words)))
+}
+
+/// `workflow turn verify` runs the project's whole suite below it.
 fn verifies_a_turn(argv: &[String]) -> bool {
     argv.first().is_some_and(|p| program_name(p) == "workflow") && argv[1..] == ["turn", "verify"]
 }
 
 /// Another whole suite, from any checkout: its id and folder.
 fn other_suite(proc: &Path) -> Option<String> {
-    let found = processes(proc)
-        .into_iter()
-        .find(|p| is_whole_suite(&p.argv))?;
+    let all = processes(proc);
+    let above = above(proc);
+    let found = all
+        .iter()
+        .find(|p| !is_own(p, &all, &above) && runs_a_suite(&p.argv))?;
     Some(format!(
         "one already runs: pid {} in {}",
         found.pid,
         found.cwd.display()
     ))
+}
+
+/// The processes this one runs below. tests/suite.sh asks the guard from
+/// inside its own run, so these may be a suite, and never another one.
+fn above(proc: &Path) -> Vec<String> {
+    let first = std::os::unix::process::parent_id().to_string();
+    std::iter::successors(Some(first), |pid| parent(proc, pid))
+        .take_while(|pid| pid != "0")
+        .collect()
+}
+
+/// One of the processes `above`, or the copy bash makes of a shell among
+/// them for a second job, which shows the same text.
+fn is_own(process: &Process, all: &[Process], above: &[String]) -> bool {
+    above.contains(&process.pid)
+        || process.parent.as_ref().is_some_and(|parent| {
+            above.contains(parent)
+                && all
+                    .iter()
+                    .any(|p| p.pid == *parent && p.argv == process.argv)
+        })
 }
 
 fn short_memory() -> Option<String> {
