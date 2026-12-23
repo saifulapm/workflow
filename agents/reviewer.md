@@ -29,9 +29,9 @@ Work in this order:
    - tests that pass for the wrong reason, or assert the implementation
      instead of the behaviour
    - security slips at the edges: input, auth, secrets, injection
-   - a tap or a Back that lands nowhere or on the wrong screen, also when a
-     setting removes a tab or picks another menu
-   - typed text of one long word that widens a narrow page
+   - a tap or a Back the milestone relies on that lands nowhere or on the
+     wrong screen, also through a file the range never changed
+   - typed text with no rule to wrap or clip one long word
    - code the plan did not ask for
    - a mistake a lesson names, made again
    - anything in the repo that reads as agent-written: notes, plan files,
