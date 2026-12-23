@@ -29,12 +29,39 @@ use crate::runs;
 
 const MEM_TIMEOUT: Duration = Duration::from_secs(10);
 
-fn mem_json(args: &[&str]) -> Option<Value> {
+pub(crate) fn mem_json(args: &[&str]) -> Option<Value> {
     let mut command = Command::new("mem");
     command.args(args);
     match proc::output_within(&mut command, MEM_TIMEOUT) {
         Ended::Exited(done) if done.code == Some(0) => serde_json::from_slice(&done.stdout).ok(),
         _ => None,
+    }
+}
+
+/// Records each run of session `id` here again, which moves its start past
+/// the park it was resumed from: that park holds back no stall from then on.
+pub fn record_again(project: &str, machine: &str, id: &str) {
+    let projects = mem_json(&["projects", "--json"]).unwrap_or_default();
+    let summary = projects["projects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(summary_of)
+        .find(|s| s.name == project);
+    for s in summary.iter().flat_map(ProjectSummary::each_run) {
+        if !matches!(&s.runner, Some(run) if run.machine == machine && run.id == id) {
+            continue;
+        }
+        let mut command = Command::new("mem");
+        command.args(["project", "set", "runner", machine, id]);
+        command.args(["--project", project]);
+        if let Some(slug) = s.own_milestone() {
+            command.args(["--milestone", slug]);
+        }
+        if !matches!(proc::output_within(&mut command, MEM_TIMEOUT), Ended::Exited(done) if done.code == Some(0))
+        {
+            eprintln!("hub: parked: {project}: mem would not record {id} again");
+        }
     }
 }
 

@@ -179,14 +179,13 @@ pub fn summary_of(row: &Value) -> ProjectSummary {
         .collect();
     let parked: Vec<ProjectSummary> = runs
         .iter()
-        .filter(
-            |run| matches!(&run.own_handoff, Some(own) if own.trim_start().starts_with("parked")),
-        )
+        .filter(|run| matches!(&run.own_handoff, Some(own) if live::parked(run, own)))
         .cloned()
         .collect();
     for run in &mut runs {
         if let Some(park) = parked.iter().find(|park| park.same_agent(run)) {
             run.own_handoff = park.own_handoff.clone();
+            run.handoff_at = park.handoff_at.clone();
         }
     }
     match runs.len() {

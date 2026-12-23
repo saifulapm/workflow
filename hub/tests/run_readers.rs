@@ -29,6 +29,7 @@ const KNOWN: &[(&str, &str)] = &[
     ("hub/src/mcp.rs", "finding_schema"),
     ("hub/src/mcp.rs", "add_finding"),
     ("hub/src/memserve.rs", "refusal"),
+    ("hub/src/parked.rs", "record_again"),
     ("hubpages/src/page_evidence.rs", "finding_rows"),
     ("hubpages/src/page_new.rs", "finding_post"),
 ];

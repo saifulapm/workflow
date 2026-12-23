@@ -15,8 +15,8 @@ use std::time::Duration;
 use hubpages::host::Command as Job;
 use serde_json::{Value, json};
 
-use crate::fleet;
 use crate::proc::{self, Ended};
+use crate::{fleet, parked};
 
 /// How many run ids are remembered: far more than ever wait at once.
 const KEEP_DONE: usize = 500;
@@ -213,6 +213,9 @@ pub fn resume(project: &str, milestone: Option<&str>, id: &str, message: &str) -
             );
             if ok {
                 eprintln!("hub: commands: resume {id}: resumed");
+                if let Some(machine) = MACHINE.get().cloned().or_else(fleet::runner_name) {
+                    parked::record_again(project, &machine, id);
+                }
             } else {
                 eprintln!("hub: commands: resume {id}: amx failed, start {project}");
                 start_project(project, milestone);

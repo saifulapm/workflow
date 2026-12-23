@@ -622,3 +622,25 @@ fn a_member_another_run_here_took_up_is_not_waited_for() {
         said(&out)
     );
 }
+
+/// The hub records a run again as it resumes it, so a park from before that
+/// holds nothing once the agent has died.
+#[test]
+fn a_group_that_died_after_its_answer_is_started_again() {
+    let w = World::new("wide-answered", ROADMAP);
+    assert_eq!(said(&w.go("nuc", &["--wide"])), "gamma-m1-a\n");
+    all_die(&w, "nuc");
+    w.work.put("nuc/handoff-m1-b.md", "parked: waits on #Q1\n");
+    runners(&w, "nuc", &GROUP, "gamma-m1-a");
+    let times = |handoff: &str| {
+        format!(r#""milestone":"m1-b","since":"2026-12-23T15:43:48Z","handoff_at":"{handoff}""#)
+    };
+    let parked = times("2026-12-23T16:00:00.5Z");
+    set_row(&w, "nuc", r#""milestone":"m1-b""#, &parked);
+    assert_eq!(goal_of(&said(&w.go("nuc", &["--dry-run"]))), ["m2-c"]);
+
+    set_row(&w, "nuc", &parked, &times("2026-12-23T15:42:56.5Z"));
+
+    assert_eq!(said(&w.go("nuc", &[])), "gamma-m1-a\n");
+    assert_eq!(given(&w, "nuc"), GROUP);
+}

@@ -287,7 +287,7 @@ pub fn stand(s: &ProjectSummary, agents: &dyn Fleet, now: jiff::Timestamp) -> St
     match &run {
         Run::Live(_) => Stand::Running,
         Run::Away(machine) => Stand::Away(away(machine, &s.name, agents)),
-        _ if handoff.starts_with("parked") => Stand::Parked,
+        _ if parked(s, &handoff) => Stand::Parked,
         _ if stalled(s, &run, &handoff) => Stand::Stalled,
         _ => Stand::Idle,
     }
@@ -341,10 +341,18 @@ pub fn away(machine: &str, project: &str, agents: &dyn Fleet) -> String {
 /// milestone has a question waiting, which has rung already, and a paused
 /// project is meant to rest.
 pub fn stalled(s: &ProjectSummary, run: &Run, handoff: &str) -> bool {
-    idle(s, run)
-        && matches!(run, Run::Dead(_))
-        && s.paused.is_none()
-        && !handoff.trim_start().starts_with("parked")
+    idle(s, run) && matches!(run, Run::Dead(_)) && s.paused.is_none() && !parked(s, handoff)
+}
+
+/// Whether the run of `s`, whose latest handoff reads `handoff`, waits for an
+/// answer. A run recorded again since it wrote that was resumed with it.
+pub fn parked(s: &ProjectSummary, handoff: &str) -> bool {
+    let time = |at: Option<&String>| at?.parse::<jiff::Timestamp>().ok();
+    let since = s.runner.as_ref().and_then(|run| time(run.since.as_ref()));
+    let resumed = time(s.handoff_at.as_ref())
+        .zip(since)
+        .is_some_and(|(at, since)| at <= since);
+    handoff.trim_start().starts_with("parked") && !resumed
 }
 
 /// Approved work left and nothing running it, parked or not: when a Start
@@ -561,6 +569,27 @@ mod tests {
             idle(&summary(2, 3), &dead),
             "a parked one can still be resumed"
         );
+    }
+
+    /// An answer resumes the session, which records its run again; the park
+    /// it woke from stays the milestone's latest handoff until the next one.
+    #[test]
+    fn a_park_from_before_the_run_was_resumed_holds_no_stall_back() {
+        let dead = Run::Dead(None);
+        let mut s = summary(2, 3);
+        s.handoff_at = Some("2026-12-23T15:42:56.5Z".to_string());
+        let mut since = |at: &str| {
+            s.runner = Some(Runner {
+                machine: "nuc".to_string(),
+                id: "workflow-h3-hub-live".to_string(),
+                since: Some(at.to_string()),
+                milestone: None,
+                first: None,
+            });
+            stalled(&s, &dead, "parked: question #Q1")
+        };
+        assert!(!since("2026-12-23T15:40:10Z"), "still parked");
+        assert!(since("2026-12-23T15:43:48Z"), "resumed since");
     }
 
     #[test]

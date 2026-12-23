@@ -157,6 +157,9 @@ fn the_last_answer_resumes_the_session_with_every_answer_once() {
         !ran(&dir).is_empty()
     });
     assert!(at.elapsed() < Duration::from_secs(5));
+    wait_for("the record", Duration::from_secs(5), || {
+        recorded(&dir) == ["project set runner mini walk01-m1 --project walk01"]
+    });
     let line = &ran(&dir)[0];
     assert!(
         line.starts_with("--user --scope --quiet amx resume walk01-m1 "),
@@ -614,5 +617,28 @@ fn a_session_of_five_milestones_resumes_or_starts_once() {
         let ran = ran(&dir);
         assert_eq!(ran.len(), 1, "{case}: {ran:?}");
         assert!(ran[0].starts_with(start), "{case}: {ran:?}");
+        // The park is over for each of the five; a go records its own.
+        let again: Vec<String> = match ended {
+            Some(_) => ["m55-b", "m55-c", "m56-a", "m57-a", "m58-a"]
+                .iter()
+                .map(|slug| {
+                    format!(
+                        "project set runner mini walk01-m55-b --project walk01 --milestone {slug}"
+                    )
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+        assert_eq!(recorded(&dir), again, "{case}");
     }
+}
+
+/// The runs recorded again, one line each.
+fn recorded(dir: &TempDir) -> Vec<String> {
+    std::fs::read_to_string(dir.join("mem.log"))
+        .unwrap()
+        .lines()
+        .filter(|line| line.starts_with("project set runner "))
+        .map(str::to_string)
+        .collect()
 }

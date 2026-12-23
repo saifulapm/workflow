@@ -373,9 +373,21 @@ pub fn claim_for_thread(
 }
 
 /// Whether the run of `slug` ended its session to wait for an answer, which
-/// then wakes it. A run stopped at its 6 hours waits for nothing.
-fn parked(project: &str, slug: &str) -> bool {
-    memcli::milestone_handoff(project, slug).is_some_and(|text| {
+/// then wakes it. A run stopped at its 6 hours waits for nothing, and one
+/// recorded again since, as the hub does when it resumes it, had its answer.
+fn parked(row: &ProjectRow, slug: &str) -> bool {
+    let run = row
+        .runners
+        .iter()
+        .find(|run| run.milestone.as_deref() == Some(slug));
+    let time = |at: &Option<String>| at.as_deref()?.parse::<jiff::Timestamp>().ok();
+    if let Some(run) = run
+        && let (Some(at), Some(since)) = (time(&run.handoff_at), time(&run.since))
+        && at <= since
+    {
+        return false;
+    }
+    memcli::milestone_handoff(&row.name, slug).is_some_and(|text| {
         let text = text.trim_start();
         text.starts_with("parked:") && !text.starts_with("parked: 6-hour stop")
     })
@@ -845,7 +857,7 @@ pub fn cmd_go(opts: &Options, dry_run: bool, row: &ProjectRow) -> i32 {
                 let waiting: Vec<&str> = held
                     .iter()
                     .filter_map(|(c, run)| Some((c, run.as_deref()?)))
-                    .filter(|(c, _)| parked(project, &c.milestone))
+                    .filter(|(c, _)| parked(row, &c.milestone))
                     .map(|(_, run)| run)
                     .collect();
                 let claimed: Vec<String> = held

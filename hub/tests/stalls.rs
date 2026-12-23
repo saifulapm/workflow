@@ -547,10 +547,19 @@ fn an_agent_of_five_milestones_rings_one_stall_and_only_once_it_died() {
         ("live", true, None, 0),
         ("parked", false, Some("m56-a"), 0),
         ("dead", false, None, 1),
+        // It was answered, and the run was recorded again as it resumed.
+        ("resumed", false, Some("m56-a"), 1),
     ] {
         let dir = TempDir::new(&format!("stall-group-{case}"));
         let bin = bins(&dir);
-        set_parallel(&dir, &group_of(parked), &[], &[("m55-b", live)]);
+        let mut runs = group_of(parked);
+        for run in &mut runs {
+            run["handoff_at"] = match case {
+                "resumed" => json!("2026-12-19T23:00:00Z"),
+                _ => json!("2026-12-20T01:00:00Z"),
+            };
+        }
+        set_parallel(&dir, &runs, &[], &[("m55-b", live)]);
         let (api, posts) = fake_slack();
         let _hub = spawn(&dir, &bin, &api, "200");
         std::thread::sleep(Duration::from_millis(1700));
