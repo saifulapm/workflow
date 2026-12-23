@@ -223,6 +223,11 @@ pub fn log_lines(project: &str) -> Option<Vec<LogLine>> {
     Some(lines)
 }
 
+/// `mem log <text>`.
+pub fn log(project: &str, text: &str) -> bool {
+    silent(&["log", text, "--project", project])
+}
+
 #[derive(Debug, Deserialize)]
 struct Questions {
     items: Vec<Question>,

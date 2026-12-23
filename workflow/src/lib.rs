@@ -23,6 +23,7 @@ pub mod exit;
 pub mod fmt_staged;
 pub mod gitcmd;
 pub mod go;
+pub mod group;
 pub mod guard;
 pub mod guard_bash;
 pub mod hook;

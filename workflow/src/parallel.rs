@@ -526,24 +526,32 @@ pub fn open_on(roadmap: &str, project: &str, branch: &str) -> Option<String> {
     go::open(roadmap, slug).then(|| slug.to_string())
 }
 
-/// Give up the claim and the turn of `slug`, which landed. The claim goes only
-/// once the store has the tick and origin says which write it is: a machine
-/// that saw neither would build the milestone again.
-pub fn release(git: &Git, project: &str, slug: &str) {
+/// Give up the claims of `slugs`, which landed from the branch of `on`, and
+/// that run's turn. The claims go only once the store has the ticks and origin
+/// says which write they are: a machine that saw neither would build the
+/// milestones again.
+pub fn release(git: &Git, project: &str, slugs: &[String], on: &str) {
     let dropped = memcli::in_step().and_then(|reached| {
         if let Some(tick) = reached.top.or(reached.seq) {
             landed::record(git, project, tick)?;
         }
-        let claims = claim::list(git, project)?;
-        match claims.iter().find(|c| c.milestone == slug) {
-            Some(held) => claim::drop(git, project, slug, &held.sha),
-            None => Ok(()),
-        }
+        claim::list(git, project)
     });
-    if let Err(why) = dropped {
-        warn(format!("land: the claim on {slug} stays on origin: {why}"));
+    match dropped {
+        Ok(claims) => {
+            for held in claims.iter().filter(|c| slugs.contains(&c.milestone)) {
+                let slug = &held.milestone;
+                if let Err(why) = claim::drop(git, project, slug, &held.sha) {
+                    warn(format!("land: the claim on {slug} stays on origin: {why}"));
+                }
+            }
+        }
+        Err(why) => warn(format!(
+            "land: the claim on {} stays on origin: {why}",
+            slugs.join(", ")
+        )),
     }
-    land::end_turn(git, project, slug);
+    land::end_turn(git, project, on);
 }
 
 /// Why no milestone of `project` can start now, when none can.
@@ -567,6 +575,50 @@ fn nothing(project: &str, waits: &[String]) -> String {
     }
 }
 
+/// An orchestrator of this device, as its claims tell it.
+pub struct Run {
+    /// The milestone whose folder it stands in, the first it was given.
+    first: String,
+    /// Every milestone it claims, in the roadmap's order.
+    pub slugs: Vec<String>,
+}
+
+/// The run that stands on the branch of `slug`: this one by its amx id, or the
+/// live one whose goal names `slug`, or the one of `slug` alone. A start
+/// claims each milestone of a group under the name of its first, so one it
+/// handed back is not among them. `Err` when it cannot be told.
+pub fn run_of(git: &Git, project: &str, slug: &str) -> Result<Run, String> {
+    let rows = go::amx_agents()?;
+    let me = std::env::var("AMX_ID").unwrap_or_default();
+    let names = |row: &&AmxRow| go::goal_names(row, project, slug);
+    let first = rows
+        .iter()
+        .filter(names)
+        .find(|row| row.id == me)
+        .or_else(|| rows.iter().filter(names).find(|row| go::live(row)))
+        .and_then(|row| go::goal_slugs(row.task.as_deref()?).first().copied())
+        .unwrap_or(slug);
+    let machine = machine::name().ok_or("cannot tell this machine's tailnet name")?;
+    let name = go::amx_name(&format!("{project}-{first}"));
+    let claims = claim::list(git, project)?;
+    let mine = |slug: &str| {
+        claims.iter().any(|claim| {
+            claim.milestone == slug
+                && claim::holder(git, project, claim)
+                    .is_some_and(|by| by.machine == machine && by.run == name)
+        })
+    };
+    let roadmap = memcli::roadmap(project).ok_or("mem cannot read the roadmap")?;
+    Ok(Run {
+        first: first.to_string(),
+        slugs: lines(&roadmap)
+            .iter()
+            .filter(|line| mine(line.slug))
+            .map(|line| line.slug.to_string())
+            .collect(),
+    })
+}
+
 /// What a landing leaves its orchestrator with.
 struct Rest {
     /// The other milestones it still has to land.
@@ -577,52 +629,32 @@ struct Rest {
     first_open: bool,
 }
 
-/// What the live orchestrator here that runs `slug` has beside it; nothing
-/// when none does. Read while its claim on `slug` stands, which names its
-/// run: one it handed back is another run's to build. `Err` when it cannot
-/// be told.
-fn rest(git: &Git, project: &str, slug: &str) -> Result<Rest, String> {
-    let alone = Rest {
-        left: Vec::new(),
-        first: slug.to_string(),
-        first_open: false,
-    };
-    let rows = go::amx_agents()?;
-    let goal = rows
-        .iter()
-        .find(|row| go::live(row) && go::goal_names(row, project, slug))
-        .and_then(|row| row.task.as_deref());
-    let slugs = goal.map(go::goal_slugs).unwrap_or_default();
-    if slugs.len() < 2 {
-        return Ok(alone);
-    }
+/// What the run that landed `slugs` from the branch of `on` has beside them.
+/// Read while its claims stand.
+fn rest(git: &Git, project: &str, slugs: &[String], on: &str) -> Result<Rest, String> {
+    let Run {
+        first,
+        slugs: mut left,
+    } = run_of(git, project, on)?;
     let roadmap = memcli::roadmap(project).ok_or("mem cannot read the roadmap")?;
-    let claims = claim::list(git, project)?;
-    let run = |slug: &str| {
-        let claim = claims.iter().find(|claim| claim.milestone == slug)?;
-        claim::holder(git, project, claim)
-    };
-    let mine = run(slug);
+    left.retain(|slug| !slugs.contains(slug) && go::open(&roadmap, slug));
+    let first_open = !slugs.contains(&first) && go::open(&roadmap, &first);
     Ok(Rest {
-        left: slugs
-            .iter()
-            .filter(|other| **other != slug && go::open(&roadmap, other))
-            .filter(|other| mine.is_some() && run(other) == mine)
-            .map(|other| other.to_string())
-            .collect(),
-        first: slugs[0].to_string(),
-        first_open: slugs[0] != slug && go::open(&roadmap, slugs[0]),
+        left,
+        first,
+        first_open,
     })
 }
 
-/// What is left once `slug` is on the trunk and ticked: its claim and its
-/// runner go, then its worktrees on this device, and the next ready milestone
-/// starts in its place. An orchestrator with more of its group to build goes
-/// on with that instead, in the folder of its first milestone, which stays
-/// until its last one landed. None of it undoes the landing, so a step that fails
-/// is said and the rest go on. `dir` is the worktree that landed, where the
-/// caller may stand, so each step runs from the main checkout.
-pub fn after_landing(row: &ProjectRow, slug: &str, dir: &Path) -> i32 {
+/// What is left once `slugs` are on the trunk and ticked, landed from the
+/// branch of `on`: their claims and runners go, then their worktrees on this
+/// device, and the next ready milestone starts in their place. An orchestrator
+/// with more of its group to build goes on with that instead, in the folder of
+/// its first milestone, which stays until its last one landed. None of it
+/// undoes the landing, so a step that fails is said and the rest go on. `dir`
+/// is the worktree that landed, where the caller may stand, so each step runs
+/// from the main checkout.
+pub fn after_landing(row: &ProjectRow, slugs: &[String], on: &str, dir: &Path) -> i32 {
     let project = row.name.as_str();
     let Some(repo) = worktree::main_checkout(&Git::at(dir)) else {
         warn(format!("land: {} has no main checkout", dir.display()));
@@ -633,12 +665,14 @@ pub fn after_landing(row: &ProjectRow, slug: &str, dir: &Path) -> i32 {
         return exit::FAILED;
     }
     let git = Git::at(&repo);
-    let rest = rest(&git, project, slug);
-    release(&git, project, slug);
-    if !memcli::unset_milestone_runner(project, slug) {
-        warn(format!("land: mem would not clear the runner of {slug}"));
+    let rest = rest(&git, project, slugs, on);
+    release(&git, project, slugs, on);
+    for slug in slugs {
+        if !memcli::unset_milestone_runner(project, slug) {
+            warn(format!("land: mem would not clear the runner of {slug}"));
+        }
+        println!("landed: {slug} of {project}");
     }
-    println!("landed: {slug} of {project}");
     let Rest {
         left,
         first,
@@ -653,8 +687,8 @@ and nothing starts; run workflow go {project} once it has none: {why}"
             return exit::OK;
         }
     };
-    let mut cleared = vec![slug];
-    if first != slug && !first_open {
+    let mut cleared: Vec<&str> = slugs.iter().map(String::as_str).collect();
+    if !slugs.contains(&first) && !first_open {
         cleared.push(&first);
     }
     if !left.is_empty() {

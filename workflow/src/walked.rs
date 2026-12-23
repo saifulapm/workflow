@@ -29,29 +29,48 @@ pub fn check(
     start: &str,
 ) -> Option<Result<(), String>> {
     let lines = memcli::log_lines(project)?;
-    let sha = match newest(&lines, slug, first_commit(git, start)) {
+    Some(check_in(git, &lines, slug, trunk, start, false))
+}
+
+/// [`check`] on log lines already read. For a milestone that lands with
+/// `others`, a `no walk:` line counts only when it starts with its name.
+pub fn check_in(
+    git: &Git,
+    lines: &[LogLine],
+    slug: &str,
+    trunk: &str,
+    start: &str,
+    others: bool,
+) -> Result<(), String> {
+    let name = if others { slug } else { "" };
+    let sha = match newest(lines, slug, name, first_commit(git, start)) {
         Walk::None => {
-            return Some(Err(format!(
-                "no walk line for {slug}; walk it, or log 'no walk: <why>'"
-            )));
+            let why = if others {
+                format!("{slug} <why>")
+            } else {
+                "<why>".to_string()
+            };
+            return Err(format!(
+                "no walk line for {slug}; walk it, or log 'no walk: {why}'"
+            ));
         }
-        Walk::NoWalk => return Some(Ok(())),
+        Walk::NoWalk => return Ok(()),
         Walk::At(sha) => sha,
     };
     let Some(walked) = commit(git, &sha) else {
-        return Some(Err(format!(
+        return Err(format!(
             "the walk at {sha} names no commit here; walk {slug} again"
-        )));
+        ));
     };
-    let files = unreviewed(git, &lines, &walked, trunk);
+    let files = unreviewed(git, lines, &walked, trunk);
     if files.is_empty() {
-        return Some(Ok(()));
+        return Ok(());
     }
     let they = touches(&files);
-    Some(Err(format!(
+    Err(format!(
         "{} changed after the walk at {sha}; re-walk the steps {they}, or log 'tests-only after {sha}: <why>'",
         files.join(", ")
-    )))
+    ))
 }
 
 /// The files changed after `reviewed` that count: not tests, not the outbox,
@@ -174,7 +193,7 @@ fn changed_after(git: &Git, walked: &str, trunk: &str) -> Vec<(String, i64)> {
 /// Each commit of `tip` not on `trunk`, merges left out, as its patch id and
 /// its sha. The patch has no context lines, so a rebase over a trunk that
 /// edited lines next to a change keeps its id.
-fn patches(git: &Git, tip: &str, trunk: &str) -> Vec<(String, String)> {
+pub fn patches(git: &Git, tip: &str, trunk: &str) -> Vec<(String, String)> {
     let log = git.bytes(&[
         "log",
         "-p",
@@ -198,8 +217,8 @@ fn patches(git: &Git, tip: &str, trunk: &str) -> Vec<(String, String)> {
 /// The milestone's newest walk line in `lines`, newest first. A `no walk:`
 /// line names no milestone, so it counts only once logged at or after
 /// `since`, the milestone's first commit: an earlier milestone's never lands
-/// this one.
-pub fn newest(lines: &[LogLine], slug: &str, since: Option<jiff::Timestamp>) -> Walk {
+/// this one. Nor does one whose first word is not `name`, when that is set.
+pub fn newest(lines: &[LogLine], slug: &str, name: &str, since: Option<jiff::Timestamp>) -> Walk {
     let walked = format!("walked {slug} at ");
     for line in lines {
         if let Some(rest) = line.title.strip_prefix(&walked)
@@ -207,7 +226,8 @@ pub fn newest(lines: &[LogLine], slug: &str, since: Option<jiff::Timestamp>) -> 
         {
             return Walk::At(sha.to_string());
         }
-        if line.title.starts_with("no walk:")
+        if let Some(why) = line.title.strip_prefix("no walk:")
+            && (name.is_empty() || why.split_whitespace().next() == Some(name))
             && since.is_none_or(|since| memcli::ulid_time(&line.id).is_some_and(|at| at >= since))
         {
             return Walk::NoWalk;

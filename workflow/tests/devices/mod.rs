@@ -108,7 +108,23 @@ PY_EOF
 	[ "$2" = current ] || exit 0
 	printf '{"id":"01G","name":"gamma","root":"%s","verify":"%s"}' \
 		"$(git rev-parse --show-toplevel)" "$(cat "$dir/verify" 2>/dev/null || echo true)" ;;
-log) cat "$dir/log.json" ;;
+log)
+	# With words of its own it writes a line, newer than every other.
+	case "$2" in
+	--*) cat "$dir/log.json" 2>/dev/null || echo '{"items":[]}' ;;
+	*) python3 - "$dir/log.json" "$2" <<'PY_EOF'
+import json, sys, time
+path, title = sys.argv[1:3]
+try: doc = json.load(open(path))
+except FileNotFoundError: doc = {"items": []}
+ms, at = int(time.time() * 1000), ""
+for _ in range(10):
+    at, ms = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"[ms & 31] + at, ms >> 5
+doc["items"].append({"id": at + "%016d" % len(doc["items"]), "project": "gamma", "title": title})
+json.dump(doc, open(path, "w"))
+PY_EOF
+	;;
+	esac ;;
 show) cat "$dir/q-$2.json" ;;
 # With none, the real one prints an empty list and exits 1.
 questions) cat "$dir/questions.json" 2>/dev/null || { echo '{"questions":[]}'; exit 1; } ;;
@@ -392,6 +408,24 @@ impl World {
             ),
         );
         tree
+    }
+
+    /// `mem log "<text>"` on a device.
+    pub fn log(&self, device: &str, text: &str) {
+        let mem = self.work.at(&format!("{device}/mem"));
+        let done = Command::new(mem).args(["log", text]).status().unwrap();
+        assert!(done.success());
+    }
+
+    /// The log lines of a device, oldest first.
+    pub fn logged(&self, device: &str) -> Vec<String> {
+        let text = self.work.read(&format!("{device}/log.json"));
+        let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let items = doc["items"].as_array().unwrap();
+        items
+            .iter()
+            .map(|item| item["title"].as_str().unwrap().to_string())
+            .collect()
     }
 
     /// `workflow <args>` as the milestone's orchestrator runs it, standing in
