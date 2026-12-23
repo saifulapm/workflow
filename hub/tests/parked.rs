@@ -111,8 +111,12 @@ fn spawn(dir: &TempDir, bin: &Path) -> Hub {
 
 /// Started with a parked session whose questions are open.
 fn parked(dir: &TempDir) -> Hub {
+    parked_on(dir, "mini")
+}
+
+fn parked_on(dir: &TempDir, machine: &str) -> Hub {
     let bin = bins(dir);
-    set_runner(dir, "mini", SESSION);
+    set_runner(dir, machine, SESSION);
     set_amx(dir, Some("stopped"));
     set_questions(
         dir,
@@ -233,8 +237,9 @@ fn answers_from_before_the_hub_started_resume_nothing() {
 #[test]
 fn another_machines_runner_or_an_older_session_is_left_alone() {
     let dir = TempDir::new("parked-other");
-    let _hub = parked(&dir);
-    set_runner(&dir, "nuc", SESSION);
+    // The nuc's from the start: a round reads the projects, then the
+    // questions, so a runner changed with the answers can be read as before.
+    let _hub = parked_on(&dir, "nuc");
     set_questions(
         &dir,
         &[
