@@ -18,10 +18,6 @@ if [ ! -x "$HUBWEB/node_modules/.bin/cf" ]; then
 	exit 1
 fi
 
-free_port() {
-	python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'
-}
-
 # The team: a key, its JWKS, and a server for it.
 openssl genrsa -out "$T_TMP/key.pem" 2048 2>/dev/null
 mkdir -p "$T_TMP/team/cdn-cgi/access"
@@ -31,24 +27,21 @@ n = bytes.fromhex(sys.stdin.read().strip().split("=", 1)[1])
 n = base64.urlsafe_b64encode(n).rstrip(b"=").decode()
 print(json.dumps({"keys": [{"kty": "RSA", "alg": "RS256", "kid": "k1", "use": "sig", "n": n, "e": "AQAB"}]}))
 ' >"$T_TMP/team/cdn-cgi/access/certs"
-team_port=$(free_port)
-team=http://127.0.0.1:$team_port
-python3 -m http.server --bind 127.0.0.1 --directory "$T_TMP/team" "$team_port" \
-	>"$T_TMP/team.log" 2>&1 &
-team_pid=$!
+t_team_server
 
 aud=next-hub-aud
 now=$(date +%s)
 # A person's token, or with `service` the service token every machine
 # holds: the Client ID in common_name, an empty sub and no email.
+# Each lives a day: the test may wait for a cf dev slot longer than ten minutes.
 cat >"$T_TMP/jwt.py" <<'PY'
 import base64, json, subprocess, sys
 key, aud, team, now = sys.argv[1:5]
 def b64(raw):
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
-claims = {"aud": [aud], "iss": team, "exp": int(now) + 600, "iat": int(now), "email": "saiful@example.com"}
+claims = {"aud": [aud], "iss": team, "exp": int(now) + 86400, "iat": int(now), "email": "saiful@example.com"}
 if sys.argv[5:] == ["service"]:
-    claims = {"aud": [aud], "iss": team, "exp": int(now) + 600, "iat": int(now), "common_name": "e3678.access", "sub": ""}
+    claims = {"aud": [aud], "iss": team, "exp": int(now) + 86400, "iat": int(now), "common_name": "e3678.access", "sub": ""}
 signed = b64(json.dumps({"alg": "RS256", "kid": "k1", "typ": "JWT"}).encode()) + "." + b64(json.dumps(claims).encode())
 sig = subprocess.run(["openssl", "dgst", "-sha256", "-sign", key], input=signed.encode(),
                      capture_output=True, check=True).stdout

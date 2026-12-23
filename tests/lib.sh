@@ -152,6 +152,21 @@ t_hubweb_copy() {
 	[ -e "$(dirname -- "$app")/hubpages" ] || ln -s "$WF_ROOT/hubpages" "$(dirname -- "$app")/hubpages"
 }
 
+# t_team_server -- serves $T_TMP/team on a port it binds itself: one picked
+# first and bound later could go to another test's server, whose answer makes
+# every token a 401. Sets team and team_pid.
+t_team_server() {
+	python3 -u -m http.server --bind 127.0.0.1 --directory "$T_TMP/team" 0 \
+		>"$T_TMP/team.log" 2>&1 &
+	team_pid=$!
+	local _port=
+	while [ -z "$_port" ] && kill -0 "$team_pid" 2>/dev/null; do
+		sleep 0.05
+		_port=$(sed -n 's/^Serving HTTP on .* port \([0-9]*\) .*/\1/p' "$T_TMP/team.log")
+	done
+	team=http://127.0.0.1:$_port
+}
+
 # t_access_team -- stands in for the Cloudflare Access team: an RSA key, its
 # JWKS served at <team>/cdn-cgi/access/certs, and a minter. Sets team, aud,
 # team_pid, now and valid (a fresh token for aud), and defines claims, mint
@@ -167,11 +182,7 @@ t_access_team() {
 	n = base64.urlsafe_b64encode(n).rstrip(b"=").decode()
 	print(json.dumps({"keys": [{"kty": "RSA", "alg": "RS256", "kid": "k1", "use": "sig", "n": n, "e": "AQAB"}]}))
 	' >"$T_TMP/team/cdn-cgi/access/certs"
-	team_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-	team=http://127.0.0.1:$team_port
-	python3 -m http.server --bind 127.0.0.1 --directory "$T_TMP/team" "$team_port" \
-		>"$T_TMP/team.log" 2>&1 &
-	team_pid=$!
+	t_team_server
 	
 	aud=next-hub-aud
 	cat >"$T_TMP/mint.py" <<-'PY'
