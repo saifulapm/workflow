@@ -260,6 +260,128 @@ fn a_landing_whose_push_origin_refused_pushes_again() {
     finished(&w, &w.land("nuc", "m1-a"));
 }
 
+/// `slug` waits for Saiful: its handoff, written now, starts `parked:`.
+fn park(w: &World, slug: &str) {
+    let text = "parked: question #QSTN0001";
+    w.handoff("nuc", slug, text, 0);
+    w.work.put(&format!("nuc/handoff-{slug}.md"), text);
+}
+
+/// What a landing beside the parked `slug` leaves: the other two on main, this
+/// one open and still this run's, and the next milestone started.
+#[track_caller]
+fn landed_without(w: &World, out: &std::process::Output, slug: &str) {
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}{}",
+        said(out),
+        complained(out)
+    );
+    let others: Vec<&str> = GROUP.into_iter().filter(|other| *other != slug).collect();
+    assert_eq!(ticked(w), others);
+    assert_eq!(pushes(w), 1);
+    let main = w.git(
+        &w.work.at("origin.git"),
+        &["ls-tree", "--name-only", "main"],
+    );
+    assert!(!main.contains(slug), "{main}");
+    assert!(
+        main.contains(others[0]) && main.contains(others[1]),
+        "{main}"
+    );
+    let parked = format!("claim/gamma-{slug}");
+    assert_eq!(w.claims(), [parked.as_str(), "claim/gamma-m3-a"]);
+    assert_eq!(w.started("nuc"), ["gamma-m1-a", "gamma-m3-a"]);
+    // The session its answer resumes stood there.
+    assert!(tree(w, "nuc", "m1-a").exists());
+}
+
+#[test]
+fn a_parked_milestone_holds_back_neither_the_others_nor_the_next() {
+    let w = started("group-parked");
+    let added = w.work.read("roadmap.md") + "- [ ] m3-a Four\n";
+    w.work.put("roadmap.md", &added);
+    for slug in ["m1-a", "m2-a"] {
+        merge(&w, slug);
+    }
+    for slug in ["m1-a", "m2-a"] {
+        walk(&w, slug);
+    }
+    park(&w, "m1-b");
+
+    landed_without(&w, &w.land("nuc", "m1-a"), "m1-b");
+}
+
+/// It is the milestone whose branch and folder the group is built in.
+#[test]
+fn the_first_milestone_may_be_the_parked_one() {
+    let w = started("group-parked-first");
+    let added = w.work.read("roadmap.md") + "- [ ] m3-a Four\n";
+    w.work.put("roadmap.md", &added);
+    for slug in ["m1-b", "m2-a"] {
+        merge(&w, slug);
+    }
+    for slug in ["m1-b", "m2-a"] {
+        walk(&w, slug);
+    }
+    park(&w, "m1-a");
+
+    landed_without(&w, &w.land("nuc", "m1-a"), "m1-a");
+}
+
+/// Its walk failed twice after it was merged, so the branch is made again
+/// without it, and the others are walked again where it was in the way.
+#[test]
+fn a_milestone_parked_after_its_merge_has_to_leave_the_branch() {
+    let w = started("group-left");
+    let added = w.work.read("roadmap.md") + "- [ ] m3-a Four\n";
+    w.work.put("roadmap.md", &added);
+    let start = head(&w);
+    merge(&w, "m1-a");
+    let first = head(&w);
+    merge(&w, "m1-b");
+    let second = head(&w);
+    merge(&w, "m2-a");
+    for slug in ["m1-a", "m2-a"] {
+        walk(&w, slug);
+    }
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    park(&w, "m1-b");
+    assert_ne!(start, first);
+    refused(&w, &["m1-b is parked, but its commits"]);
+
+    let at = tree(&w, "nuc", "m1-a");
+    w.git(&at, &["rebase", "-q", "--onto", &first, &second]);
+    refused(
+        &w,
+        &[
+            "m1-a: m1-b.txt changed after",
+            "m2-a: m1-b.txt changed after",
+        ],
+    );
+
+    walk(&w, "m1-a");
+    walk(&w, "m2-a");
+    landed_without(&w, &w.land("nuc", "m1-a"), "m1-b");
+}
+
+#[test]
+fn a_milestone_merged_after_its_park_lands() {
+    let w = started("group-answered");
+    w.handoff("nuc", "m1-b", "parked: question #QSTN0001", 60);
+    w.work
+        .put("nuc/handoff-m1-b.md", "parked: question #QSTN0001");
+    for slug in GROUP {
+        merge(&w, slug);
+    }
+    for slug in GROUP {
+        walk(&w, slug);
+    }
+
+    finished(&w, &w.land("nuc", "m1-a"));
+}
+
 /// The lines of a landing close with it: a milestone opened again on purpose
 /// is built again.
 #[test]

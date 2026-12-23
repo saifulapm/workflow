@@ -62,7 +62,7 @@ pub fn check_in(
             "the walk at {sha} names no commit here; walk {slug} again"
         ));
     };
-    let files = unreviewed(git, lines, &walked, trunk);
+    let files = unreviewed(git, lines, &walked, trunk, others);
     if files.is_empty() {
         return Ok(());
     }
@@ -76,8 +76,15 @@ pub fn check_in(
 /// The files changed after `reviewed` that count: not tests, not the outbox,
 /// and none that a `tests-only after` line naming `reviewed` cleared. Such a
 /// line clears only commits authored at or before its own time, to the
-/// second, so a later commit makes its files stale again.
-fn unreviewed(git: &Git, lines: &[LogLine], reviewed: &str, trunk: &str) -> Vec<String> {
+/// second, so a later commit makes its files stale again. `dropped` counts
+/// what left the branch since as well.
+fn unreviewed(
+    git: &Git,
+    lines: &[LogLine],
+    reviewed: &str,
+    trunk: &str,
+    dropped: bool,
+) -> Vec<String> {
     let cleared_until = lines
         .iter()
         .filter_map(|line| {
@@ -91,7 +98,7 @@ fn unreviewed(git: &Git, lines: &[LogLine], reviewed: &str, trunk: &str) -> Vec<
             memcli::ulid_time(&line.id).map(|at| at.as_second())
         })
         .max();
-    changed_after(git, reviewed, trunk)
+    changed_after(git, reviewed, trunk, dropped)
         .into_iter()
         .filter(|(file, at)| {
             file != memcli::OUTBOX_FILE
@@ -142,8 +149,10 @@ fn commit(git: &Git, sha: &str) -> Option<String> {
 /// after its first rebased and pushed the branch, `walked` is on the branch
 /// no more, and its commits are found again by patch: HEAD's commits whose
 /// patch is not one of `walked`'s own. Merges bring no file in, and a rename
-/// names the path it left too.
-fn changed_after(git: &Git, walked: &str, trunk: &str) -> Vec<(String, i64)> {
+/// names the path it left too. With `dropped`, the commits of `walked` that
+/// HEAD has no more count too, as those of a milestone taken off a group's
+/// branch do.
+fn changed_after(git: &Git, walked: &str, trunk: &str, dropped: bool) -> Vec<(String, i64)> {
     let after: Vec<String> = if git.quiet(&["merge-base", "--is-ancestor", walked, "HEAD"]) {
         git.out(&[
             "log",
@@ -158,15 +167,14 @@ fn changed_after(git: &Git, walked: &str, trunk: &str) -> Vec<(String, i64)> {
         .map(String::from)
         .collect()
     } else {
-        let seen: Vec<String> = patches(git, walked, trunk)
-            .into_iter()
-            .map(|(patch, _)| patch)
-            .collect();
-        patches(git, "HEAD", trunk)
-            .into_iter()
-            .filter(|(patch, _)| !seen.contains(patch))
-            .map(|(_, commit)| commit)
-            .collect()
+        let seen = patches(git, walked, trunk);
+        let here = patches(git, "HEAD", trunk);
+        let lacks = |of: &[(String, String)], patch| !of.iter().any(|(p, _)| p == patch);
+        let new = here.iter().filter(|(patch, _)| lacks(&seen, patch));
+        let gone = seen
+            .iter()
+            .filter(|(patch, _)| dropped && lacks(&here, patch));
+        new.chain(gone).map(|(_, commit)| commit.clone()).collect()
     };
     if after.is_empty() {
         return Vec::new();

@@ -7,7 +7,7 @@
 //! is left to do, which closes every line before it: a milestone opened again starts afresh.
 
 use crate::gitcmd::Git;
-use crate::memcli::{self, LogLine};
+use crate::memcli::{self, LogLine, ProjectRow};
 use crate::{go, parallel, walked};
 
 /// What the log says of the group whose branch a landing stands on.
@@ -28,16 +28,21 @@ pub enum Group {
 struct Merge<'a> {
     at: &'a str,
     from: &'a str,
+    logged: Option<jiff::Timestamp>,
 }
 
 /// The newest line of `slug` that starts with `word`, up to its `landed` line,
-/// as what follows ` at `. `lines` are newest first.
-fn since_landed<'a>(lines: &'a [LogLine], word: &str, slug: &str) -> Option<&'a str> {
+/// with what follows ` at `. `lines` are newest first.
+fn since_landed<'a>(
+    lines: &'a [LogLine],
+    word: &str,
+    slug: &str,
+) -> Option<(&'a LogLine, &'a str)> {
     let [wanted, landed] = [word, "landed"].map(|word| format!("{word} {slug} at "));
     lines
         .iter()
         .take_while(|line| !line.title.starts_with(&landed))
-        .find_map(|line| line.title.strip_prefix(&wanted))
+        .find_map(|line| Some((line, line.title.strip_prefix(&wanted)?)))
 }
 
 /// Log that `slugs` are about to reach the trunk at `sha`.
@@ -53,15 +58,28 @@ pub fn landed(project: &str, slug: &str, sha: &str) -> bool {
 }
 
 fn merge<'a>(lines: &'a [LogLine], slug: &str) -> Option<Merge<'a>> {
-    let (at, from) = since_landed(lines, "merged", slug)?.split_once(" from ")?;
+    let (line, shas) = since_landed(lines, "merged", slug)?;
+    let (at, from) = shas.split_once(" from ")?;
     let from = from.split_whitespace().next()?;
-    Some(Merge { at, from })
+    let logged = memcli::ulid_time(&line.id);
+    Some(Merge { at, from, logged })
+}
+
+/// Whether `slug` waits for Saiful since `merge`, when it was merged at all.
+/// It then stays open, and its commits stay off the trunk.
+fn parked(row: &ProjectRow, slug: &str, merge: Option<&Merge>) -> bool {
+    parallel::parked(row, slug)
+        && merge.is_none_or(|merge| {
+            memcli::milestone_handoff_at(&row.name, slug)
+                .is_some_and(|(at, _)| merge.logged.is_some_and(|logged| at > logged))
+        })
 }
 
 /// The group of the run that stands on the branch of `on`. `trunk` is the ref
 /// it lands on, as origin last had it. `Err` when mem, amx or origin cannot
 /// say.
-pub fn read(git: &Git, project: &str, on: &str, trunk: &str) -> Result<Group, String> {
+pub fn read(git: &Git, row: &ProjectRow, on: &str, trunk: &str) -> Result<Group, String> {
+    let project = row.name.as_str();
     let lines = memcli::log_lines(project).ok_or("mem cannot list this project's log")?;
     if !lines.iter().any(|line| line.title.starts_with("merged ")) {
         return Ok(Group::Alone);
@@ -74,7 +92,7 @@ pub fn read(git: &Git, project: &str, on: &str, trunk: &str) -> Result<Group, St
         // One that is open under another run's claim is that run's to finish.
         .filter(|slug| run.slugs.contains(slug) || !go::open(&roadmap, slug))
         .filter_map(|slug| {
-            let sha = since_landed(&lines, "landing", &slug)?;
+            let (_, sha) = since_landed(&lines, "landing", &slug)?;
             on_trunk(sha).then_some((slug, sha))
         })
         .collect();
@@ -91,29 +109,42 @@ pub fn read(git: &Git, project: &str, on: &str, trunk: &str) -> Result<Group, St
         return Ok(Group::Alone);
     }
     let here = walked::patches(git, "HEAD", trunk);
+    let mut lands = Vec::new();
     let mut refused = Vec::new();
-    for slug in &open {
-        let Some(merge) = merge(&lines, slug) else {
+    for slug in open {
+        let merge = merge(&lines, &slug);
+        let own = merge
+            .as_ref()
+            .map_or(Vec::new(), |m| walked::patches(git, m.at, m.from));
+        let is_here = own
+            .iter()
+            .any(|(patch, _)| here.iter().any(|(p, _)| p == patch));
+        if parked(row, &slug, merge.as_ref()) {
+            if is_here {
+                refused.push(format!(
+                    "{slug} is parked, but its commits are on this branch; make it again without them"
+                ));
+            }
+            continue;
+        }
+        let Some(merge) = merge else {
             refused.push(format!("{slug} is not merged onto this branch"));
             continue;
         };
-        let own = walked::patches(git, merge.at, merge.from);
-        if !own
-            .iter()
-            .any(|(patch, _)| here.iter().any(|(p, _)| p == patch))
-        {
+        if !is_here {
             refused.push(format!(
                 "none of the commits of {slug}, merged at {}, is on this branch; log its merge again",
                 merge.at
             ));
             continue;
         }
-        if let Err(why) = walked::check_in(git, &lines, slug, trunk, trunk, true) {
+        if let Err(why) = walked::check_in(git, &lines, &slug, trunk, trunk, true) {
             refused.push(format!("{slug}: {why}"));
         }
+        lands.push(slug);
     }
     Ok(match refused.is_empty() {
-        true => Group::Land(open),
+        true => Group::Land(lands),
         false => Group::Refused(refused),
     })
 }

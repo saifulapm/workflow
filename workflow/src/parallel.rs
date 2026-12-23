@@ -381,7 +381,7 @@ pub fn claim_for_thread(
 /// Whether the run of `slug` ended its session to wait for an answer, which
 /// then wakes it. A run stopped at its 6 hours waits for nothing, and one
 /// recorded again since, as the hub does when it resumes it, had its answer.
-fn parked(row: &ProjectRow, slug: &str) -> bool {
+pub fn parked(row: &ProjectRow, slug: &str) -> bool {
     let run = row
         .runners
         .iter()
@@ -629,6 +629,8 @@ pub fn run_of(git: &Git, project: &str, slug: &str) -> Result<Run, String> {
 struct Rest {
     /// The other milestones it still has to land.
     left: Vec<String>,
+    /// The ones that wait for Saiful, which hold nothing back.
+    parked: Vec<String>,
     /// The folder it stands in is that of this milestone, its first.
     first: String,
     /// Whether that one is still open, which it is once handed back.
@@ -637,7 +639,8 @@ struct Rest {
 
 /// What the run that landed `slugs` from the branch of `on` has beside them.
 /// Read while its claims stand.
-fn rest(git: &Git, project: &str, slugs: &[String], on: &str) -> Result<Rest, String> {
+fn rest(git: &Git, row: &ProjectRow, slugs: &[String], on: &str) -> Result<Rest, String> {
+    let project = row.name.as_str();
     let Run {
         first,
         slugs: mut left,
@@ -645,8 +648,10 @@ fn rest(git: &Git, project: &str, slugs: &[String], on: &str) -> Result<Rest, St
     let roadmap = memcli::roadmap(project).ok_or("mem cannot read the roadmap")?;
     left.retain(|slug| !slugs.contains(slug) && go::open(&roadmap, slug));
     let first_open = !slugs.contains(&first) && go::open(&roadmap, &first);
+    let (parked, left) = left.into_iter().partition(|slug| parked(row, slug));
     Ok(Rest {
         left,
+        parked,
         first,
         first_open,
     })
@@ -656,8 +661,9 @@ fn rest(git: &Git, project: &str, slugs: &[String], on: &str) -> Result<Rest, St
 /// branch of `on` at `sha`: their claims and runners go, then their worktrees on this
 /// device, and the next ready milestone starts in their place. An orchestrator
 /// with more of its group to build goes on with that instead, in the folder of
-/// its first milestone, which stays until its last one landed. None of it
-/// undoes the landing, so a step that fails is said and the rest go on. `dir`
+/// its first milestone, which stays until its last one landed; one with only
+/// parked milestones left ends its session, so the next ones start beside it.
+/// None of it undoes the landing, so a step that fails is said and the rest go on. `dir`
 /// is the worktree that landed, where the caller may stand, so each step runs
 /// from the main checkout.
 pub fn after_landing(row: &ProjectRow, slugs: &[String], on: &str, dir: &Path, sha: &str) -> i32 {
@@ -671,7 +677,7 @@ pub fn after_landing(row: &ProjectRow, slugs: &[String], on: &str, dir: &Path, s
         return exit::FAILED;
     }
     let git = Git::at(&repo);
-    let rest = rest(&git, project, slugs, on);
+    let rest = rest(&git, row, slugs, on);
     release(&git, project, slugs, on);
     for slug in slugs {
         if !memcli::unset_milestone_runner(project, slug) {
@@ -684,6 +690,7 @@ pub fn after_landing(row: &ProjectRow, slugs: &[String], on: &str, dir: &Path, s
     }
     let Rest {
         left,
+        parked,
         first,
         first_open,
     } = match rest {
@@ -700,7 +707,7 @@ and nothing starts; run workflow go {project} once it has none: {why}"
     if !slugs.contains(&first) && !first_open {
         cleared.push(&first);
     }
-    if !left.is_empty() {
+    if !left.is_empty() || !parked.is_empty() {
         cleared.retain(|slug| *slug != first);
     }
     for kept in cleared
@@ -708,6 +715,9 @@ and nothing starts; run workflow go {project} once it has none: {why}"
         .flat_map(|slug| clear_trees(&git, project, slug))
     {
         println!("land: kept {}", kept.display());
+    }
+    if !parked.is_empty() {
+        println!("land: parked, so still open: {}", parked.join(", "));
     }
     if !left.is_empty() {
         println!("land: this orchestrator goes on with {}", left.join(", "));

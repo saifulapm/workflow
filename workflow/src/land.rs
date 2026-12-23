@@ -131,7 +131,7 @@ pub fn cmd_land() -> i32 {
     let mut landing = vec![slug.clone()];
     let mut group = false;
     if row.parallel && cloud::this_session().is_none() {
-        match group::read(&git, &project, &slug, &format!("origin/{trunk_name}")) {
+        match group::read(&git, &row, &slug, &format!("origin/{trunk_name}")) {
             Err(why) => {
                 warn(format!("land: cannot tell what this branch lands: {why}"));
                 return exit::FAILED;
