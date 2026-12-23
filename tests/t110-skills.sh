@@ -321,6 +321,12 @@ like "$flakes" 'Each line whose sha is in the range and whose test file the rang
 	"reviewer: a flake in a touched file blocks"
 like "$flakes" 'A line in the range whose test file the range never touched is a `\[later\]` finding, not a block' \
 	"reviewer: a flake in the range in an untouched file is a later finding"
+# Every review of three landed milestones read past a header heart whose tab
+# was gone, a Back that skipped a screen and a comment that widened the page.
+unseen=$(section agents/reviewer.md '^3\. Read the diff' '^4\. Read the milestone')
+like "$unseen" 'a tap or a Back that lands nowhere or on the wrong screen, also when a setting removes a tab or picks another menu' \
+	"reviewer: it follows each tap and Back in the states the settings allow"
+like "$unseen" 'typed text of one long word that widens a narrow page' "reviewer: it tries one long word on a narrow page"
 # Planned code that is bigger than it needs to be passed every review: the
 # reviewer looked only for code the plan did not ask for.
 simpler=$(section agents/reviewer.md '^5\. Ask whether' '^A finding names')
