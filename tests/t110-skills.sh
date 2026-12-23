@@ -244,6 +244,8 @@ like "$sixj" 'Make `~/.cache/<project>-<milestone>/`' "orchestrate: the walk fol
 like "$sixj" 'keep its screenshots there' "orchestrate: the walker's screenshots land in the watched folder"
 like "$sixj" 'If it exits while the walker runs' "orchestrate: a watch's exit stops only a walker still running"
 like "$sixj" 'once the walker returns, stop the watch' "orchestrate: a returned walker's watch is stopped"
+like "$sixj" 'When a walker returned or was stopped, append `walk ended` to its `walk.log`' \
+	"orchestrate: a walk that is over says so in its log, and holds no suite back"
 fivej=$(skill orchestrate | sed -n '/^## 5/,/^## 6/p' | tr '\n' ' ' | tr -s ' ')
 like "$fivej" 'exits while the reviewer runs' "orchestrate: a watch's exit stops only a reviewer still running"
 like "$fivej" 'once it returns, stop the watch' "orchestrate: a returned reviewer's watch is stopped"

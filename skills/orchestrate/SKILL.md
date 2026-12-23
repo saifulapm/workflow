@@ -68,8 +68,7 @@ you know the exact command for a targeted test and for the whole suite.
 ## 1. Cut the checklist
 
 Turn the plan's behaviours into tasks. Each task is a vertical slice that ends
-in a passing test, and each is small enough to land in under an hour. Write
-them as the current plan, under a first line naming the milestone:
+in a passing test and lands in under an hour. Write them as the current plan, its first line naming the milestone:
 
     # plan: <milestone-slug>
 
@@ -78,8 +77,7 @@ them as the current plan, under a first line naming the milestone:
 
     mem plan --stdin < "$d/checklist.md"
 
-`$d` is a scratch directory from `mktemp -d`, never the repo. Mark what can run at
-once. Two tasks run in parallel only when they share no file, lockfile,
+`$d` is a `mktemp -d` directory. Mark what can run at once. Two tasks run in parallel only when they share no file, lockfile,
 schema, migration, generated file, port or contract: a type, record, route,
 config key or binary that one task changes and the other reads. Run such a
 pair in order, or pin the shared names in both briefs. Groundwork a slice
@@ -275,6 +273,8 @@ per step to `walk.log` there and keep its screenshots there. Start
 `workflow watch --quiet 10m` on that folder in the background. If it exits
 while the walker runs, TaskStop it, log the walk from its lines, and launch a
 fresh walker from the last step; once the walker returns, stop the watch.
+When a walker returned or was stopped, append `walk ended` to its
+`walk.log`: till then the guard refuses a whole suite.
 
 Fix each finding (`mem finding list --open`) with the diagnose skill, but
 a `polish:` one: follow polish.md. Its tight loop starts from the finding's
@@ -294,7 +294,7 @@ once more on the failed steps and the steps your fixes touched. Two failed walks
 2. `mem roadmap --tick <slug>`, then `mem plan --clear`. Landing
    `checks-next` itself, first shrink each lesson it built to `Check:
    enforced by <path>`, then after the tick run `workflow check refill`.
-3. Keep the lessons. Write down the numbers: wall clock, tasks, solo versus
+3. Keep the lessons. Write the numbers: wall clock, tasks, solo versus
    delegated, failed attempts, review and dogfood findings, and time spent
    waiting. Then record at most three lessons. A lesson is something a future
    run would otherwise repeat, written as what happened, the rule, and how
@@ -357,8 +357,7 @@ stop, <where you stopped>`, then `amx stop --force "$AMX_ID"`.
 
 ## Hygiene
 
-Nothing you write outside the product's code goes in the repo: no plan,
-notes, logs, screenshots or checklists. They go to mem, or to a `mktemp -d`
-directory while you work. Commits and comments follow the tdd skill's voice. Every
+No plan, note, log, screenshot or checklist goes in the repo: each goes to
+mem, or to a `mktemp -d` directory while you work. Commits and comments follow the tdd skill's voice. Every
 commit passes `workflow hygiene --staged`: the hook runs it, or you do
 before a suite-hook repo's `--no-verify`. Skip it nowhere else. Fix what it names.

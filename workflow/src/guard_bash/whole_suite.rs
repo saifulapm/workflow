@@ -73,23 +73,39 @@ fn short_tmp() -> Option<String> {
     })
 }
 
-/// A `walk.log` in a folder of ~/.cache written in the last 10 minutes.
+/// A `walk.log` of a run under ~/.cache, or in a walk's own folder in it,
+/// written in the last 10 minutes and not ended.
 fn walking() -> Option<String> {
     let cache = PathBuf::from(std::env::var_os("HOME")?).join(".cache");
-    let now = SystemTime::now();
-    std::fs::read_dir(cache)
-        .ok()?
-        .flatten()
-        .map(|entry| entry.path().join("walk.log"))
-        .find(|log| {
-            std::fs::metadata(log)
-                .and_then(|m| m.modified())
-                .is_ok_and(|at| now.duration_since(at).unwrap_or_default() < WALK_QUIET)
-        })
+    let folders = |of: &Path| {
+        let entries = std::fs::read_dir(of).into_iter().flatten().flatten();
+        entries.map(|entry| entry.path()).collect::<Vec<_>>()
+    };
+    folders(&cache)
+        .into_iter()
+        .flat_map(|run| std::iter::once(run.clone()).chain(folders(&run)))
+        .map(|folder| folder.join("walk.log"))
+        .find(|log| under_way(log))
         .map(|log| {
             format!(
                 "a walk is under way: {} changed in the last 10 minutes",
                 log.display()
             )
+        })
+}
+
+/// The log of a walk that is over ends in a line `walk ended`, a time after
+/// it or none; one that died leaves no such line and counts as quiet later.
+fn under_way(log: &Path) -> bool {
+    let fresh = std::fs::metadata(log)
+        .and_then(|m| m.modified())
+        .is_ok_and(|at| SystemTime::now().duration_since(at).unwrap_or_default() < WALK_QUIET);
+    fresh
+        && std::fs::read(log).is_ok_and(|text| {
+            !String::from_utf8_lossy(&text)
+                .trim_end()
+                .lines()
+                .next_back()
+                .is_some_and(|last| last.starts_with("walk ended"))
         })
 }

@@ -1710,6 +1710,62 @@ fn a_whole_suite_runs_on_a_quiet_machine_and_beside_an_old_walk() {
     }
 }
 
+const WALK_LOGS: [&str; 3] = [
+    "home/.cache/p-m1/walk.log",
+    "home/.cache/p-m1/walk/walk.log",
+    "home/.cache/p-m1/walk-ios/walk.log",
+];
+
+/// Walks write their log in a folder of their own under the run's, and the
+/// guard looked one folder above it: palmshop ran suites beside its walks and
+/// they went red on time alone.
+#[test]
+fn a_whole_suite_waits_for_a_walk_whichever_folder_of_the_run_holds_its_log() {
+    for log in WALK_LOGS {
+        let w = Scratch::new("guard-bash-walk-log");
+        let repo = repo(&w);
+        machine(&w, 8 * GB, 8 * GB);
+        w.put(
+            log,
+            "1 pass 22:50\n2 pass, the walk ended up on Home 22:52\n",
+        );
+        age(&w.at(log), 1);
+        for command in ["pnpm run test", "workflow turn verify"] {
+            let out = on(&w, &repo, command);
+            let says = w.at(log).display().to_string();
+            assert!(refused(&out, &says), "{log} {command:?}: {out:?}");
+        }
+        let out = on(&w, &repo, "pnpm test src/a.test.ts");
+        assert!(passes(&out), "{log}: {out:?}");
+        age(&w.at(log), 11);
+        for command in WHOLE {
+            let out = on(&w, &repo, command);
+            assert!(passes(&out), "{log} {command:?}: {out:?}");
+        }
+    }
+}
+
+#[test]
+fn a_walk_log_that_says_the_walk_ended_holds_nothing_and_hides_no_other() {
+    let w = Scratch::new("guard-bash-walk-ended");
+    let repo = repo(&w);
+    machine(&w, 8 * GB, 8 * GB);
+    for end in ["walk ended\n", "walk ended 23:00\n\n", "walk ended"] {
+        for log in WALK_LOGS {
+            w.put(log, &format!("1 pass 22:50\n{end}"));
+        }
+        for command in WHOLE {
+            let out = on(&w, &repo, command);
+            assert!(passes(&out), "{end:?} {command:?}: {out:?}");
+        }
+    }
+    let live = "home/.cache/p-m2/walk/walk.log";
+    w.put(live, "walk ended\n1 pass 23:10\n");
+    let out = on(&w, &repo, "pnpm run test");
+    let says = w.at(live).display().to_string();
+    assert!(refused(&out, &says), "{out:?}");
+}
+
 /// Sets a file's times `minutes` back, so an edit after it is newer.
 fn age(path: &Path, minutes: u32) {
     let done = std::process::Command::new("touch")
