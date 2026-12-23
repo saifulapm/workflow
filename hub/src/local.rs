@@ -208,7 +208,7 @@ pub struct Local {
     /// Where a cloud thread's device calls go.
     device_now: LocalDevice,
     /// Answers by question short id, kept for a wait that comes later.
-    answers: Mutex<HashMap<String, String>>,
+    answers: Arc<Mutex<HashMap<String, String>>>,
     answered: Condvar,
     /// Bumped, under the answers lock, when the store may have gained an
     /// answer some other way; a wait then ends early so mem looks again.
@@ -237,7 +237,7 @@ impl Local {
             slack,
             records: !remote,
             asked: Mutex::new(HashMap::new()),
-            answers: Mutex::new(HashMap::new()),
+            answers: Arc::new(Mutex::new(HashMap::new())),
             answered: Condvar::new(),
             nudged: AtomicU64::new(0),
             kick: Arc::new(AtomicBool::new(false)),
@@ -915,6 +915,7 @@ impl Local {
             slack: self.slack.clone(),
             known: Arc::clone(&self.known),
             posted: Arc::clone(&self.posted),
+            answers: Arc::clone(&self.answers),
             host: self.host.clone(),
             token: self.token.clone(),
             question: Question {
@@ -1648,6 +1649,7 @@ struct Ringer {
     slack: Option<Arc<Slack>>,
     known: Arc<Known>,
     posted: Arc<Mutex<HashMap<String, (String, String)>>>,
+    answers: Arc<Mutex<HashMap<String, String>>>,
     host: String,
     token: String,
     question: Question,
@@ -1746,6 +1748,9 @@ impl Ringer {
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .insert(id.clone(), (posted.channel.clone(), posted.ts.clone()));
+                    if self.known.get(id).is_none() {
+                        self.mark_late(slack);
+                    }
                     // Only here, after a post that made the message: a
                     // re-ring keeps the message, and a restarted hub has no
                     // record of the files, so each goes up once.
@@ -1764,6 +1769,29 @@ impl Ringer {
             if self.known.get(id).is_none() {
                 return;
             }
+        }
+    }
+
+    /// Marks a message whose question was answered before Slack said where
+    /// the message is: the close found none to mark.
+    fn mark_late(&self, slack: &Slack) {
+        let Question {
+            id, project, text, ..
+        } = &self.question;
+        let answers = self.answers.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(answer) = answers.get(id).cloned() else {
+            return;
+        };
+        drop(answers);
+        let posted = self
+            .posted
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
+        if let Some((channel, ts)) = posted
+            && let Err(e) = slack.mark_answered(&channel, &ts, &answer, project, text)
+        {
+            eprintln!("hub: local: #{id} not marked answered: {e:#}");
         }
     }
 

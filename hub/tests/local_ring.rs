@@ -30,6 +30,12 @@ fn slack() -> Slack {
 }
 
 fn slack_on(listener: TcpListener) -> Slack {
+    slow_slack_on(listener, Duration::ZERO)
+}
+
+/// As [`slack_on`], with each post on show for `post_takes` before the hub
+/// hears of it.
+fn slow_slack_on(listener: TcpListener, post_takes: Duration) -> Slack {
     let api = format!("http://{}/api", listener.local_addr().unwrap());
     let posts = Arc::new(Mutex::new(Vec::new()));
     let kept = Arc::clone(&posts);
@@ -65,6 +71,7 @@ fn slack_on(listener: TcpListener) -> Slack {
                 kept.lock()
                     .unwrap()
                     .push(String::from_utf8_lossy(&body).to_string());
+                std::thread::sleep(post_takes);
                 r#"{"ok":true,"channel":"D0DM","ts":"1700000000.000100"}"#
             } else if line.contains("/api/chat.update") {
                 kept_updates
@@ -611,6 +618,38 @@ fn a_peer_that_was_away_hears_the_question_when_it_returns() {
 fn a_question_answered_elsewhere_is_marked_answered_in_slack() {
     let dir = TempDir::new("ring-mark");
     let slack = slack();
+    let nuc = machine(&dir, "nuc", Seat::NoShell, &[], Some(&slack), &[]);
+    ask(&nuc);
+    common::wait_for("a Slack post", Duration::from_secs(2), || {
+        slack.posted() == 1
+    });
+    post(
+        &nuc.socket(),
+        "/answer",
+        r#"{"question":"ABCD1234","answer":"no","by":"cli"}"#,
+    );
+    common::wait_for(
+        "the message marked answered",
+        Duration::from_secs(2),
+        || !slack.updates.lock().unwrap().is_empty(),
+    );
+    let update: Value = serde_json::from_str(&slack.updates.lock().unwrap()[0]).unwrap();
+    assert_eq!(update["ts"], "1700000000.000100");
+    assert!(
+        update["text"].as_str().unwrap().ends_with("Answered: no"),
+        "{update}"
+    );
+}
+
+/// The answer comes while Slack still holds its reply to the post: the hub
+/// has no message to mark yet, and marks it once it has.
+#[test]
+fn a_question_answered_while_it_is_posted_is_marked_answered_in_slack() {
+    let dir = TempDir::new("ring-mark-early");
+    let slack = slow_slack_on(
+        TcpListener::bind("127.0.0.1:0").unwrap(),
+        Duration::from_millis(300),
+    );
     let nuc = machine(&dir, "nuc", Seat::NoShell, &[], Some(&slack), &[]);
     ask(&nuc);
     common::wait_for("a Slack post", Duration::from_secs(2), || {
