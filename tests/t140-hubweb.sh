@@ -97,7 +97,8 @@ like "$(put "$done_records" -H "@$T_TMP/auth.hdr")" '^2[0-9][0-9]$' "PUT /store/
 get_home() { # get_home [curl args...] -- prints the status code of GET /
 	curl -s -o /dev/null -w '%{http_code}' "$@" "$base/"
 }
-fresh=$((now + 600))
+# A day, as `valid` lives: now is read before the wait for a cf dev slot.
+fresh=$((now + 86400))
 is "$(get_home)" 401 "GET / without a JWT is refused"
 is "$(get_home -H "$(with_jwt not-a-jwt)")" 401 "GET / with a malformed JWT is refused"
 is "$(get_home -H "$(with_jwt "$(mint key HS256 k1 "$(claims "$aud" "$team" $fresh)")")")" 401 \
