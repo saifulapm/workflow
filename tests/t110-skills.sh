@@ -72,8 +72,8 @@ like "$(skill orchestrate | sed -n '/half done/,/^$/p')" 'review and walk done a
 
 # A parallel project's orchestrator builds, pushes and lands on its own
 # milestone's branch; taking main for the trunk would commit beside the others.
-like "$(skill orchestrate | tr '\n' ' ')" '`MEM_MILESTONE` set \(a parallel project\), `parallel\.md`' \
-	"orchestrate: a milestone's session reads parallel.md"
+like "$(skill orchestrate | tr '\n' ' ')" '`MEM_MILESTONE` set \(a parallel project\), `parallel\.md`; on a goal of several milestones, both it and `wide\.md`' \
+	"orchestrate: a milestone's session reads parallel.md, and a group's wide.md too"
 parallel=$(tr -s ' \n' ' ' <"$WF_ROOT/skills/orchestrate/parallel.md")
 like "$parallel" 'Start the walker after `turn verify` returns' "parallel: a walk waits for the verify"
 like "$parallel" 'on `cloud/<project>-<milestone>`\. That branch is the trunk' \
@@ -414,3 +414,46 @@ like "$keep" 'mem wiki lessons > "\$d/l.md" # prints its base' \
 	"orchestrate: the lessons read prints its base"
 like "$keep" 'mem wiki lessons --stdin --base <base> --note' \
 	"orchestrate: the lessons write passes that base"
+
+# A session with several milestones builds them side by side. Each rule here
+# holds one way that goes wrong: two migrations with one number, a milestone
+# merged before its review, a stuck one that stops the rest, a fix that breaks
+# a page another milestone's walk had passed.
+wide() { section skills/orchestrate/wide.md "$1" "$2"; }
+read_group=$(wide '^## 1\.' '^## 2\.')
+like "$read_group" 'Give each new database migration its number now, .* in the order the milestones will merge' \
+	"wide: each migration has its number before the builders start"
+like "$read_group" 'Give each builder its own port\. A test account or a device goes to one builder at a time' \
+	"wide: two builders share no port, account or device"
+like "$read_group" 'needs a production deploy runs alone\. Put `\[solo\]` .* before anything of it is built' \
+	"wide: a risky milestone leaves before it is built"
+like "$read_group" 'build it alone on the trunk, before any builder starts' "wide: what two milestones need is built first"
+like "$read_group" 'a line `t1`, `t2` and on for each acceptance line of its plan, all open' \
+	"wide: each acceptance line starts open"
+built=$(wide '^## 2\.' '^## 3\.')
+like "$built" 'every milestone it waits on is merged' "wide: a waiting milestone starts from the other's commits"
+like "$built" 'at most 3 at once for JS and 2 for Rust, in one message' "wide: the builders start together, within the caps"
+like "$built" 'The whole suite is yours' "wide: a builder runs no whole suite"
+reviewed=$(wide '^## 3\.' '^## 4\.')
+like "$reviewed" 'three `reviewer` subagents .* share its behaviours out among them' "wide: three reviewers share a milestone"
+like "$reviewed" 'A mark is only a hint: .* a finding is dropped by you alone' "wide: a checker's mark drops no finding"
+like "$reviewed" 'Merge one milestone at a time\. Read its whole diff yourself' "wide: each diff is read before its merge"
+like "$reviewed" 'Run each test file it prints before the next merge' "wide: the touched tests run after each merge"
+checked=$(wide '^## 4\.' '^## 5\.')
+like "$checked" 'reads the whole range, .* for where the milestones meet' "wide: one review reads the group"
+like "$checked" 'Above 16,000 added lines, split the range' "wide: a range past the measured size is split"
+like "$checked" 'only when each opens a copy of the product of its own\. On a shared staging, one after another' \
+	"wide: walkers share no staging"
+like "$checked" 'No walker starts while the whole suite runs' "wide: no walk beside a whole suite"
+like "$checked" 'After the last fix\*\*, run `workflow turn verify` once more' "wide: the suite is green after the last fix"
+like "$checked" 'walk each step that opens a file it changed again' "wide: a fix walks the other milestones' steps again"
+stuck=$(wide '^## 5\.' '^## 6\.')
+like "$stuck" 'or a second failed attempt, stops it\. The others go on' "wide: a stuck milestone stops itself alone"
+like "$stuck" 'Hand back each milestone that waits on it' "wide: what waits on a stuck one is given back"
+like "$stuck" 'take it off the trunk' "wide: a milestone stuck after its merge leaves the trunk"
+like "$(wide '^## 6\.' '$ NEVER')" 'its tasks, review and walk findings and minutes, .* then the group.s total' \
+	"wide: the handoff counts each milestone and the group"
+implementer=$(tr -s ' \n' ' ' <"$WF_ROOT/agents/implementer.md")
+like "$implementer" 'Tick one only once its test was red, is green and is committed' \
+	"implementer: an acceptance line is ticked beside its proof"
+like "$implementer" 'Never merge, rebase onto the trunk, push' "implementer: it never merges or pushes"

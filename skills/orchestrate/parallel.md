@@ -1,7 +1,7 @@
 # orchestrate in a parallel project
 
-For a session whose `MEM_MILESTONE` is set: `workflow go` started it on one
-of several milestones of this project that run at the same time. These rules
+For a session whose `MEM_MILESTONE` is set, or whose goal names several
+milestones: `workflow go` started it in a project that builds several at the same time. These rules
 change the trunk, the pushes, the walk, the landing and the end. Everything else in
 SKILL.md holds.
 

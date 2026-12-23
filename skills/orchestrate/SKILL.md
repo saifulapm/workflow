@@ -56,11 +56,10 @@ read it and land it as §2 says. A `dispatching <task>` line with no
 `dispatched` line after it is a launch the last session never logged:
 look for its folder in `git worktree list`, and land what it holds or
 dispatch the task again. Leave every other `worktree-*` branch
-alone. The branches belong to the whole repo, and another orchestrator
-working on another app in another worktree owns it.
+alone: another orchestrator of this repo owns it.
 
-With `CLAUDE_CODE_REMOTE` set (a claude.ai cloud session), read `cloud.md` in this folder first; with `MEM_MILESTONE` set (a parallel
-project), `parallel.md`. Each changes the trunk, pushes and end.
+With `CLAUDE_CODE_REMOTE` set (a cloud session), read `cloud.md` here first; with `MEM_MILESTONE` set (a parallel
+project), `parallel.md`; on a goal of several milestones, both it and `wide.md`. Each changes trunk, pushes and end.
 
 Done when you can say what the milestone delivers, the trunk is green, and
 you know the exact command for a targeted test and for the whole suite.

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Each command line the orchestrate skill gives runs the way the skill says.
-# parallel.md's run in a milestone's worktree of a parallel project.
+# parallel.md's run in a milestone's worktree of a parallel project, and
+# wide.md's in the worktree a group of milestones is built from.
 #
 # The lines are read off the pages, in their order, and run in one fresh
 # sandbox: workflow's own project with checks-next as the milestone, origins
@@ -87,7 +88,7 @@ import re, sys
 NAMES = {"mem finding add", "mem ask --for saiful", "mem ask --for human", 'git -C "$w"'}
 for para in re.split(r"\n\s*\n", open(sys.argv[1]).read()):
     rows = para.split("\n")
-    shown = [r for r in rows if re.match(r"\s{4,}((workflow|mem|amx|git|while) |w=)", r)]
+    shown = [r for r in rows if re.match(r"\s{4,}((MEM_MILESTONE=\S+ )?(workflow|mem|amx|git|while) |w=)", r)]
     for row in shown:
         print("run\t" + re.sub(r"\s{2,}#.*$", "", row.strip()))
     prose = " ".join(" ".join(r for r in rows if r not in shown).split())
@@ -110,7 +111,7 @@ w=$repo/.claude/worktrees/agent-1
 mkdir -p "$d"
 export d w
 before=$(git rev-parse HEAD)
-base='' finding=''
+base='' finding='' trunk=main name=agent-1 from=$before wide=
 
 # fill <line> -- the line with its placeholders filled in; one with no value
 # here becomes `NO-VALUE(<x>)`.
@@ -122,19 +123,22 @@ fill() {
 	'mem finding add --milestone <slug> --step flake') line+=' "<finding>"' ;;
 	'mem --project workflow wiki lessons ...') line='mem --project workflow wiki lessons' ;;
 	esac
-	python3 - "$line" "$id" "$slug" "$(git -C "$repo" rev-parse HEAD)" "$before" "$heading" "$base" "$d" <<'PY'
+	python3 - "$line" "$id" "$slug" "$(git -C "$repo" rev-parse HEAD)" "$before" "$heading" "$base" "$d" \
+		"$trunk" "$name" "$from" <<'PY'
 import re, sys
-line, id, slug, sha, before, heading, base, d = sys.argv[1:]
+line, id, slug, sha, before, heading, base, d, trunk, name, start = sys.argv[1:]
 known = {
-    "id": id, "slug": slug, "milestone": slug, "sha": sha, "commit": sha, "name": "agent-1",
+    "id": id, "slug": slug, "milestone": slug, "sha": sha, "commit": sha, "name": name, "from": start,
+    "the commit before its first": sha, "its last": sha,
     "the sha before the wave": before, "its heading": heading, "base": base, "n": "1",
     "finding id": id, "accepted": "1", "total": "1",
-    "its output file": d + "/agent.output", "project": "workflow", "trunk": "main",
+    "its output file": d + "/agent.output", "project": "workflow", "trunk": trunk,
     "path": ".", "machine": "nuc", "run": "workflow-m2-a",
 }
 words = {"what and why", "task", "what landed, in one line", "test file", "question", "a", "b",
          "finding", "file:line", "why", "next milestone", "the numbers", "the lesson", "text",
-         "where you stopped, the question id, how to resume"}
+         "where you stopped, the question id, how to resume",
+         "why, the question id, its branch, how to resume", "why no step reaches it"}
 line = line.replace("<slug>#<section>", "spec#checks").replace("--quiet 10m", "--quiet 1s")
 def value(m):
     x = m.group(1)
@@ -174,11 +178,32 @@ ready() {
 	esac >/dev/null 2>&1
 }
 
+# The same for a group: w1-b is built and lands, w1-a waits for an answer, w2-a
+# waits on w1-a, and w3-a has to run alone.
+ready_wide() {
+	slug=w1-b
+	case "$1" in
+	'mem roadmap --stdin '*) sed -i '/w3-a/s/$/  [solo]/' "$d/roadmap.md" ;;
+	'workflow claim give '*)
+		if grep -q '"claim/workflow-w3-a"' <<<"$(claimed)"; then slug=w3-a; else slug=w2-a; fi
+		;;
+	'MEM_MILESTONE=<slug> mem plan --stdin '*) printf '# plan: w1-b\n\n- [ ] t1 It says To ship\n' >"$d/checklist.md" ;;
+	'mem log "built '*)
+		printf '{"name":"%s","cwd":"%s"}' "$name" "$repo" | workflow worktree create
+		sed -i 's/Ready/To ship/' "$main/.claude/worktrees/$name/src/filters.ts"
+		git -C "$main/.claude/worktrees/$name" -c core.hooksPath=/dev/null commit -qam 'Say To ship'
+		;;
+	'workflow turn verify') workflow turn take ;;
+	'MEM_MILESTONE=<slug> mem handoff --set "parked: '*) slug=w1-a ;;
+	esac >/dev/null 2>&1
+}
+claimed() { git -C "$main" ls-remote origin 'refs/heads/claim/*' | sed 's|.*refs/heads/\(.*\)|"\1"|'; }
+
 run_line() { # run_line <how> <line> [path...]
 	local how=$1 line=$2 cmd p path
 	shift 2
 	cd "$repo" || return
-	ready "$line"
+	if [ "$wide" ]; then ready_wide "$line"; else ready "$line"; fi
 	cmd=$(fill "$line")
 	if [[ $cmd == *NO-VALUE* ]]; then
 		notok "runs: $line" "give its placeholder a value in fill: $cmd"
@@ -217,7 +242,7 @@ while IFS=$'\t' read -r -u 3 how line rest; do
 	'workflow touched-tests '*) is "$OUT" tests/filters.test.ts "touched-tests names the one test the wave can break" ;;
 	'workflow turn take') is "$OUT" "turn: yours" "the first milestone to ask has the turn" ;;
 	'workflow turn give') is "$OUT" "turn: given up" "a run that parks gives it up" ;;
-	'workflow land')
+	'workflow land') [ "$wide" ] && continue
 		like "$OUT" "^landed: $slug of workflow" "land puts the milestone on main"
 		like "$(cat "$T_TMP/bin/amx.new")" 'workflow-m2-a .*"MEM_MILESTONE":"m2-a"' "and starts the next one"
 		if [ -e "$repo" ]; then notok "land takes the worktree away" "$repo stands"; else ok "land takes the worktree away"; fi
@@ -257,6 +282,34 @@ if cd "$repo"; then
 	is "$(git -C "$main" ls-remote origin 'refs/heads/turn/*')" "" "and so is its turn"
 fi
 unset MEM_MILESTONE MEM_PROJECT
+cd "$main" || exit 1
+
+# --- a group of milestones -----------------------------------------------------
+{
+	printf '# roadmap: scratch\n\n- [ ] w1-a One\n- [ ] w1-b Two\n- [ ] w2-a Three  [after: w1-a]\n- [ ] w3-a Four\n' |
+		mem roadmap --stdin
+	mem roadmap --status approved
+	printf '# plan: w1-b\n\n### 1. A word\n- [ ] It says To ship\nAfter: none\n' | mem plan w1-b --stdin
+	git fetch -q origin
+	workflow go workflow --wide
+} >"$T_TMP/wide.log" 2>&1 || notok "go starts the group" "$(cat "$T_TMP/wide.log")"
+is "$(claimed | grep workflow-w | paste -sd' ')" '"claim/workflow-w1-a" "claim/workflow-w1-b" "claim/workflow-w2-a" "claim/workflow-w3-a"' \
+	"the group is claimed"
+repo=$HOME/.cache/workflow-w1-a/tree
+export MEM_PROJECT=workflow AMX_ID=workflow-w1-a
+if cd "$repo"; then
+	wide=1 trunk=cloud/workflow-w1-a name=agent-2 from=$(git rev-parse HEAD)
+	before=$ran
+	mem log 'dispatched w1-b on worktree-agent-2' >/dev/null
+	run_pages wide
+	[ "$((ran - before))" -ge 20 ] && ok "wide.md gave its lines" || notok "wide.md gave its lines" "only $((ran - before)) ran"
+	like "$OUT" '^landed: w1-b of workflow' "the group lands what is merged"
+	like "$OUT" '^land: parked, so still open: w1-a' "and keeps the parked one open"
+	is "$(claimed | grep workflow-w1)" '"claim/workflow-w1-a"' "which stays claimed"
+	like "$(cd "$main" && mem roadmap)" '^- \[ \] w3-a Four  \[solo\]' "the risky one is marked to run alone"
+fi
+unset MEM_PROJECT
+wide=
 cd "$main" || exit 1
 
 # The wait for a held turn ends by itself when its holder stops answering: one
