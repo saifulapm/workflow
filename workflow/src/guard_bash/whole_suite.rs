@@ -18,7 +18,7 @@ use super::checks::{Process, is_whole_suite, parent, processes};
 use super::env::past_redirections;
 use super::walks::is_walker;
 use crate::room::{self, GB};
-use crate::shell::{self, argv, handed_line, program_name};
+use crate::shell::{self, Simple, argv, handed_line, program_name};
 
 const MEMORY_NEEDED: u64 = 3;
 const TMP_NEEDED: u64 = 2;
@@ -66,7 +66,32 @@ fn runs_a_suite(words: &[String]) -> bool {
         || verifies_a_turn(argv)
         || line
             .and_then(shell::commands)
-            .is_some_and(|commands| commands.iter().any(|c| runs_a_suite(&c.words)))
+            .is_some_and(|commands| starts_a_suite(&commands))
+}
+
+/// Whether a shell given `commands` runs a whole suite, as far as its text can
+/// say. One that waits for another run's end must not hold that run back, and
+/// a run cut short by a `$( )` may name files. Either shows as a process of
+/// its own once it starts.
+fn starts_a_suite(commands: &[Simple]) -> bool {
+    !commands.iter().any(|c| waits(&c.words))
+        && commands
+            .iter()
+            .any(|c| !c.substitutes && runs_a_suite(&c.words))
+}
+
+/// Whether `words` sit out a time or another process, by themselves or in
+/// the line they hand to a shell.
+fn waits(words: &[String]) -> bool {
+    let argv = argv(words);
+    let Some(program) = argv.first().map(|p| program_name(p)) else {
+        return false;
+    };
+    program == "sleep"
+        || program == "tail" && argv.iter().any(|w| w.starts_with("--pid"))
+        || handed_line(argv)
+            .and_then(shell::commands)
+            .is_some_and(|commands| commands.iter().any(|c| waits(&c.words)))
 }
 
 /// `workflow turn verify` runs the project's whole suite below it.

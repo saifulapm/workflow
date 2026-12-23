@@ -1823,6 +1823,36 @@ fn a_shell_that_only_names_a_suite_holds_nothing() {
     }
 }
 
+/// A shell that waits for something else first runs nothing yet. The one that
+/// waits for the walk turn held back the very verify whose end it waits for,
+/// so neither went on, and two that try again once the other ends waited on
+/// each other. Its suite shows as a process once it starts, and so does a run
+/// whose files a `$( )` names, which the text cannot show.
+#[test]
+fn a_shell_that_waits_holds_nothing_by_its_text() {
+    let w = Scratch::new("guard-bash-waiting");
+    let repo = repo(&w);
+    for text in [
+        "while ! workflow turn take; do sleep 120; done; workflow turn verify > v.log 2>&1",
+        "timeout 1500 bash -c 'while pidof qemu-system-x86_64; do sleep 5; done'; date; pnpm run test --project speed",
+        "busy() { pgrep -x qemu || pgrep -x vitest; }\nwhile busy; do sleep 5; done\npnpm run test",
+        "for i in $(seq 1 120); do [ -e go ] && break; sleep 20; done; node_modules/.bin/vitest run --project unit",
+        "sleep 600; pnpm run build && pnpm run test",
+        "while :; do bash tests/suite.sh > v.log 2>&1; [ $? = 2 ] || break; tail --pid=\"$p\" -f /dev/null; done",
+        "tail --pid=4711 -f /dev/null; pnpm run test > v.log 2>&1",
+        "node_modules/.bin/vitest run $(git diff --name-only main | grep test.ts) > v.log 2>&1",
+    ] {
+        let real = session_shell(text);
+        let _ = std::fs::remove_dir_all(w.at("proc"));
+        machine(&w, 8 * GB, 8 * GB);
+        process(&w, 4242, 1, &repo, &["/bin/bash", "-c", &real]);
+        for command in WHOLE {
+            let out = on(&w, &repo, command);
+            assert!(passes(&out), "{text:?} {command:?}: {out:?}");
+        }
+    }
+}
+
 /// tests/suite.sh asks the guard from inside its own run, below the shell and
 /// the `turn verify` that started it. Those are not another suite, nor is the
 /// copy bash makes of that shell for a second job; an unrelated one is.
