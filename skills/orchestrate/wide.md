@@ -4,7 +4,8 @@ For a session whose goal names several milestones. You build them side by
 side, check each alone, then check the group once and land it once.
 parallel.md holds as well, and this page wins where they differ. Each step of a single
 milestone stays: tests first, the review, the whole suite, the walk, the
-retest after a fix.
+retest after a fix. The hours are your goal's, not SKILL.md §8's 6: park at
+them with a handoff that starts `parked: <hours>-hour stop`.
 
 ## Where you are
 
@@ -20,12 +21,14 @@ retest after a fix.
   with short shas. A fresh or summarised session reads it first and builds
   nothing twice:
 
-      mem log --limit 1000 | grep -E ' (dispatched|built|reviewed|merged|walked|landing) '
+      mem log --limit 1000 | grep -E ' (dispatched|built|reviewed|merged|group review|walked|landing|landed) '
 
   The newest line of a milestone names the step to go on from: `dispatched`,
   look at its builder's worktree; `built`, review it; `reviewed`, merge it;
-  `merged`, check the group; `landing`, land (§6) before anything else, which
-  finishes a landing that died.
+  `merged`, check the group, whose review is done once a `group review` line
+  says so; `walked`, land once each is; `landing`, land (§6) before anything
+  else, which finishes a landing that died; `landed`, nothing: one opened again
+  starts afresh.
 
 ## 1. Read the group
 
@@ -95,7 +98,7 @@ the milestone's branch.
 Merge one milestone at a time. Read its whole diff yourself, `git diff
 <trunk>...worktree-<name>`. Rebase its branch when the trunk moved, as §2 of
 SKILL.md does, and merge it with `git merge --ff-only worktree-<name>`. `<from>` is
-the trunk's sha before the merge:
+the trunk's sha before the merge, and `workflow land` reads both:
 
     mem log "merged <slug> at <sha> from <from>"
     workflow touched-tests --since <from>
@@ -131,8 +134,9 @@ After the last merge:
 A milestone is stuck when a question for Saiful, or a second failed attempt,
 stops it. The others go on.
 
-- Ask with `mem ask` when it needs him, push its branch as in §2, and park it
-  alone. The handoff names its branch, since `<first>`'s is only here:
+- Ask with `mem ask` when it needs him, push its branch as in §2, with
+  `--force-with-lease` once it was rebased, and park it alone. The handoff
+  names its branch, since `<first>`'s is only here:
 
       MEM_MILESTONE=<slug> mem handoff --set "parked: <why, the question id, its branch, how to resume>"
 
@@ -143,8 +147,9 @@ stops it. The others go on.
   and so for each later fix of it. Run the whole suite again, and each walk
   its files were in the way of.
 
-Once he answers, merge what is left onto the trunk, rebased on origin's main,
-and go through §3 to §6 for it.
+Once he answers, rebase the trunk on origin's main, give the milestone's
+migrations the next free numbers after the highest there, and go through §3 to
+§6 for it.
 
 ## 6. Land once
 

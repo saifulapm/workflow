@@ -420,6 +420,13 @@ like "$keep" 'mem wiki lessons --stdin --base <base> --note' \
 # merged before its review, a stuck one that stops the rest, a fix that breaks
 # a page another milestone's walk had passed.
 wide() { section skills/orchestrate/wide.md "$1" "$2"; }
+start=$(wide '^# orch' '^## 1\.')
+like "$start" 'The hours are your goal.s, not SKILL\.md §8.s 6' "wide: a group stops at its goal's hours, not at 6"
+like "$start" 'A fresh or summarised session reads it first and builds nothing twice' \
+	"wide: the log is read before anything is built"
+like "$start" '`built`, review it; `reviewed`, merge it; `merged`, check the group' \
+	"wide: a milestone's newest line names its next step"
+like "$start" '`landing`, land .* before anything else' "wide: a landing that died is finished first"
 read_group=$(wide '^## 1\.' '^## 2\.')
 like "$read_group" 'Give each new database migration its number now, .* in the order the milestones will merge' \
 	"wide: each migration has its number before the builders start"
@@ -435,6 +442,9 @@ like "$built" 'every milestone it waits on is merged' "wide: a waiting milestone
 like "$built" 'at most 3 at once for JS and 2 for Rust, in one message' "wide: the builders start together, within the caps"
 like "$built" 'The whole suite is yours' "wide: a builder runs no whole suite"
 reviewed=$(wide '^## 3\.' '^## 4\.')
+like "$reviewed" 'Each milestone is reviewed alone, on its own branch' "wide: a milestone is reviewed before it is merged"
+like "$reviewed" 'Fix each real `\[blocks\]` test-first on the milestone.s branch\. mem log "reviewed' \
+	"wide: its blocks are fixed before the merge"
 like "$reviewed" 'three `reviewer` subagents .* share its behaviours out among them' "wide: three reviewers share a milestone"
 like "$reviewed" 'A mark is only a hint: .* a finding is dropped by you alone' "wide: a checker's mark drops no finding"
 like "$reviewed" 'Merge one milestone at a time\. Read its whole diff yourself' "wide: each diff is read before its merge"

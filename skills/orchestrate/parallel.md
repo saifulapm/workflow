@@ -5,6 +5,10 @@ milestones: `workflow go` started it in a project that builds several at the sam
 change the trunk, the pushes, the walk, the landing and the end. Everything else in
 SKILL.md holds.
 
+Look first for a landing that died: `mem log --limit 1000 | grep -F
+' <milestone> at '`. When its newest line starts `landing`, run `workflow land`
+before you build. It finishes a milestone that main has already.
+
 ## Where you build
 
 - You stand in this milestone's own worktree,
