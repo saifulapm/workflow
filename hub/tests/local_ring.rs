@@ -929,10 +929,10 @@ fn a_route_change_to_a_device_moves_the_open_question_there_without_a_second_pos
 
     // Chosen on the asking hub itself.
     route_device(&nuc, &mini.host());
-    common::wait_for("the mini's popup", Duration::from_secs(2), || {
-        mini.popups() == 1
+    // The popup shows before the nuc hears the mini took it.
+    common::wait_for("the question on the mini", Duration::from_secs(2), || {
+        mini.popups() == 1 && nuc.listed()[0]["ring"] == mini.host()
     });
-    assert_eq!(nuc.listed()[0]["ring"], mini.host());
 
     // Back to Phone: the Slack message is still there, so no second post.
     route_phone(&nuc);
