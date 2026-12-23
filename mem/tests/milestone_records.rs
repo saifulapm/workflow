@@ -105,6 +105,22 @@ fn parallel_is_on_or_unset() {
 }
 
 #[test]
+fn wide_stays_on_until_it_is_unset() {
+    let w = World::new("milestone-wide");
+    let repo = shop(&w);
+    assert_eq!(row(&w, &repo)["wide"], json!(false));
+
+    let out = mem(&w, &repo, &["project", "set", "wide", "yes"]);
+    assert_eq!(code(&out), 2, "{}", stdout(&out));
+    assert_eq!(row(&w, &repo)["wide"], json!(false));
+
+    ok(&mem(&w, &repo, &["project", "set", "wide", "on"]));
+    assert_eq!(row(&w, &repo)["wide"], json!(true));
+    ok(&mem(&w, &repo, &["project", "unset", "wide"]));
+    assert_eq!(row(&w, &repo)["wide"], json!(false));
+}
+
+#[test]
 fn a_tick_lands_in_its_own_milestones_checklist() {
     let w = World::new("milestone-plan");
     let repo = parallel_shop(&w);

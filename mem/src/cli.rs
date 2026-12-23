@@ -492,6 +492,7 @@ pub enum ProjectKey {
     CloudSecrets,
     Stage,
     Parallel,
+    Wide,
 }
 
 impl ProjectKey {
@@ -509,6 +510,7 @@ impl ProjectKey {
             ProjectKey::CloudSecrets => "cloud_secrets",
             ProjectKey::Stage => "stage",
             ProjectKey::Parallel => "parallel",
+            ProjectKey::Wide => "wide",
         }
     }
 }
@@ -570,6 +572,13 @@ pub enum ProjectSetCommand {
     /// checklist, handoff and runner, and a session names its milestone in
     /// `MEM_MILESTONE` or by its `cloud/<project>-<milestone>` branch.
     Parallel {
+        #[arg(value_parser = ["on"])]
+        value: String,
+    },
+    /// Give one orchestrator several milestones at a time, in a project set
+    /// parallel. `workflow go <project> --wide` records it, and each start
+    /// there takes a group until `unset wide`.
+    Wide {
         #[arg(value_parser = ["on"])]
         value: String,
     },

@@ -160,6 +160,7 @@ fn dispatch(cli: &cli::Cli) -> anyhow::Result<i32> {
                 cli::ProjectSetCommand::Parallel { value } => {
                     verbs::project_set(&app, "parallel", value)
                 }
+                cli::ProjectSetCommand::Wide { value } => verbs::project_set(&app, "wide", value),
                 cli::ProjectSetCommand::Share => verbs::project_share(&app),
                 cli::ProjectSetCommand::Cloud { .. } => Err(exit::usage(
                     "the Claude Project carries every cloud run: type \"Run the next milestone \

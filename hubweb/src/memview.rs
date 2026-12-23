@@ -606,6 +606,7 @@ impl<F: Files> View<'_, F> {
             ("stage_by", json!(p.declared("stage_by"))),
             ("runner", runner),
             ("parallel", json!(parallel)),
+            ("wide", json!(p.declared("wide").as_deref() == Some("on"))),
             ("runners", json!(runners)),
             (
                 "milestone",

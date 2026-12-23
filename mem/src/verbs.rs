@@ -444,6 +444,7 @@ fn project_summary(
             "parallel",
             json!(crate::project::is_parallel(&app.store, id)),
         ),
+        ("wide", json!(declared("wide").as_deref() == Some("on"))),
         ("runners", runners),
         (
             "milestone",

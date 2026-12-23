@@ -36,6 +36,7 @@
           "stage_by",
           "runner",
           "parallel",
+          "wide",
           "runners",
           "milestone",
           "milestones_done",
@@ -222,6 +223,10 @@
           },
           "parallel": {
             "description": "Whether the project runs several milestones at once, set with `mem project set parallel on`.",
+            "type": "boolean"
+          },
+          "wide": {
+            "description": "Whether each start of a parallel project gives one orchestrator a group of milestones, set by `workflow go <project> --wide`.",
             "type": "boolean"
           },
           "runners": {
