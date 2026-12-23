@@ -75,6 +75,14 @@ A slug is lowercase letters, digits and dashes. A milestone whose Show path
 cannot be written is a layer, not a milestone. Fold it into the first
 milestone that needs it.
 
+End the line of a milestone that takes real payments, changes live data or
+needs a production deploy with `[solo]`, before or after its `[after: ...]`:
+
+    - [ ] m5-pay Orders are paid by card  [solo]  [after: m2-orders]
+
+Such a milestone waits for Saiful on the way, and `workflow go --wide` gives
+one orchestrator several milestones: `[solo]` gives this one its own.
+
 ## 4. A plan per milestone
 
 Write `"$d/<slug>.md"` in this shape:

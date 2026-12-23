@@ -42,6 +42,7 @@ fresh one from its handoff.
 ## Commands
 
     workflow go [<project>] [--milestone <slug>] [--model <m>] [--effort <l>] [--dry-run]
+    workflow go <project> --wide                  # one orchestrator on up to five milestones
     workflow install
     workflow hygiene [--staged|--tree|--history <n>|--message <file>|--string <s>] [--fix]
     workflow lint-msg [<file>] [--string <text>]

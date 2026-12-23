@@ -111,7 +111,16 @@ origin's trunk; the main checkout stays as it is. A second milestone on one
 device needs --beside. A start is refused, exit 2, below 30 GB free on the home
 disk, and one beside another below 6 GB of available memory. With none ready it
 prints `nothing ready: <milestone> waits on <milestones>` and exits 0; an origin
-it cannot reach is exit 1."
+it cannot reach is exit 1.
+
+There, --wide starts one orchestrator on up to five milestones: the one go
+would take, then the open ones of its group, then the rest in roadmap order,
+each ready or waiting only on others it takes. Each is claimed and recorded as
+a single one is. A roadmap line that ends in `[solo]`, before or after its
+[after:], runs alone. --wide is kept as the project key `wide`, so later
+starts take a group too, until `mem project unset wide`. --milestone takes that
+one alone, but for one a dead run held here: that run's milestones start again
+together."
     )]
     Go {
         /// The project, by mem's name; the current directory's when omitted.
