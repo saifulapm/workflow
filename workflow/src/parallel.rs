@@ -398,13 +398,25 @@ enum Made {
     TreeAndBranch,
 }
 
-/// The file in a worktree's git dir that says everything was brought in. A go
-/// killed on the way leaves a worktree without it, and no agent ever ran
-/// there.
-fn filled(tree: &Path) -> Option<PathBuf> {
+/// A file in a worktree's git dir: `workflow-filling` while a go brings in
+/// what no commit holds, `workflow-filled` once everything is there.
+fn mark(tree: &Path, name: &str) -> Option<PathBuf> {
     Git::at(tree)
         .out(&["rev-parse", "--path-format=absolute", "--git-dir"])
-        .map(|dir| Path::new(&dir).join("workflow-filled"))
+        .map(|dir| Path::new(&dir).join(name))
+}
+
+/// Whether an unfilled worktree holds someone's work. A go killed on the way
+/// leaves one no agent ever ran in: git writes the index last, and go marks
+/// what it fills. Any other was made by hand, as an orchestrator makes those
+/// of its later milestones.
+fn worked_in(tree: &Path) -> bool {
+    let is = |name| mark(tree, name).is_some_and(|mark| mark.exists());
+    is("index")
+        && !is("workflow-filling")
+        && Git::at(tree)
+            .out(&["status", "--porcelain"])
+            .is_none_or(|changed| !changed.is_empty())
 }
 
 /// The worktree of `slug` at `tree`, on the milestone's branch. It starts
@@ -423,7 +435,7 @@ fn make_tree(repo: &Path, project: &str, slug: &str, tree: &Path) -> Result<Made
                 on.as_deref().unwrap_or("no branch")
             ));
         }
-        if filled(tree).is_some_and(|mark| mark.exists()) {
+        if mark(tree, "workflow-filled").is_some_and(|mark| mark.exists()) || worked_in(tree) {
             return Ok(Made::Nothing);
         }
         git.quiet(&["worktree", "remove", "--force", &tree.to_string_lossy()]);
@@ -467,12 +479,16 @@ fn make_tree(repo: &Path, project: &str, slug: &str, tree: &Path) -> Result<Made
     if !added.ok {
         return Err(said(&added.stderr));
     }
+    let set = |name| {
+        if let Some(mark) = mark(tree, name)
+            && let Err(why) = std::fs::write(&mark, "")
+        {
+            warn(format!("go: {}: {why}", mark.display()));
+        }
+    };
+    set("workflow-filling");
     worktree::fill_trunk(repo, tree);
-    if let Some(mark) = filled(tree)
-        && let Err(why) = std::fs::write(&mark, "")
-    {
-        warn(format!("go: {}: {why}", mark.display()));
-    }
+    set("workflow-filled");
     Ok(if ahead {
         Made::Tree
     } else {
@@ -539,34 +555,52 @@ fn nothing(project: &str, waits: &[String]) -> String {
     }
 }
 
-/// The first milestone of the live orchestrator here that runs `slug`, and
-/// those beside `slug` that it still has to land.
-fn group_of(git: &Git, project: &str, slug: &str) -> Option<(String, Vec<String>)> {
-    let rows = go::amx_agents().ok()?;
+/// What a landing leaves its orchestrator with.
+struct Rest {
+    /// The other milestones it still has to land.
+    left: Vec<String>,
+    /// The folder it stands in is that of this milestone, its first.
+    first: String,
+    /// Whether that one is still open, which it is once handed back.
+    first_open: bool,
+}
+
+/// What the live orchestrator here that runs `slug` has beside it; nothing
+/// when none does. Read while its claim on `slug` stands, which names its
+/// run: one it handed back is another run's to build. `Err` when it cannot
+/// be told.
+fn rest(git: &Git, project: &str, slug: &str) -> Result<Rest, String> {
+    let alone = Rest {
+        left: Vec::new(),
+        first: slug.to_string(),
+        first_open: false,
+    };
+    let rows = go::amx_agents()?;
     let goal = rows
         .iter()
-        .find(|row| go::live(row) && go::goal_names(row, project, slug))?
-        .task
-        .as_deref()?;
-    let slugs = go::goal_slugs(goal);
-    let roadmap = memcli::roadmap(project)?;
-    let mut left: Vec<String> = slugs
-        .iter()
-        .filter(|other| **other != slug && go::open(&roadmap, other))
-        .map(|other| other.to_string())
-        .collect();
-    if !left.is_empty() {
-        // One it handed back is another run's to build.
-        let machine = machine::name()?;
-        let claims = claim::list(git, project).ok()?;
-        left.retain(|slug| {
-            claims.iter().any(|claim| {
-                claim.milestone == *slug
-                    && claim::holder(git, project, claim).is_some_and(|by| by.machine == machine)
-            })
-        });
+        .find(|row| go::live(row) && go::goal_names(row, project, slug))
+        .and_then(|row| row.task.as_deref());
+    let slugs = goal.map(go::goal_slugs).unwrap_or_default();
+    if slugs.len() < 2 {
+        return Ok(alone);
     }
-    Some((slugs[0].to_string(), left))
+    let roadmap = memcli::roadmap(project).ok_or("mem cannot read the roadmap")?;
+    let claims = claim::list(git, project)?;
+    let run = |slug: &str| {
+        let claim = claims.iter().find(|claim| claim.milestone == slug)?;
+        claim::holder(git, project, claim)
+    };
+    let mine = run(slug);
+    Ok(Rest {
+        left: slugs
+            .iter()
+            .filter(|other| **other != slug && go::open(&roadmap, other))
+            .filter(|other| mine.is_some() && run(other) == mine)
+            .map(|other| other.to_string())
+            .collect(),
+        first: slugs[0].to_string(),
+        first_open: slugs[0] != slug && go::open(&roadmap, slugs[0]),
+    })
 }
 
 /// What is left once `slug` is on the trunk and ticked: its claim and its
@@ -587,14 +621,28 @@ pub fn after_landing(row: &ProjectRow, slug: &str, dir: &Path) -> i32 {
         return exit::FAILED;
     }
     let git = Git::at(&repo);
+    let rest = rest(&git, project, slug);
     release(&git, project, slug);
     if !memcli::unset_milestone_runner(project, slug) {
         warn(format!("land: mem would not clear the runner of {slug}"));
     }
     println!("landed: {slug} of {project}");
-    let (first, left) = group_of(&git, project, slug).unwrap_or((slug.to_string(), Vec::new()));
+    let Rest {
+        left,
+        first,
+        first_open,
+    } = match rest {
+        Ok(rest) => rest,
+        Err(why) => {
+            warn(format!(
+                "land: cannot tell whether this orchestrator has more to land, so its folder stays \
+and nothing starts; run workflow go {project} once it has none: {why}"
+            ));
+            return exit::OK;
+        }
+    };
     let mut cleared = vec![slug];
-    if first != slug {
+    if first != slug && !first_open {
         cleared.push(&first);
     }
     if !left.is_empty() {
@@ -665,9 +713,25 @@ pub fn cmd_go(opts: &Options, dry_run: bool, row: &ProjectRow) -> i32 {
     // While paused nothing new starts; a milestone parked before the pause,
     // named by what resumes it, carries on.
     let carries_on = || {
-        opts.milestone
-            .and_then(|slug| memcli::milestone_handoff(project, slug))
-            .is_some_and(|text| text.trim_start().starts_with("parked:"))
+        let Some(slug) = opts.milestone else {
+            return false;
+        };
+        // Any milestone its run has may be the one that waits.
+        let run = row
+            .runners
+            .iter()
+            .find(|run| run.milestone.as_deref() == Some(slug));
+        let mates = row
+            .runners
+            .iter()
+            .filter(|r| {
+                !r.landed && run.is_some_and(|run| run.machine == r.machine && run.id == r.id)
+            })
+            .filter_map(|r| r.milestone.as_deref());
+        std::iter::once(slug).chain(mates).any(|slug| {
+            memcli::milestone_handoff(project, slug)
+                .is_some_and(|text| text.trim_start().starts_with("parked:"))
+        })
     };
     if row.paused.is_some() && !carries_on() {
         println!("{project}: paused");
@@ -832,9 +896,22 @@ pub fn cmd_go(opts: &Options, dry_run: bool, row: &ProjectRow) -> i32 {
             return exit::OK;
         }
         let mut taken: Vec<(String, String)> = Vec::new();
+        // A claim taken over goes back to the dead run that had it, whose
+        // park or unpushed work still holds the milestone here.
         let unclaim = |taken: &[(String, String)]| {
             for (slug, sha) in taken {
-                if let Err(kept) = claim::drop(&git, project, slug, sha) {
+                let claim = Claim {
+                    milestone: slug.clone(),
+                    sha: sha.clone(),
+                };
+                let was = held.iter().find(|(c, _)| c.milestone == *slug);
+                let undone = match was.and_then(|(_, run)| run.as_deref()) {
+                    Some(run) => {
+                        claim::take(&git, project, slug, &machine, run, Some(&claim)).map(|_| ())
+                    }
+                    None => claim::drop(&git, project, slug, sha),
+                };
+                if let Err(kept) = undone {
                     warn(format!("go: the claim on {slug} stays on origin: {kept}"));
                 }
             }

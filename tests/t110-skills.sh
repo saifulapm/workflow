@@ -90,6 +90,12 @@ like "$parallel" 'Inside the turn, in this order: 1\. Rebase on .* 2\. Renumber 
 like "$(skill plan | sed -n '/^10\. /,/^Store each plan/p')" 'already passes on the base names nothing' \
 	"plan: rule 10 drops an acceptance line the base already passes"
 
+# One orchestrator given several milestones would hold them all up on one that
+# waits for him.
+like "$(skill plan | sed -n '/^## 3\./,/^## 4/p' | tr '\n' ' ' | tr -s ' ')" \
+	'takes real payments, changes live data or needs a production deploy with `\[solo\]`' \
+	"plan: a milestone that waits for him on the way runs alone"
+
 # A plan promised a number counted in the code, not on production, three
 # times (lareys-trendsi m7, m15 and m21): rule 11 has each number name where
 # it was counted.

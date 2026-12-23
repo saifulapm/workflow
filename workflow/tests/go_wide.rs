@@ -452,3 +452,173 @@ fn a_landing_goes_on_with_its_group_and_the_last_one_starts_the_next() {
         assert!(!tree(&w, "nuc", slug).exists(), "{slug}");
     }
 }
+
+/// A later member's folder is made by its orchestrator, not by a go, and
+/// nothing there says that go brought everything in.
+#[test]
+fn a_dead_groups_uncommitted_work_in_a_later_folder_stays() {
+    let w = World::new("wide-uncommitted", "- [ ] m1-a One\n- [ ] m1-b Two\n");
+    assert_eq!(said(&w.go("nuc", &["--wide"])), "gamma-m1-a\n");
+    make_tree(&w, "nuc", "m1-b");
+    let work = tree(&w, "nuc", "m1-b").join("half.txt");
+    std::fs::write(&work, "half done\n").unwrap();
+    all_die(&w, "nuc");
+    let ticked = w
+        .work
+        .read("roadmap.md")
+        .replace("- [ ] m1-a", "- [x] m1-a");
+    w.work.put("roadmap.md", &ticked);
+
+    let out = w.go("nuc", &[]);
+
+    assert_eq!(said(&out), "gamma-m1-b\n", "{}", complained(&out));
+    assert_eq!(std::fs::read_to_string(&work).unwrap(), "half done\n");
+}
+
+/// The rows of `runners` for a group, as mem lists them on a device.
+fn runners(w: &World, device: &str, slugs: &[&str], id: &str) {
+    let rows: Vec<String> = slugs
+        .iter()
+        .map(|slug| format!(r#"{{"machine":"{device}","id":"{id}","milestone":"{slug}"}}"#))
+        .collect();
+    let to = format!(r#""parallel":true,"runners":[{}]"#, rows.join(","));
+    set_row(w, device, r#""parallel":true"#, &to);
+}
+
+/// The hub names whichever milestone of the session it reads first, not the
+/// one that asked.
+#[test]
+fn a_parked_group_carries_on_under_a_pause_by_any_of_its_names() {
+    let w = World::new("wide-paused", ROADMAP);
+    assert_eq!(said(&w.go("nuc", &["--wide"])), "gamma-m1-a\n");
+    all_die(&w, "nuc");
+    runners(&w, "nuc", &GROUP, "gamma-m1-a");
+    set_row(
+        &w,
+        "nuc",
+        r#""parallel":true"#,
+        r#""parallel":true,"paused":"2026-12-20T00:00:00Z by saiful""#,
+    );
+    let named = ["--milestone", "m1-a", "--beside"];
+    assert_eq!(said(&w.go("nuc", &named)), "gamma: paused\n");
+
+    w.work.put("nuc/handoff-m2-a.md", "parked: waits on #Q1\n");
+    let other = w.go("nuc", &["--milestone", "m2-c", "--beside"]);
+    assert_eq!(said(&other), "gamma: paused\n");
+    assert_eq!(said(&w.go("nuc", &named)), "gamma-m1-a\n");
+    assert_eq!(given(&w, "nuc"), GROUP);
+}
+
+#[test]
+fn a_restart_that_fails_leaves_a_dead_group_its_claims() {
+    let w = World::new("wide-refails", ROADMAP);
+    assert_eq!(said(&w.go("nuc", &["--wide"])), "gamma-m1-a\n");
+    all_die(&w, "nuc");
+    w.work.put("nuc/handoff-m1-a.md", "parked: waits on #Q1\n");
+    w.work.put("nuc/new-fails", "amx: no tmux server\n");
+
+    let out = w.go("nuc", &["--milestone", "m1-a"]);
+
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert_eq!(w.claims(), claims_of(&GROUP));
+    // Still the one parked run, which no start takes a part of.
+    std::fs::remove_file(w.work.at("nuc/new-fails")).unwrap();
+    assert_eq!(said(&w.go("nuc", &[])), "gamma-m2-c\n");
+}
+
+#[test]
+fn a_landing_that_cannot_ask_amx_leaves_the_folder_and_starts_nothing() {
+    let w = World::new("wide-land-blind", "- [ ] m1-a One\n- [ ] m1-b Two\n");
+    assert_eq!(said(&w.go("nuc", &["--wide"])), "gamma-m1-a\n");
+    let added = w.work.read("roadmap.md") + "- [ ] m2-a Three\n";
+    w.work.put("roadmap.md", &added);
+    w.build("nuc", "m1-a");
+    // amx answers again by the time a start would ask it.
+    let real = w.work.read("nuc/amx");
+    let once =
+        "[ -f \"$(dirname \"$0\")/asked\" ] || { touch \"$(dirname \"$0\")/asked\"; exit 1; }\n";
+    w.work
+        .script("nuc/amx", &real.replacen("#!/bin/sh\n", once, 1));
+
+    let out = w.land("nuc", "m1-a");
+
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    assert!(tree(&w, "nuc", "m1-a").exists());
+    assert_eq!(w.started("nuc"), ["gamma-m1-a"]);
+    let why = complained(&out);
+    assert!(why.contains("run workflow go gamma"), "{why}");
+}
+
+#[test]
+fn a_running_group_finishes_after_the_setting_is_unset() {
+    let w = World::new("wide-unset-live", "- [ ] m1-a One\n- [ ] m1-b Two\n");
+    assert_eq!(said(&w.go("nuc", &["--wide"])), "gamma-m1-a\n");
+    let added = w.work.read("roadmap.md") + "- [ ] m2-a Three\n- [ ] m2-b Four\n";
+    w.work.put("roadmap.md", &added);
+    set_row(&w, "nuc", r#","wide":true"#, "");
+
+    w.build("nuc", "m1-a");
+    let out = w.land("nuc", "m1-a");
+    assert!(said(&out).contains("goes on with m1-b"), "{}", said(&out));
+    assert_eq!(w.started("nuc"), ["gamma-m1-a"]);
+
+    make_tree(&w, "nuc", "m1-b");
+    w.build("nuc", "m1-b");
+    assert_eq!(w.land("nuc", "m1-b").status.code(), Some(0));
+    assert_eq!(given(&w, "nuc"), ["m2-a"]);
+}
+
+/// What an orchestrator hands back is another run's: its claim says so.
+#[test]
+fn a_member_handed_back_is_neither_waited_for_nor_cleared() {
+    let w = World::new("wide-handed", "- [ ] m1-a One\n- [ ] m1-b Two\n");
+    assert_eq!(said(&w.go("nuc", &["--wide"])), "gamma-m1-a\n");
+    let first = tree(&w, "nuc", "m1-a");
+    w.git(
+        &first,
+        &["commit", "-q", "--allow-empty", "-m", "Only here"],
+    );
+    let origin = w.work.at("origin.git");
+    w.git(
+        &origin,
+        &["update-ref", "-d", "refs/heads/claim/gamma-m1-a"],
+    );
+    make_tree(&w, "nuc", "m1-b");
+    w.build("nuc", "m1-b");
+
+    let out = w.land("nuc", "m1-b");
+
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    assert!(!said(&out).contains("goes on with"), "{}", said(&out));
+    let log = w.git(
+        &w.checkout("nuc"),
+        &["log", "--format=%s", "cloud/gamma-m1-a"],
+    );
+    assert!(log.contains("Only here"), "{log}");
+}
+
+#[test]
+fn a_member_another_run_here_took_up_is_not_waited_for() {
+    let w = World::new("wide-taken-up", "- [ ] m1-a One\n- [ ] m1-b Two\n");
+    assert_eq!(said(&w.go("nuc", &["--wide"])), "gamma-m1-a\n");
+    let origin = w.work.at("origin.git");
+    w.git(
+        &origin,
+        &["update-ref", "-d", "refs/heads/claim/gamma-m1-b"],
+    );
+    let taken = w.go("nuc", &["--milestone", "m1-b", "--beside"]);
+    assert_eq!(said(&taken), "gamma-m1-b\n", "{}", complained(&taken));
+    let added = w.work.read("roadmap.md") + "- [ ] m2-a Three\n";
+    w.work.put("roadmap.md", &added);
+
+    w.build("nuc", "m1-a");
+    let out = w.land("nuc", "m1-a");
+
+    assert_eq!(out.status.code(), Some(0), "{}", complained(&out));
+    assert_eq!(
+        w.started("nuc"),
+        ["gamma-m1-a", "gamma-m1-b", "gamma-m2-a"],
+        "{}",
+        said(&out)
+    );
+}
