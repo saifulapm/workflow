@@ -111,7 +111,7 @@ fn it_prints_four_steps_for_each_account_naming_the_repo_the_text_and_the_thread
             "{all}"
         );
         assert!(
-            all.contains("Thread model Opus 5.5, Thread effort High"),
+            all.contains("Thread model Opus 5.6, Thread effort High"),
             "{all}"
         );
     }
