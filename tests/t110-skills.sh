@@ -119,6 +119,15 @@ like "$said" '2\. .*to a file.*never .*`head` or `tail`' "orchestrate cloud: tes
 like "$said" '3\. .*`pgrep -f` or `pkill -f`' "orchestrate cloud: no pgrep -f, no pkill -f"
 like "$said" "every subagent's brief" "orchestrate cloud: the rules go in each subagent's brief"
 
+# A thread's subagent started from main, without the tasks landed on the
+# milestone branch, and its worktree has none of the hook's installs: the
+# thread proves the first one, or builds alone (#RF8XKAV0).
+prove=$(sed -n '/^- Prove a subagent/,/^- /p' "$WF_ROOT/skills/orchestrate/cloud.md" | sed '$d' | tr '\n' ' ' | tr -s ' ')
+like "$prove" 'before the first dispatch' "orchestrate cloud: the first worktree is proven before a dispatch"
+like "$prove" 'git rev-parse HEAD.*cloud/<project>-<milestone>' "orchestrate cloud: its commit is the milestone branch's"
+like "$prove" 'targeted test' "orchestrate cloud: and a targeted test passes there"
+like "$prove" 'isolation is refused.*build every task solo' "orchestrate cloud: or every task is built solo"
+
 # ebdfy-ui m27's thread sat 82 minutes on a step the safety check blocked,
 # with no handoff: it asks naming the command, and parks before its turn ends.
 blocked=$(sed -n '/safety check blocks a step/,/^- /p' "$WF_ROOT/skills/orchestrate/cloud.md")
