@@ -27,12 +27,10 @@ fn started(tag: &str) -> World {
     w
 }
 
-/// The short sha the group's branch is at.
+/// The sha the group's branch is at. Two of them in one log line are more than
+/// mem keeps in its title.
 fn head(w: &World) -> String {
-    w.git(
-        &tree(w, "nuc", "m1-a"),
-        &["rev-parse", "--short=10", "HEAD"],
-    )
+    w.git(&tree(w, "nuc", "m1-a"), &["rev-parse", "HEAD"])
 }
 
 fn commit(w: &World, file: &str, text: &str) -> String {

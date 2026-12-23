@@ -121,7 +121,12 @@ except FileNotFoundError: doc = {"items": []}
 ms, at = int(time.time() * 1000), ""
 for _ in range(10):
     at, ms = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"[ms & 31] + at, ms >> 5
-doc["items"].append({"id": at + "%016d" % len(doc["items"]), "project": "gamma", "title": title})
+id = at + "%016d" % len(doc["items"])
+# As the real one: a title over 100 bytes is cut, and the file has it whole.
+file = path.replace("log.json", id + ".md")
+with open(file, "w") as item: item.write('+++\nid = "%s"\n+++\n\n%s\n' % (id, title))
+if len(title) > 100: title = title[:97] + "\u2026"
+doc["items"].append({"id": id, "project": "gamma", "title": title, "path": file})
 json.dump(doc, open(path, "w"))
 PY_EOF
 	;;

@@ -198,8 +198,11 @@ pub struct LogLine {
     pub id: String,
     #[serde(default)]
     pub project: Option<String>,
+    /// Its text, which mem's listing cuts at 100 bytes.
     #[serde(default)]
     pub title: String,
+    #[serde(default)]
+    path: PathBuf,
 }
 
 #[derive(Debug, Deserialize)]
@@ -207,7 +210,8 @@ struct LogLines {
     items: Vec<LogLine>,
 }
 
-/// `project`'s own log lines, newest first; `None` when mem cannot say.
+/// `project`'s own log lines, newest first; `None` when mem cannot say. A
+/// `merged` line names two shas, so a cut one is read whole from its file.
 pub fn log_lines(project: &str) -> Option<Vec<LogLine>> {
     let (ok, out) = capture(&["log", "--project", project, "--limit", "5000", "--json"])?;
     if !ok {
@@ -219,6 +223,15 @@ pub fn log_lines(project: &str) -> Option<Vec<LogLine>> {
         .into_iter()
         .filter(|line| line.project.as_deref() == Some(project))
         .collect();
+    for line in &mut lines {
+        if line.title.starts_with("merged ")
+            && line.title.ends_with('…')
+            && let Ok(text) = std::fs::read_to_string(&line.path)
+            && let Some(whole) = text.split("+++\n").nth(2)
+        {
+            line.title = whole.trim().to_string();
+        }
+    }
     lines.sort_by(|a, b| b.id.cmp(&a.id));
     Some(lines)
 }
