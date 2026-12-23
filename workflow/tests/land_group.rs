@@ -160,6 +160,30 @@ fn a_change_after_the_walk_names_each_milestone_not_walked_since() {
     assert!(!out.contains("m1-b"), "{out}");
 }
 
+/// All three were walked at one sha, so a line that names only the sha would
+/// clear them all.
+#[test]
+fn a_change_is_let_through_for_the_milestone_a_line_names() {
+    let w = built("group-cleared");
+    let walked = head(&w);
+    commit(&w, "page.txt", "fixed\n");
+    walk(&w, "m1-b");
+    w.log(
+        "nuc",
+        &format!("tests-only after {walked}: no step opens it"),
+    );
+    refused(&w, &["m1-a: page.txt", "m2-a: page.txt"]);
+
+    w.log(
+        "nuc",
+        &format!("tests-only after {walked}: m2-a opens no page"),
+    );
+    refused(&w, &["m1-a: page.txt"]);
+    let hint = format!("log 'tests-only after {walked}: m1-a <why>'");
+    let out = said(&w.land("nuc", "m1-a"));
+    assert!(out.contains(&hint), "{out}");
+}
+
 #[test]
 fn a_milestone_that_is_not_merged_stops_the_landing() {
     let w = started("group-unmerged");

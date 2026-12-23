@@ -33,7 +33,8 @@ pub fn check(
 }
 
 /// [`check`] on log lines already read. For a milestone that lands with
-/// `others`, a `no walk:` line counts only when it starts with its name.
+/// `others`, a `no walk:` line, and what a `tests-only after` line says after
+/// its sha, count only when they start with its name.
 pub fn check_in(
     git: &Git,
     lines: &[LogLine],
@@ -43,13 +44,12 @@ pub fn check_in(
     others: bool,
 ) -> Result<(), String> {
     let name = if others { slug } else { "" };
+    let why = match others {
+        true => format!("{slug} <why>"),
+        false => "<why>".to_string(),
+    };
     let sha = match newest(lines, slug, name, first_commit(git, start)) {
         Walk::None => {
-            let why = if others {
-                format!("{slug} <why>")
-            } else {
-                "<why>".to_string()
-            };
             return Err(format!(
                 "no walk line for {slug}; walk it, or log 'no walk: {why}'"
             ));
@@ -62,13 +62,13 @@ pub fn check_in(
             "the walk at {sha} names no commit here; walk {slug} again"
         ));
     };
-    let files = unreviewed(git, lines, &walked, trunk, others);
+    let files = unreviewed(git, lines, &walked, trunk, name);
     if files.is_empty() {
         return Ok(());
     }
     let they = touches(&files);
     Err(format!(
-        "{} changed after the walk at {sha}; re-walk the steps {they}, or log 'tests-only after {sha}: <why>'",
+        "{} changed after the walk at {sha}; re-walk the steps {they}, or log 'tests-only after {sha}: {why}'",
         files.join(", ")
     ))
 }
@@ -76,29 +76,30 @@ pub fn check_in(
 /// The files changed after `reviewed` that count: not tests, not the outbox,
 /// and none that a `tests-only after` line naming `reviewed` cleared. Such a
 /// line clears only commits authored at or before its own time, to the
-/// second, so a later commit makes its files stale again. `dropped` counts
-/// what left the branch since as well.
+/// second, so a later commit makes its files stale again. With `name`, the
+/// milestone that lands with others, only a line for it clears any, and what
+/// left the branch since counts too.
 fn unreviewed(
     git: &Git,
     lines: &[LogLine],
     reviewed: &str,
     trunk: &str,
-    dropped: bool,
+    name: &str,
 ) -> Vec<String> {
     let cleared_until = lines
         .iter()
         .filter_map(|line| {
-            let (sha, _) = line
+            let (sha, why) = line
                 .title
                 .strip_prefix("tests-only after ")?
                 .split_once(':')?;
-            if commit(git, sha.trim()).as_deref() != Some(reviewed) {
+            if !is_for(why, name) || commit(git, sha.trim()).as_deref() != Some(reviewed) {
                 return None;
             }
             memcli::ulid_time(&line.id).map(|at| at.as_second())
         })
         .max();
-    changed_after(git, reviewed, trunk, dropped)
+    changed_after(git, reviewed, trunk, !name.is_empty())
         .into_iter()
         .filter(|(file, at)| {
             file != memcli::OUTBOX_FILE
@@ -107,6 +108,12 @@ fn unreviewed(
         })
         .map(|(file, _)| file)
         .collect()
+}
+
+/// Whether the reason a line gives is for the milestone `name`, which it then
+/// starts with. Any is when there is only one, and `name` is empty.
+fn is_for(why: &str, name: &str) -> bool {
+    name.is_empty() || why.split_whitespace().next() == Some(name)
 }
 
 fn touches(files: &[String]) -> &'static str {
@@ -235,7 +242,7 @@ pub fn newest(lines: &[LogLine], slug: &str, name: &str, since: Option<jiff::Tim
             return Walk::At(sha.to_string());
         }
         if let Some(why) = line.title.strip_prefix("no walk:")
-            && (name.is_empty() || why.split_whitespace().next() == Some(name))
+            && is_for(why, name)
             && since.is_none_or(|since| memcli::ulid_time(&line.id).is_some_and(|at| at >= since))
         {
             return Walk::NoWalk;
