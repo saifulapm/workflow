@@ -836,3 +836,73 @@ fn a_give_pushes_the_branch_the_run_rebased() {
     );
     assert_eq!(held(&w), "");
 }
+
+/// m1-a, m1-b and m2-a run in one session on nuc, m3-a on mini, which reads
+/// the same records.
+fn group_and_one(tag: &str) -> World {
+    let w = World::new(
+        tag,
+        "- [ ] m1-a One\n- [ ] m1-b Two\n- [ ] m2-a Three\n- [ ] m3-a Four  [solo]\n",
+    );
+    assert_eq!(said(&w.go("nuc", &["--wide"])), "gamma-m1-a\n");
+    assert_eq!(said(&w.go("mini", &[])), "gamma-m3-a\n");
+    w.local_hub("mini", "live");
+    group_runs(&w, &["m1-a", "m1-b", "m2-a"], &[]);
+    w
+}
+
+/// What mini reads of the session on nuc: its milestones, and which landed.
+fn group_runs(w: &World, slugs: &[&str], landed: &[&str]) {
+    let rows: Vec<String> = slugs
+        .iter()
+        .map(|slug| {
+            let landed = landed.contains(slug);
+            format!(
+                r#"{{"machine":"nuc","id":"gamma-m1-a","milestone":"{slug}","landed":{landed}}}"#
+            )
+        })
+        .collect();
+    let file = "mini/projects.json";
+    let mut doc: serde_json::Value = serde_json::from_str(&w.work.read(file)).unwrap();
+    let runners = serde_json::from_str(&format!("[{}]", rows.join(","))).unwrap();
+    doc["projects"][0]["runners"] = runners;
+    w.work.put(file, &doc.to_string());
+}
+
+/// The others are in the middle of their walk.
+#[test]
+fn one_parked_milestone_of_a_group_keeps_its_turn() {
+    let w = group_and_one("turn-group-parked");
+    turned(&w, "nuc", "m1-a", "take", 0);
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    w.handoff("mini", "m1-a", "parked: question #QSTN0001", 0);
+    assert_eq!(
+        turned(&w, "mini", "m3-a", "take", 3),
+        "turn: held by nuc gamma-m1-a\n"
+    );
+
+    w.handoff("mini", "m1-b", "parked: question #QSTN0001", 0);
+    w.handoff("mini", "m2-a", "parked: question #QSTN0001", 0);
+    assert_eq!(turned(&w, "mini", "m3-a", "take", 0), "turn: yours\n");
+}
+
+/// The branch it stands on is that of its first milestone, which landed before
+/// the one that waited for an answer.
+#[test]
+fn a_group_whose_first_milestone_landed_keeps_its_turn_for_the_rest() {
+    let w = group_and_one("turn-group-landed");
+    turned(&w, "nuc", "m1-a", "take", 0);
+    let ticked = w
+        .work
+        .read("roadmap.md")
+        .replace("- [ ] m1-a", "- [x] m1-a");
+    w.work.put("roadmap.md", &ticked);
+    group_runs(&w, &["m1-a", "m1-b"], &["m1-a"]);
+    assert_eq!(
+        turned(&w, "mini", "m3-a", "take", 3),
+        "turn: held by nuc gamma-m1-a\n"
+    );
+
+    group_runs(&w, &["m1-a"], &["m1-a"]);
+    assert_eq!(turned(&w, "mini", "m3-a", "take", 0), "turn: yours\n");
+}

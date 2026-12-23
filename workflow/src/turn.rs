@@ -220,17 +220,37 @@ pub fn cmd_turn(action: &str) -> i32 {
 
 /// Whether a run parked since it took its turn: a parked run starts its turn
 /// again from the rebase. A handoff from before the turn is one it came back
-/// from. Both times are its own machine's.
+/// from. Both times are its own machine's. A run with several milestones goes
+/// on with the others while one is parked.
 fn parked(project: &str, turn: &Turn) -> bool {
-    memcli::milestone_handoff_at(project, &turn.milestone)
-        .is_some_and(|(at, text)| at > turn.taken && text.trim_start().starts_with("parked:"))
+    let is = |slug: &str| {
+        memcli::milestone_handoff_at(project, slug)
+            .is_some_and(|(at, text)| at > turn.taken && text.trim_start().starts_with("parked:"))
+    };
+    is(&turn.milestone) && others(project, turn).iter().all(|slug| is(slug))
 }
 
-/// Whether the holder's milestone is ticked: it landed, and its run idles at
-/// its prompt after a push that gave the turn up did not reach origin.
+/// Whether the holder's milestone is ticked, and every other it had: it landed,
+/// and its run idles at its prompt after a push that gave the turn up did not
+/// reach origin.
 fn landed(project: &str, turn: &Turn) -> bool {
     let branch = cloud::branch(project, &turn.milestone);
     memcli::roadmap(project).is_some_and(|text| land::ticked_on(&text, project, &branch).is_some())
+        && others(project, turn).is_empty()
+}
+
+/// The milestones the holder's run still has beside the one its turn names,
+/// the one whose branch its group is built on.
+fn others(project: &str, turn: &Turn) -> Vec<String> {
+    let row = memcli::projects().and_then(|rows| rows.into_iter().find(|row| row.name == project));
+    row.map_or(Vec::new(), |row| {
+        row.runners
+            .into_iter()
+            .filter(|run| run.machine == turn.machine && run.id == turn.run && !run.landed)
+            .filter_map(|run| run.milestone)
+            .filter(|slug| *slug != turn.milestone)
+            .collect()
+    })
 }
 
 /// What a machine says of a run. Only a listing that lacks it, or shows it
