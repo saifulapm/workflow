@@ -257,6 +257,40 @@ fn an_asker_amx_lost_never_starts_the_project() {
     assert!(ran(&dir).is_empty(), "{:?}", ran(&dir));
 }
 
+/// amx keeps the row of a landed milestone's session after its worktree is
+/// removed, and refuses to resume it: one was tried thousands of times,
+/// every round.
+#[test]
+fn an_asker_whose_folder_is_gone_is_dropped_and_never_resumed() {
+    let dir = TempDir::new("asked-no-folder");
+    let _hub = waiting(&dir, Some(now_ms() / 1000 - 60));
+    fixture_bin(
+        &dir.join("bin"),
+        "systemd-run",
+        &format!(
+            "printf '%s\\n<END>\\n' \"$*\" >> '{}'\nexit 1",
+            dir.join("ran").display()
+        ),
+    );
+    let rows = json!([{"id": SESSION, "state": "stopped", "ended": now_ms() / 1000 - 60,
+        "created": 5, "dir": dir.join("removed-tree")}]);
+    std::fs::write(dir.join("amx.json"), rows.to_string()).unwrap();
+    set_questions(
+        &dir,
+        &[
+            question("01Q2", "Q2", "Which film?", Some(("Baththa", now_ms()))),
+            question("01Q1", "Q1", "Script ok?", Some(("approve", now_ms()))),
+        ],
+    );
+    let state = dir.join("home/.local/state/hub");
+    wait_for("the session to be dropped", Duration::from_secs(5), || {
+        std::fs::read_to_string(state.join("waiting")).is_ok_and(|w| !w.contains(SESSION))
+    });
+    assert!(ran(&dir).is_empty(), "{:?}", ran(&dir));
+    let told = std::fs::read_to_string(state.join("told")).unwrap();
+    assert!(told.contains(&format!("{SESSION} 01Q1")), "{told}");
+}
+
 #[test]
 fn a_question_stamped_with_mems_machine_name_is_watched_too() {
     // On mac-mini-m2 the hub is "mini" (its tailnet name) while mem stamps "mac-mini-m2"

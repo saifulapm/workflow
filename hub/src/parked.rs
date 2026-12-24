@@ -16,7 +16,7 @@
 //! store is unchanged: the store is stat'ed, and no mem is started.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime};
 
@@ -160,8 +160,8 @@ fn ulid_ms(id: &str) -> Option<u64> {
     })
 }
 
-/// What amx says of an asking session: live, stopped at a time (s), gone,
-/// or nothing (amx could not be asked).
+/// What amx says of an asking session: live, stopped at a time (s), gone
+/// (or stopped with its folder removed), or nothing (amx could not be asked).
 enum Asker {
     Live,
     Stopped(u64),
@@ -170,7 +170,7 @@ enum Asker {
 }
 
 fn asker(id: &str) -> Asker {
-    match crate::fleet::agents() {
+    match crate::fleet::amx_rows() {
         Some(agents) => asker_in(&agents, id),
         None => Asker::Unknown,
     }
@@ -184,6 +184,12 @@ fn asker_in(agents: &[Value], id: &str) -> Asker {
     let state = row["state"].as_str().unwrap_or("");
     if ended == 0 && state != "stopped" && state != "failed" {
         Asker::Live
+    } else if row["dir"]
+        .as_str()
+        .is_some_and(|dir| !Path::new(dir).exists())
+    {
+        // amx keeps the row but refuses to resume it, now and every round.
+        Asker::Gone
     } else {
         Asker::Stopped(ended)
     }
@@ -433,7 +439,7 @@ fn still_live(ids: &[String]) -> bool {
     if ids.is_empty() {
         return true;
     }
-    let Some(agents) = crate::fleet::agents() else {
+    let Some(agents) = crate::fleet::amx_rows() else {
         return false;
     };
     ids.iter()

@@ -120,18 +120,23 @@ pub fn amx_bin() -> String {
     }
 }
 
-/// This machine's amx agents, each cut to the four keys the pages read.
-/// `None` when amx could not say, which is not the same as none running.
-pub fn agents() -> Option<Vec<Value>> {
+/// Every row of `amx ls --json`, whole. None when amx could not say.
+pub fn amx_rows() -> Option<Vec<Value>> {
     let text = stdout_of(&amx_bin(), &["ls", "--json"])?;
     if text.trim().is_empty() {
         return Some(Vec::new());
     }
-    let rows: Vec<Value> = serde_json::from_str(&text)
+    serde_json::from_str(&text)
         .map_err(|e| eprintln!("hub: report: amx ls --json is not a list: {e}"))
-        .ok()?;
+        .ok()
+}
+
+/// This machine's amx agents, each cut to the four keys the pages read.
+/// `None` when amx could not say, which is not the same as none running.
+pub fn agents() -> Option<Vec<Value>> {
     Some(
-        rows.iter()
+        amx_rows()?
+            .iter()
             .map(|a| {
                 let key = |k: &str| a.get(k).cloned().unwrap_or(Value::Null);
                 json!({"id": key("id"), "state": key("state"), "ended": key("ended"), "created": key("created")})
