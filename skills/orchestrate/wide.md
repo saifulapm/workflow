@@ -166,7 +166,7 @@ Then land, as the last command:
     workflow land
 
 It pushes main once and ticks every merged milestone. A line `land: refused: <slug> ...` names one that is not
-merged, not walked, or changed since its walk: clear it and land again. When
+reviewed, not merged, not walked, or changed since its walk: clear it and land again. When
 it was cut off, run it again.
 
 A parked milestone stays open, and your folder stays with it. Then end the

@@ -165,6 +165,11 @@ pub fn read(git: &Git, row: &ProjectRow, on: &str, trunk: &str) -> Result<Group,
             ));
             continue;
         }
+        if since_landed(&lines, "reviewed", &slug).is_none() {
+            refused.push(format!(
+                "no review line for {slug}; review it, or log 'reviewed {slug} at <sha>' if it was"
+            ));
+        }
         if let Err(why) = walked::check_in(git, &lines, &slug, trunk, trunk, true) {
             refused.push(format!("{slug}: {why}"));
         }

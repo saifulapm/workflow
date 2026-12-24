@@ -41,8 +41,18 @@ fn commit(w: &World, file: &str, text: &str) -> String {
     head(w)
 }
 
-/// Two commits of `slug` on the group's branch, logged as its merge.
+fn review(w: &World, slug: &str) {
+    w.log("nuc", &format!("reviewed {slug} at {}", head(w)));
+}
+
+/// `slug` reviewed and merged.
 fn merge(w: &World, slug: &str) {
+    review(w, slug);
+    merge_only(w, slug);
+}
+
+/// Two commits of `slug` on the group's branch, logged as its merge.
+fn merge_only(w: &World, slug: &str) {
     let from = head(w);
     commit(w, &format!("{slug}.txt"), "half\n");
     let to = commit(w, &format!("{slug}.txt"), "built\n");
@@ -140,6 +150,24 @@ fn a_milestone_with_no_walk_line_stops_the_landing() {
     w.log("nuc", "no walk: nothing to open");
     refused(&w, &["no walk line for m1-b"]);
     w.log("nuc", "no walk: m1-b has nothing to open");
+    assert_eq!(w.land("nuc", "m1-a").status.code(), Some(0));
+    assert_eq!(ticked(&w), GROUP);
+}
+
+#[test]
+fn a_milestone_with_no_review_line_stops_the_landing() {
+    let w = started("group-unreviewed");
+    for slug in GROUP {
+        merge_only(&w, slug);
+    }
+    for slug in GROUP {
+        walk(&w, slug);
+    }
+    review(&w, "m1-a");
+    review(&w, "m2-a");
+    refused(&w, &["no review line for m1-b"]);
+
+    review(&w, "m1-b");
     assert_eq!(w.land("nuc", "m1-a").status.code(), Some(0));
     assert_eq!(ticked(&w), GROUP);
 }

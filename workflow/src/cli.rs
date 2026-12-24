@@ -200,7 +200,7 @@ again and reads the same run.
 An orchestrator with several milestones merges each onto the branch of its first
 one and logs `merged <milestone> at <sha> from <sha>`, the commits it brought.
 One landing then pushes them all and ticks each. A line `land: refused: ...`,
-exit 1, names one that is not merged, walked, parked or given back; a parked one
+exit 1, names one that is not reviewed, merged, walked, parked or given back; a parked one
 stays open and off the branch. Run again after it was killed, it finishes what
 the push began."
     )]

@@ -100,6 +100,7 @@ merge() { # merge <milestone> -- onto the trunk, with the line the landing reads
 	from=$(git -C "$trunk" rev-parse HEAD)
 	git -C "$(builder "$1")" -c core.hooksPath=/dev/null rebase -q cloud/shop-m1-a
 	in_run git merge -q --ff-only "worktree-agent-$1"
+	in_run mem log "reviewed $1 at $(git -C "$trunk" rev-parse HEAD)" >/dev/null
 	in_run mem log "merged $1 at $(git -C "$trunk" rev-parse HEAD) from $from" >/dev/null
 }
 build m1-a

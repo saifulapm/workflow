@@ -444,6 +444,7 @@ fn merge(w: &World, slug: &str) {
     w.git(&at, &["add", "."]);
     w.git(&at, &["commit", "-q", "-m", &format!("Build {slug}")]);
     let to = head();
+    w.log("nuc", &format!("reviewed {slug} at {to}"));
     w.log("nuc", &format!("merged {slug} at {to} from {from}"));
 }
 
