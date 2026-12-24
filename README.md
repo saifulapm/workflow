@@ -57,9 +57,9 @@ Install the binaries into `~/.local/bin`, where every machine and
 hub.service run them, then restart the hub. A plain `cargo install` would
 put a second copy in `~/.cargo/bin`, which comes first on PATH.
 
-    cargo install --force --path workflow --root ~/.local
-    cargo install --force --path mem --root ~/.local
-    cargo install --force --path hub --root ~/.local
+    cargo install --locked --force --path workflow --root ~/.local
+    cargo install --locked --force --path mem --root ~/.local
+    cargo install --locked --force --path hub --root ~/.local
     workflow install
     systemctl --user restart hub
 
