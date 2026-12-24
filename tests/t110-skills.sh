@@ -449,6 +449,10 @@ like "$reviewed" 'Each milestone is reviewed alone, on its own branch' "wide: a 
 like "$reviewed" 'Fix each real `\[blocks\]` test-first on the milestone.s branch\. mem log "reviewed' \
 	"wide: its blocks are fixed before the merge"
 like "$reviewed" 'three `reviewer` subagents .* share its behaviours out among them' "wide: three reviewers share a milestone"
+# palmshop's first group ran the fourth beside the three, and no line said how
+# many of their blocks were real.
+like "$reviewed" 'Once all three have returned, .* start a fourth on their findings' "wide: the checker waits for the findings"
+like "$reviewed" 'mem log "reviewed <slug> at <sha>: <real> of <all> blocks real"' "wide: the review line counts the real blocks"
 like "$reviewed" 'A mark is only a hint: .* a finding is dropped by you alone' "wide: a checker's mark drops no finding"
 like "$reviewed" 'Merge one milestone at a time\. Read its whole diff yourself' "wide: each diff is read before its merge"
 like "$reviewed" 'Run each test file it prints before the next merge' "wide: the touched tests run after each merge"

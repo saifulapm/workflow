@@ -89,13 +89,17 @@ work, review what is built and answer what they ask.
 
 Each milestone is reviewed alone, on its own branch. Start three `reviewer`
 subagents in one message on `<trunk>..worktree-<name>`, with SKILL.md §5's
-brief for this one plan, and share its behaviours out among them. Then start a fourth
-that tries to refute each finding and marks it. A mark is only a hint: you
-read the code for each finding, and a finding is dropped by you alone, with the
-`review finding dropped` line of §5. Fix each real `[blocks]` test-first on
-the milestone's branch.
+brief for this one plan, and share its behaviours out among them. Once all three
+have returned, and not before, start a fourth on their findings: it tries to
+refute each one and marks it. A mark is only a hint: you read the code for each
+finding, and a finding is dropped by you alone, with the `review finding
+dropped` line of §5. Fix each real `[blocks]` test-first on the milestone's
+branch.
 
-    mem log "reviewed <slug> at <sha>"
+    mem log "reviewed <slug> at <sha>: <real> of <all> blocks real"
+
+`<all>` is the `[blocks]` faults the three found, one that two of them named
+counted once, and `<real>` those you fixed.
 
 Merge one milestone at a time. Read its whole diff yourself, `git diff
 <trunk>...worktree-<name>`. Rebase its branch when the trunk moved, as §2 of

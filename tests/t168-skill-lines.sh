@@ -131,7 +131,7 @@ known = {
     "id": id, "slug": slug, "milestone": slug, "sha": sha, "commit": sha, "name": name, "from": start,
     "the commit before its first": sha, "its last": sha,
     "the sha before the wave": before, "its heading": heading, "base": base, "n": "1",
-    "finding id": id, "accepted": "1", "total": "1",
+    "finding id": id, "accepted": "1", "total": "1", "real": "1", "all": "1",
     "its output file": d + "/agent.output", "project": "workflow", "trunk": trunk,
     "path": ".", "machine": "nuc", "run": "workflow-m2-a",
 }
