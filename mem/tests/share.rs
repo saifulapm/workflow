@@ -1444,3 +1444,35 @@ fn sync_names_the_highest_sequence_seen_past_a_gap() {
     assert_eq!(v["seq"], json!(0), "{v}");
     assert_eq!(v["top"], json!(3), "{v}");
 }
+
+/// A new cloud machine replays the store from its first write, so a copy cut
+/// off midway holds old records: palmshop's still named the monorepo folder
+/// it had left, and `workflow go` found no checkout (2026-12-25). `top` cannot
+/// tell, since a part of a replay names no write past itself.
+#[test]
+fn sync_is_not_performed_until_a_first_replay_is_whole() {
+    let w = switched("share-filling");
+    let env = [("MEM_SYNC_WAIT_MS", "100")];
+    let sync = || {
+        let out = mem_env(&w, w.dir.path(), &["sync", "--json"], &env);
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    assert_eq!(sync()["sync"], json!("not performed"), "before any hello");
+
+    hello(&w);
+    apply(&w, &[json!({"t": "ready", "seq": 5, "more": true})]);
+    // The next part's hello starts past zero, and the copy is still not whole.
+    hello(&w);
+    let v = sync();
+    assert_eq!(v["sync"], json!("not performed"), "{v}");
+    assert_eq!(v["outbox"], json!(0), "{v}");
+    let detail = v["detail"].as_str().unwrap();
+    assert!(detail.contains("still filling"), "{v}");
+    assert!(detail.contains("sequence 5"), "{v}");
+
+    apply(&w, &[json!({"t": "ready", "seq": 9})]);
+    assert_eq!(sync()["sync"], json!("performed"));
+    // A later reconnect is no first replay.
+    hello(&w);
+    assert_eq!(sync()["sync"], json!("performed"));
+}

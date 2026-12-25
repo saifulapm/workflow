@@ -1606,6 +1606,7 @@ fn a_thread_whose_replica_never_reached_the_store_decides_nothing() {
         said.starts_with("parked: mem in this thread has not reached the store"),
         "{said}"
     );
+    assert!(said.contains("still filling"), "{said}");
     assert!(!said.contains("done:"), "{said}");
     assert!(!w.mem_calls().iter().any(|c| c.contains("set runner")));
 }

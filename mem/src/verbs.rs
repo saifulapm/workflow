@@ -3097,16 +3097,21 @@ pub fn prune(app: &App, apply: &[String]) -> Result<i32> {
     Ok(exit::OK)
 }
 
+/// How long a sync waits: `MEM_SYNC_WAIT_MS`, or ten seconds.
+fn sync_deadline() -> std::time::Instant {
+    let wait = std::env::var("MEM_SYNC_WAIT_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(10_000);
+    std::time::Instant::now() + std::time::Duration::from_millis(wait)
+}
+
 /// Asks the local hub to send the outbox now and waits up to
 /// `MEM_SYNC_WAIT_MS` (ten seconds) for it to empty. Returns the last share
 /// sequence and the writes still waiting; None on a machine that never
 /// shared through a hub, which waits for nothing.
 fn send_outbox(db: &std::path::Path) -> Result<Option<(u64, u64)>> {
-    let wait = std::env::var("MEM_SYNC_WAIT_MS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(10_000);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(wait);
+    let deadline = sync_deadline();
     let mut status = crate::share::status(db)?;
     if status.is_some_and(|(_, waiting)| waiting > 0) {
         crate::share::kick();
@@ -3122,10 +3127,17 @@ fn send_outbox(db: &std::path::Path) -> Result<Option<(u64, u64)>> {
 /// `mem sync` — the hub has carried the store since 2026-10-17, so this asks
 /// the local hub to send the outbox now, waits a little for it to empty, and
 /// says where sharing stands: the writes still waiting and the last sequence
-/// the store acknowledged. Performed means nothing waits and the store's
-/// writes land here; a batch that failed to land says why.
+/// the store acknowledged. Performed means nothing waits, the store's writes
+/// land here and the first replay is whole; a batch that failed to land says
+/// why.
 pub fn sync(app: &App) -> Result<i32> {
     let db = app.dirs.share_db();
+    let deadline = sync_deadline();
+    let mut filling = crate::share::filling(&db)?;
+    while filling && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        filling = crate::share::filling(&db)?;
+    }
     let status = send_outbox(&db)?;
     let stuck = crate::share::apply_failure(&db);
     let (state, detail) = match status {
@@ -3136,6 +3148,13 @@ pub fn sync(app: &App) -> Result<i32> {
         Some((seq, _)) if let Some(why) = stuck => (
             "not performed",
             format!("the store's writes stopped landing here after sequence {seq}: {why}"),
+        ),
+        Some((seq, _)) if filling => (
+            "not performed",
+            format!(
+                "this replica is still filling from the store, at sequence {seq}; \
+                 what it holds may be old"
+            ),
         ),
         Some((seq, 0)) => ("performed", format!("outbox 0, last share sequence {seq}")),
         Some((seq, waiting)) => (

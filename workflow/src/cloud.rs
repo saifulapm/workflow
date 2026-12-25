@@ -314,12 +314,13 @@ pub fn cmd_go_cloud(opts: &Options, print: bool, dry_run: bool) -> i32 {
     }
     // A thread's replica is the copy its environment baked until a sync
     // reaches the store, and a first mem whose sync failed reads it as it
-    // was: a stale roadmap there once read as done. So a thread decides
-    // nothing until a sync has performed.
+    // was: a stale roadmap there once read as done. One cut off midway holds
+    // old records. So a thread decides nothing until a sync has performed,
+    // which waits a while for a first replay to be whole.
     if me.is_some() && !dry_run && !(0..3).any(|_| memcli::sync_outbox() == Some(0)) {
         return refuse(
-            "mem in this thread has not reached the store, so what it reads may be the \
-environment's old copy; run `mem sync` until it says performed, then start again"
+            "mem in this thread has not reached the store, or is still filling from it, so \
+what it reads may be old; run `mem sync` until it says performed, then start again"
                 .into(),
             exit::USAGE,
         );
@@ -1682,10 +1683,10 @@ else
 fi
 if [ -n "$peer" ] && [ ! -e "$left" ] && { [ -z "$alive" ] || ts_down; }; then
   # The replica as the store has it now, before this mem reads it. A fresh
-  # VM replays the whole store, about 25 s on a cloud VM: the wait is long
+  # VM replays the whole store, over 120 s by 2026-12-25: the wait is long
   # enough for all of it, so the first read is whole.
   if [ -n "$store" ] && [ -z "$alive" ]; then
-    flock "$state/sync.lock" "$helper" sync 120 >"$state/sync.log" 2>&1 ||
+    flock "$state/sync.lock" "$helper" sync 300 >"$state/sync.log" 2>&1 ||
       echo "mem: the store did not answer; reading the replica as it was" >&2
   fi
   # One start at a time; a later mem finds a dead hub and starts it again.

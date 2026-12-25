@@ -173,7 +173,7 @@ pub fn is_switched(db: &Path) -> bool {
 /// global items share, and the next hello asks for every write again, so
 /// the replica learns the head of each path the store already holds.
 pub fn switch(db: &Path) -> Result<()> {
-    open(db)?;
+    mark_filling(&open(db)?)?;
     let flag = db.with_file_name("switched");
     std::fs::write(&flag, "").with_context(|| format!("writing {}", flag.display()))?;
     resync(db)
@@ -288,7 +288,33 @@ pub fn hello(db: &Path, machine: &str) -> Result<Value> {
     let conn = open(db)?;
     // A fresh connection's hello is itself the replay a resync asks for.
     conn.execute("DELETE FROM meta WHERE key = 'resync'", [])?;
+    mark_filling(&conn)?;
     Ok(json!({"t": "hello", "machine": machine, "since": seq(&conn)?}))
+}
+
+/// Marks a replica that holds nothing yet as filling. Its first replay may
+/// come in parts or be cut off, and until the `ready` that ends the last part
+/// a path may hold an old version. `top` cannot tell: a replay names no write
+/// past the ones it has sent.
+fn mark_filling(conn: &Connection) -> Result<()> {
+    if seq(conn)? == 0 {
+        conn.execute(
+            "INSERT OR IGNORE INTO meta(key, value) VALUES ('filling', 1)",
+            [],
+        )?;
+    }
+    Ok(())
+}
+
+/// Whether this replica's first replay of the store is not whole yet.
+pub fn filling(db: &Path) -> Result<bool> {
+    if !db.exists() {
+        return Ok(false);
+    }
+    Ok(open(db)?
+        .query_row("SELECT 1 FROM meta WHERE key = 'filling'", [], |_| Ok(()))
+        .optional()?
+        .is_some())
 }
 
 /// The outbox, oldest first, as the store's `write` messages, then each file
@@ -545,6 +571,9 @@ fn apply_one(
                 raise_seq(tx, seen)?;
             }
             tx.execute("DELETE FROM meta WHERE key = 'resync'", [])?;
+            if message["more"] != true {
+                tx.execute("DELETE FROM meta WHERE key = 'filling'", [])?;
+            }
         }
         _ => {}
     }

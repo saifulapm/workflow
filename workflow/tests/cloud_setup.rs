@@ -940,10 +940,10 @@ fn without_the_stores_sum_the_binary_here_stays() {
     );
 }
 
-/// A fresh VM replays the whole store, about 25 s on a cloud VM, and the
-/// first mem waits for all of it, up to 120 s, so its first read is whole.
+/// A fresh VM replays the whole store, over 120 s by 2026-12-25, and the
+/// first mem waits for all of it, up to 300 s, so its first read is whole.
 #[test]
-fn the_first_mem_gives_the_catch_up_120_seconds() {
+fn the_first_mem_gives_the_catch_up_300_seconds() {
     let home = Scratch::new("cloud-shim-catch-up");
     let (log, path) = store_fakes(&home, 0);
     setup_with(&home, &path, &STORE_ENV);
@@ -966,7 +966,7 @@ fn the_first_mem_gives_the_catch_up_120_seconds() {
     assert!(out.status.success(), "{out:?}");
     assert_eq!(
         lines_of(&log, "timeout"),
-        ["timeout 120"],
+        ["timeout 300"],
         "{}",
         fs::read_to_string(&log).unwrap()
     );
